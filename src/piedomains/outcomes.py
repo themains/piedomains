@@ -19,6 +19,7 @@ Example:
 from __future__ import annotations
 
 import socket
+import ssl
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -66,6 +67,10 @@ class ErrorCode(StrEnum):
     #: needs to get a favorable roll.
     PRIVATE_ADDRESS = "private_address"
     CONNECTION_ERROR = "connection_error"
+    #: The TLS handshake failed: an expired, self-signed or wrong-host
+    #: certificate, or no shared protocol. A property of the site's setup, so
+    #: not retryable; archive.org may still hold the page.
+    TLS_ERROR = "tls_error"
     TIMEOUT = "timeout"
     HTTP_ERROR = "http_error"
     ROBOTS_BLOCKED = "robots_blocked"
@@ -103,6 +108,34 @@ RETRYABLE: frozenset[ErrorCode] = frozenset(
 )
 
 
+#: Message fragments of a failed TLS handshake from Python's ssl module (as
+#: wrapped by requests/urllib3) and from Chromium (``net::ERR_CERT_*``,
+#: ``net::ERR_SSL_*``).
+_TLS_MARKERS: tuple[str, ...] = (
+    "sslerror",
+    "certificate_verify_failed",
+    "certificate verify failed",
+    "net::err_cert_",
+    "net::err_ssl_",
+    "net::err_bad_ssl_client_auth_cert",
+)
+
+#: Chromium network error names, lowercased, from
+#: https://source.chromium.org/chromium/chromium/src/+/main:net/base/net_error_list.h
+_CHROMIUM_NET_ERRORS: dict[str, ErrorCode] = {
+    "net::err_name_not_resolved": ErrorCode.DNS_ERROR,
+    "net::err_name_resolution_failed": ErrorCode.DNS_ERROR,
+    "net::err_address_unreachable": ErrorCode.CONNECTION_ERROR,
+    "net::err_internet_disconnected": ErrorCode.CONNECTION_ERROR,
+    # Servers that close an HTTP/2 stream mid-response; several bank sites
+    # behind CDNs do this to headless browsers. Transient or not, it is a
+    # failed connection rather than an unknown.
+    "net::err_http2_protocol_error": ErrorCode.CONNECTION_ERROR,
+    "net::err_empty_response": ErrorCode.CONNECTION_ERROR,
+    "net::err_timed_out": ErrorCode.TIMEOUT,
+}
+
+
 def classify_exception(exc: BaseException) -> ErrorCode:
     """Map an exception to a stable :class:`ErrorCode`.
 
@@ -127,6 +160,17 @@ def classify_exception(exc: BaseException) -> ErrorCode:
 
     name = type(exc).__name__.lower()
     text = f"{name} {exc}".lower()
+
+    # Checked before the generic text rules: requests reports a certificate
+    # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which
+    # the "connection" rule below would otherwise claim.
+    if isinstance(exc, ssl.SSLError) or any(m in text for m in _TLS_MARKERS):
+        return ErrorCode.TLS_ERROR
+    # Chromium names network failures net::ERR_*; Playwright passes them
+    # through in the message. Only names whose meaning is unambiguous.
+    for marker, code in _CHROMIUM_NET_ERRORS.items():
+        if marker in text:
+            return code
 
     if "timeout" in text:
         return ErrorCode.TIMEOUT

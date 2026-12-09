@@ -108,6 +108,53 @@ class TestFallbackTriggers(unittest.TestCase):
         self.assertTrue(out.success)
         self.assertEqual(out.source, "archive")
 
+    def test_tls_error_triggers_it(self):
+        """A broken certificate is read from the archive, not by skipping verification."""
+        bad_cert = FetchResult(
+            url="https://webaccess.co.id/",
+            success=False,
+            error_code=ErrorCode.TLS_ERROR.value,
+        )
+        recovered = FetchResult(
+            url="https://web.archive.org/...",
+            success=True,
+            text="hosting domains email",
+            snapshot_timestamp="20260726153506",
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=recovered
+        ) as archive:
+            out = run(PlaywrightFetcher()._archive_fallback(bad_cert))
+        archive.assert_called_once()
+        self.assertTrue(out.success)
+        self.assertEqual(out.source, "archive")
+
+    def test_batch_falls_back_on_the_same_verdicts_as_single(self):
+        """A batch used to send only bot walls to the archive."""
+        codes = [
+            ErrorCode.TLS_ERROR.value,
+            ErrorCode.TIMEOUT.value,
+            ErrorCode.THIN_CONTENT.value,
+        ]
+        fetched = [
+            FetchResult(url=f"https://d{i}.test/", success=False, error_code=c)
+            for i, c in enumerate(codes)
+        ]
+        recovered = FetchResult(
+            url="https://web.archive.org/...",
+            success=True,
+            text="archived text",
+            snapshot_timestamp="20260726153506",
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=recovered
+        ) as archive:
+            out = run(PlaywrightFetcher()._recover_batch(fetched, ["a", "b", "c"]))
+        self.assertEqual(archive.call_count, 2)
+        self.assertEqual([r.source for r in out], ["archive", "archive", "live"])
+
     def test_disabled_by_config(self):
         fetcher = PlaywrightFetcher()
         with (

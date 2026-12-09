@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- New `tls_error` code for a failed TLS handshake (expired, self-signed or wrong-host
+  certificate; no shared protocol). It is not retryable, and the archive.org fallback
+  now tries these domains; certificate verification stays on for live fetches.
+
 ### Fixed
 
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
@@ -16,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bare domains on TLDs that match blocked file extensions (`.app`, `.run`, `.dmg`) are no
   longer rejected as executable downloads. Only a URL path is checked, and the
   `validate_domain_extensions` setting, which had never taken effect, now does.
+- Chromium network errors are named instead of reported as `unknown`:
+  `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
+  `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Certificate failures that requests
+  reports as "HTTPSConnectionPool ... SSLError" move from `connection_error` to
+  `tls_error`. Since these codes are archive-recoverable, the fallback now runs for them.
+- Batch fetches now send every archive-recoverable failure to archive.org (timeouts,
+  connection, DNS, HTTP and TLS errors), as single fetches already did. Before, only
+  bot walls went to the archive.
+- A page that breaks the in-page text script (by mutating its DOM mid-run or patching a
+  built-in) no longer fails the fetch. Text now comes from the HTML that was already
+  captured.
 
 ## [0.15.0] - 2026-10-13
 

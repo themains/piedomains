@@ -46,6 +46,9 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
         ErrorCode.CONNECTION_ERROR.value,
         ErrorCode.DNS_ERROR.value,
         ErrorCode.HTTP_ERROR.value,
+        # Reading the archived copy sidesteps a broken certificate without
+        # turning verification off for the live site.
+        ErrorCode.TLS_ERROR.value,
     }
 )
 
@@ -553,6 +556,57 @@ class PlaywrightFetcher(BaseFetcher):
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
 
+    async def _rendered_text(self, page: Page, url: str, html: str) -> str:
+        """Return the page's visible text, falling back to the captured HTML.
+
+        The in-page script runs in the site's own JavaScript realm, so a page
+        that mutates its DOM mid-run or overrides built-ins can make it throw
+        (``NotFoundError`` from ``remove()``, ``TypeError`` from a patched
+        prototype). The HTML is already captured by then and is what the text
+        classifier reads, so losing the whole fetch to that is wrong; the
+        archive path extracts text from HTML the same way.
+
+        Args:
+            page: The loaded Playwright page.
+            url: URL being fetched, for logging.
+            html: The page HTML already captured.
+
+        Returns:
+            str: The rendered text, or text extracted from ``html``.
+        """
+        try:
+            return await page.evaluate(
+                """() => {
+                    // Remove script, style, and other non-content elements
+                    const elementsToRemove = document.querySelectorAll(
+                        'script, style, noscript, iframe, object, embed, applet'
+                    );
+                    elementsToRemove.forEach(el => el.remove());
+
+                    // Get text content from body
+                    const body = document.body;
+                    if (!body) return '';
+
+                    // Get text but preserve some structure
+                    let textContent = body.innerText || body.textContent || '';
+
+                    // Clean up excessive whitespace
+                    textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
+                    textContent = textContent.trim();
+
+                    return textContent;
+                }"""
+            )
+        except Exception as e:
+            logger.warning(
+                f"{url}: in-page text extraction failed ({e}); "
+                "extracting from the captured HTML",
+                extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
+            )
+            from .text_processor import TextProcessor
+
+            return TextProcessor.process_html_to_text(html)
+
     async def _extract_from_page(
         self, page: Page, url: str, screenshot_path: str | None = None
     ) -> FetchResult:
@@ -613,29 +667,7 @@ class PlaywrightFetcher(BaseFetcher):
                 )
                 return result
 
-            # Extract text content using page evaluation
-            result.text = await page.evaluate(
-                """() => {
-                // Remove script, style, and other non-content elements
-                const elementsToRemove = document.querySelectorAll(
-                    'script, style, noscript, iframe, object, embed, applet'
-                );
-                elementsToRemove.forEach(el => el.remove());
-
-                // Get text content from body
-                const body = document.body;
-                if (!body) return '';
-
-                // Get text but preserve some structure
-                let textContent = body.innerText || body.textContent || '';
-
-                // Clean up excessive whitespace
-                textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
-                textContent = textContent.trim();
-
-                return textContent;
-            }"""
-            )
+            result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is
@@ -931,18 +963,36 @@ class PlaywrightFetcher(BaseFetcher):
                 await context.close()
             await browser.close()
 
-        # Bot-walled domains get one archive.org attempt each, after the live
-        # browser is down. Serialized: archive.org is rate-limited, and the
-        # blocked population is small by construction.
-        for i, result in enumerate(fetched):
-            if result.error_code == ErrorCode.BOT_BLOCKED.value:
-                fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
-        results.extend(fetched)
+        results.extend(await self._recover_batch(fetched, screenshot_paths))
 
         logger.info(
             f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
         )
         return results
+
+    async def _recover_batch(
+        self, fetched: list[FetchResult], screenshot_paths: list[str]
+    ) -> list[FetchResult]:
+        """Give each batch failure the archive can answer one archive.org attempt.
+
+        Runs after the live browser is down, on the same verdicts
+        :meth:`fetch_single` falls back on; it used to cover bot walls only, so a
+        batch left timeouts and certificate failures unrecovered that a single
+        fetch would have recovered. Serialized because archive.org is
+        rate-limited.
+
+        Args:
+            fetched: Live results, in the order of ``screenshot_paths``.
+            screenshot_paths: Where each domain's screenshot goes.
+
+        Returns:
+            list[FetchResult]: ``fetched``, with recoverable failures replaced
+            by the archive's answer.
+        """
+        for i, result in enumerate(fetched):
+            if result.error_code in _ARCHIVE_RECOVERABLE:
+                fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
+        return fetched
 
     # Synchronous wrapper methods for compatibility
     def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
