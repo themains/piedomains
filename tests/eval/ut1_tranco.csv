@@ -1,4 +1,7 @@
 # Popular domains labeled by UT1, built by training/build_ut1_eval.py.
+# UT1 by Fabrice Prigent, Universite Toulouse Capitole, CC BY-SA 4.0:
+# https://dsi.ut-capitole.fr/blacklists/ -- categories mapped to piedomains
+# classes, intersected with Tranco, and filtered; see the builder.
 # Tranco list GQ5JK; UT1 downloaded 2026-12-08.
 # Held-out split only; read that module's docstring before trusting a score.
 domain,expected,tranco_rank
@@ -77,7 +80,6 @@ girlxxxphotos.com,adult,778054
 beastythumbs.com,adult,411962
 xxx.diet,adult,74144
 xporns.com,adult,959223
-chat.com,adult,144221
 chatzozo.com,adult,121592
 hqpornsearch.com,adult,232572
 steamygamer.com,adult,196066
@@ -118,7 +120,6 @@ grannyporn-party.com,adult,723071
 webaccess.co.id,adult,537880
 kellymadison.com,adult,590603
 gayhaus.com,adult,442340
-dxlive.com,adult,46848
 desivideosxxx.com,adult,85618
 lushstories.com,adult,67882
 pornhost.com,adult,281694
@@ -202,6 +203,8 @@ all18xxx.com,adult,542527
 tnaflix.com,adult,1056
 avitter.net,adult,695633
 desi-porno-videos.com,adult,664012
+audiochan.com,adult,226718
+sexable.tv,adult,10587
 aftouch-cuisine.com,cooking,487327
 marmiton.org,cooking,7456
 gay.com,dating,265899
@@ -301,14 +304,12 @@ firstaffair.com,dating,309372
 cmatch.com,dating,875945
 christianconnection.com,dating,996021
 5-a-7.com,dating,896272
-eventbrite.com,dating,509
 parms-net.jp,dating,630383
 singles2meet.co.za,dating,90902
 pairs.lv,dating,62579
 cupidabo.com,dating,619145
 chcisexrande.cz,dating,763806
 hubpeople.com,dating,515644
-chat.ru,dating,32264
 commondreams.org,dating,11819
 birdz.sk,dating,729390
 be-salt.com,dating,292112
@@ -535,7 +536,6 @@ citi.com,finance,3880
 statestreet.com,finance,17497
 creditplus.de,finance,171475
 astrology.com,fortunetelling,32205
-aufeminin.com,forum,30019
 forumconstruire.com,forum,128517
 buzzcasino.com,gamble,761678
 fairgocasino.com,gamble,333541
@@ -760,7 +760,6 @@ bzflag.org,games,270260
 hollywoodcasinotunica.com,games,973942
 minecraft-server-list.com,games,161109
 mahjongtime.com,games,417814
-supercell.net,games,415626
 defunctgames.com,games,901605
 geny.com,games,8772
 gamexp.com,games,152992
@@ -879,7 +878,6 @@ brainpop.com,games,19763
 duelingbook.com,games,221044
 playzone.cz,games,410807
 danword.com,games,8896
-lego.com,games,2099
 shoppopdisplays.com,games,626518
 dotesports.com,games,33247
 wizkids.com,games,236324
@@ -898,7 +896,6 @@ monchval.com,games,619527
 papajogos.com.br,games,804334
 wipeoutzone.com,games,690305
 redhotpawn.com,games,103947
-shrapnelgames.com,games,128449
 lineage2.com,games,247939
 hangar13games.com,games,835050
 playlister.app,games,89000
@@ -936,7 +933,10 @@ realitymod.com,games,308404
 chessarena.com,games,403849
 pathbuilder2e.com,games,291247
 memuplay.com,games,43279
-plarium.com,games,12489
+fomos.kr,games,55022
+playadopt.me,games,424794
+uken.com,games,79981
+txlottery.org,games,593805
 jobsintown.de,jobsearch,416002
 francetravail.fr,jobsearch,4990
 milkround.com,jobsearch,80326
@@ -944,41 +944,26 @@ employdiversity.com,jobsearch,357466
 indeed.com,jobsearch,457
 monster.lu,jobsearch,954679
 cv-library.co.uk,jobsearch,32260
-f3322.org,jobsearch,388717
 cvmarket.lt,jobsearch,150571
 adecco.fr,jobsearch,240986
 keljob.com,jobsearch,840471
 salesjobs.com,jobsearch,364797
-frpk.xyz,jobsearch,333838
-gianyarkab.go.id,jobsearch,90214
 aviationjobsearch.com,jobsearch,540985
 dobraprace.cz,jobsearch,494986
-chtsite.com,jobsearch,40752
 hcareers.com,jobsearch,289803
-cartegriseminute.fr,jobsearch,550133
-divorce.com,jobsearch,293295
 jobs.co.uk,jobsearch,211423
 welcometothejungle.com,jobsearch,20474
-erodate.pl,jobsearch,21829
 jobs.net,jobsearch,115729
-bwsr.eu,jobsearch,834345
 jobijoba.com,jobsearch,52807
-dubya.net,jobsearch,133401
 guidicar.it,jobsearch,779560
-caribfind.tel,jobsearch,612042
 jobs.ch,jobsearch,35751
 snagajob.com,jobsearch,36978
-chatgptbygoogle.com,jobsearch,434229
-gofirmware.com,jobsearch,377135
 infojobs.com,jobsearch,452104
-blofin.com,jobsearch,32106
-claudfront.net,jobsearch,738214
 jobs.com,jobsearch,512344
 ostjob.ch,jobsearch,337296
 optioncarriere.com,jobsearch,364603
 tecnoempleo.com,jobsearch,148431
 dailylocal.com,news,113507
-spiegel.de,news,697
 marshallindependent.com,news,398595
 actu-transport-logistique.fr,news,660099
 argusobserver.com,news,353242
@@ -1027,7 +1012,6 @@ suntimes.com,news,5991
 turlockjournal.com,news,431117
 wiscnews.com,news,132070
 chassimages.com,news,123815
-fredericksburg.com,news,62397
 hotsr.com,news,201129
 wctrib.com,news,143737
 sanluisobispo.com,news,49309
@@ -1067,7 +1051,6 @@ pressofatlanticcity.com,news,48691
 mountvernonnews.com,news,675943
 suncommercial.com,news,269714
 brownsvilleherald.com,news,306451
-nouvelobs.com,news,7043
 laprovence.com,news,22414
 theguardian.com,news,198
 syracuse.com,news,13665
@@ -1081,7 +1064,6 @@ heritage.com,news,844476
 whittierdailynews.com,news,107746
 thekansan.com,news,885799
 independenttribune.com,news,255735
-delawareonline.com,news,27898
 timesnews.net,news,120483
 dailypress.com,news,33912
 5-tv.ru,news,17432
@@ -1177,6 +1159,10 @@ apollo.lv,news,53877
 thegleaner.com,news,286202
 latribune.fr,news,13745
 somdnews.com,news,206523
+philasun.com,news,655166
+newsitem.com,news,261029
+salamancapress.com,news,996125
+lechorepublicain.fr,news,51612
 radioclassique.fr,radiotv,115943
 106sertaneja.com.br,radiotv,747107
 spotify.com,radiotv,77
@@ -1198,7 +1184,6 @@ laradioplus.com,radiotv,654850
 cheriefm.fr,radiotv,195410
 sabervivirtv.com,radiotv,156692
 radioacktiva.com,radiotv,361678
-sweetfm.fr,radiotv,971608
 salamancartvaldia.es,radiotv,124023
 radiomeuh.com,radiotv,558775
 furniturechoice.co.uk,shopping,428541
@@ -1347,7 +1332,6 @@ ringside.com,shopping,536340
 bunches.co.uk,shopping,468332
 bookpeople.com,shopping,207583
 boulanger.com,shopping,7507
-appliancepartspros.com,shopping,39903
 ba-sh.com,shopping,27789
 abaa.org,shopping,169815
 palmbeachjewelry.com,shopping,306860
@@ -1401,6 +1385,7 @@ airsofthispana.com,shopping,339220
 qvb.com.au,shopping,937404
 bowlingball.com,shopping,225031
 mall.cz,shopping,173502
+naturalgrocers.com,shopping,161658
 dxy.com,socialnet,279805
 anobii.com,socialnet,35069
 facebook.fr,socialnet,146328
@@ -1435,7 +1420,6 @@ designbump.com,socialnet,569112
 geni.com,socialnet,11959
 tokcount.com,socialnet,822394
 ravelry.com,socialnet,5702
-reddit.com,socialnet,116
 ecademy.com,socialnet,139507
 viadeo.com,socialnet,23178
 vkontakte.ru,socialnet,1553
@@ -1581,7 +1565,6 @@ office365.com,webmail,134
 webmail.co.za,webmail,166506
 gmail.ru,webmail,516480
 laposte.net,webmail,22890
-inbox.lv,webmail,14141
 spikenow.com,webmail,79224
 hotbox.ru,webmail,224393
 hotmail.fr,webmail,345815

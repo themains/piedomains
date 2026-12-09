@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tests/eval/ut1_tranco.csv`, an evaluation set of 1,570 popular domains labeled by the
+  UT1 blacklists (CC BY-SA 4.0), and `training/build_ut1_eval.py`, which rebuilds it. Rows
+  exclude the training split, sites the model trained on under another name, and domains
+  UT1 also lists as threats or as having changed hands.
 - New `tls_error` code for a TLS failure in the site's setup: an expired, self-signed
   or wrong-host certificate, or no protocol or cipher in common. It is not retryable,
   and the archive.org fallback now tries these domains; certificate verification stays

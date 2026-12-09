@@ -10,7 +10,11 @@ not produce.
 **What keeps it honest.**
 
 * Only domains outside the training split (:func:`splits.is_held_out`) are kept, so no
-  domain the model trained on can be scored.
+  domain the model trained on can be scored. The split hashes the full name, so
+  ``forum.spiegel.de`` can be in training while ``spiegel.de`` is held out; a domain
+  related that way to a training-split domain of the corpus is dropped too.
+* A domain UT1 also lists as a threat or as having changed hands
+  (:data:`UT1_DISQUALIFYING`) is dropped: its mapped label likely describes a past owner.
 * Only UT1 categories with a clear piedomains equivalent are mapped (:data:`UT1_TO_OURS`).
   A domain UT1 places in two mapped classes that disagree is dropped, not resolved.
 * Selection within a class is by SHA-256 of the domain, a pure function, so the same
@@ -23,10 +27,16 @@ not produce.
 ago may now be parked, so read ``parked`` and ``unavailable`` predictions as possible label
 rot rather than model error.
 
-Usage::
+**Source and license.** UT1 is compiled by Fabrice Prigent at Université Toulouse
+Capitole (https://dsi.ut-capitole.fr/blacklists/) and licensed CC BY-SA 4.0. The CSV
+this writes is a derived work: UT1 categories mapped to piedomains classes, intersected
+with Tranco and filtered as above. Its header says so.
+
+Usage (``screenshot-index.tab`` comes with ``download_corpus.py --set labels``)::
 
     uv run python -m piedomains.training.build_ut1_eval \\
         --ut1 data/ut1/blacklists --tranco data/tranco-GQ5JK.csv --tranco-id GQ5JK \\
+        --ut1-date 2026-12-08 --corpus data/screenshot-index.tab \\
         --per-class 200 --out tests/eval/ut1_tranco.csv
 """
 
@@ -71,6 +81,91 @@ UT1_TO_OURS: dict[str, str] = {
 }
 
 
+#: UT1 categories that disqualify a domain whatever else it is listed under: threats,
+#: whose listing usually means a compromised or hijacked site, and ``reaffected``,
+#: domains UT1 knows to have changed owner.
+UT1_DISQUALIFYING: tuple[str, ...] = (
+    "cryptojacking",
+    "ddos",
+    "malware",
+    "phishing",
+    "reaffected",
+    "stalkerware",
+)
+
+
+def _read_domains(path: Path) -> set[str]:
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return {
+            d for line in fh if (d := line.strip().lower()) and not d.startswith("#")
+        }
+
+
+def load_disqualified(root: Path) -> set[str]:
+    """Domains in any of :data:`UT1_DISQUALIFYING`.
+
+    Args:
+        root: The ``blacklists`` directory from the UT1 tarball.
+
+    Returns:
+        set[str]: The domains to exclude.
+    """
+    out: set[str] = set()
+    for category in UT1_DISQUALIFYING:
+        out |= _read_domains(root / category / "domains")
+    return out
+
+
+def load_train_domains(path: Path) -> set[str]:
+    """Training-split domains of the corpus, from ``screenshot-index.tab``.
+
+    Args:
+        path: The ``index,full_domain`` corpus index.
+
+    Returns:
+        set[str]: Corpus domains in the training split.
+    """
+    with open(path, encoding="utf-8") as fh:
+        return {
+            d
+            for row in csv.DictReader(fh)
+            if (d := row["full_domain"].strip().lower()) and not is_held_out(d)
+        }
+
+
+def related_to_training(domain: str, train: set[str], train_parents: set[str]) -> bool:
+    """Whether ``domain`` is a parent or subdomain of a training-split domain.
+
+    Args:
+        domain: Candidate evaluation domain.
+        train: Training-split corpus domains.
+        train_parents: Every proper parent suffix of a domain in ``train``.
+
+    Returns:
+        bool: True if the model has seen the same site under another name.
+    """
+    if domain in train_parents:
+        return True
+    labels = domain.split(".")
+    return any(".".join(labels[i:]) in train for i in range(1, len(labels) - 1))
+
+
+def parents_of(domains: set[str]) -> set[str]:
+    """Every proper parent suffix (two labels or more) of each domain.
+
+    Args:
+        domains: Domain names.
+
+    Returns:
+        set[str]: ``a.b.c.com`` contributes ``b.c.com`` and ``c.com``.
+    """
+    out: set[str] = set()
+    for domain in domains:
+        labels = domain.split(".")
+        out.update(".".join(labels[i:]) for i in range(1, len(labels) - 1))
+    return out
+
+
 def load_ut1(root: Path) -> dict[str, set[str]]:
     """Map each listed domain to the piedomains classes UT1 implies for it.
 
@@ -83,13 +178,8 @@ def load_ut1(root: Path) -> dict[str, set[str]]:
     """
     labels: dict[str, set[str]] = defaultdict(set)
     for category, ours in UT1_TO_OURS.items():
-        with open(
-            root / category / "domains", encoding="utf-8", errors="replace"
-        ) as fh:
-            for line in fh:
-                domain = line.strip().lower()
-                if domain and not domain.startswith("#"):
-                    labels[domain].add(ours)
+        for domain in _read_domains(root / category / "domains"):
+            labels[domain].add(ours)
     return labels
 
 
@@ -107,7 +197,11 @@ def load_tranco(path: Path) -> dict[str, int]:
 
 
 def build(
-    ut1: dict[str, set[str]], tranco: dict[str, int], per_class: int
+    ut1: dict[str, set[str]],
+    tranco: dict[str, int],
+    per_class: int,
+    disqualified: set[str] = frozenset(),
+    train: set[str] = frozenset(),
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Select the evaluation rows.
 
@@ -115,11 +209,14 @@ def build(
         ut1: Output of :func:`load_ut1`.
         tranco: Output of :func:`load_tranco`.
         per_class: Most domains to keep for one class.
+        disqualified: Output of :func:`load_disqualified`.
+        train: Output of :func:`load_train_domains`.
 
     Returns:
         tuple: The rows, and counts of why candidates were dropped.
     """
-    dropped = {"ambiguous": 0, "train_split": 0}
+    train_parents = parents_of(train)
+    dropped = {"ambiguous": 0, "disqualified": 0, "train_split": 0, "train_site": 0}
     by_class: dict[str, list[str]] = defaultdict(list)
     for domain in tranco:
         classes = ut1.get(domain)
@@ -128,8 +225,14 @@ def build(
         if len(classes) > 1:
             dropped["ambiguous"] += 1
             continue
+        if domain in disqualified:
+            dropped["disqualified"] += 1
+            continue
         if not is_held_out(domain):
             dropped["train_split"] += 1
+            continue
+        if related_to_training(domain, train, train_parents):
+            dropped["train_site"] += 1
             continue
         by_class[next(iter(classes))].append(domain)
 
@@ -165,15 +268,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--tranco-id", required=True, help="Tranco list ID, recorded")
     parser.add_argument("--ut1-date", required=True, help="UT1 download date, recorded")
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        required=True,
+        help="screenshot-index.tab, to exclude sites the model trained on",
+    )
     parser.add_argument("--per-class", type=int, default=200)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    rows, dropped = build(load_ut1(args.ut1), load_tranco(args.tranco), args.per_class)
+    rows, dropped = build(
+        load_ut1(args.ut1),
+        load_tranco(args.tranco),
+        args.per_class,
+        disqualified=load_disqualified(args.ut1),
+        train=load_train_domains(args.corpus),
+    )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="") as fh:
         fh.write(
             "# Popular domains labeled by UT1, built by training/build_ut1_eval.py.\n"
+            "# UT1 by Fabrice Prigent, Universite Toulouse Capitole, CC BY-SA 4.0:\n"
+            "# https://dsi.ut-capitole.fr/blacklists/ -- categories mapped to piedomains\n"
+            "# classes, intersected with Tranco, and filtered; see the builder.\n"
             f"# Tranco list {args.tranco_id}; UT1 downloaded {args.ut1_date}.\n"
             "# Held-out split only; read that module's docstring before trusting a score.\n"
         )
