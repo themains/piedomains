@@ -47,6 +47,7 @@ import csv
 import hashlib
 import sys
 from collections import defaultdict
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from .splits import is_held_out
@@ -133,7 +134,9 @@ def load_train_domains(path: Path) -> set[str]:
         }
 
 
-def related_to_training(domain: str, train: set[str], train_parents: set[str]) -> bool:
+def related_to_training(
+    domain: str, train: AbstractSet[str], train_parents: AbstractSet[str]
+) -> bool:
     """Whether ``domain`` is a parent or subdomain of a training-split domain.
 
     Args:
@@ -150,7 +153,7 @@ def related_to_training(domain: str, train: set[str], train_parents: set[str]) -
     return any(".".join(labels[i:]) in train for i in range(1, len(labels) - 1))
 
 
-def parents_of(domains: set[str]) -> set[str]:
+def parents_of(domains: AbstractSet[str]) -> set[str]:
     """Every proper parent suffix (two labels or more) of each domain.
 
     Args:
@@ -200,8 +203,8 @@ def build(
     ut1: dict[str, set[str]],
     tranco: dict[str, int],
     per_class: int,
-    disqualified: set[str] = frozenset(),
-    train: set[str] = frozenset(),
+    disqualified: AbstractSet[str] = frozenset(),
+    train: AbstractSet[str] = frozenset(),
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Select the evaluation rows.
 
