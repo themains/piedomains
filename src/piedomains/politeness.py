@@ -202,8 +202,14 @@ class HostThrottle:
     navigations -- one page is opened per URL and all of them are gathered at once -- so
     without this a batch of 500 hits 500 pages simultaneously.
 
-    Locks are created on first use so they bind to whatever loop is running, since every
-    public entry point here builds a fresh one.
+    Every public entry point builds a fresh event loop, and the fetcher keeps one throttle
+    across batches. asyncio primitives bind to the first loop that waits on them, so the
+    semaphore and locks are rebuilt whenever the running loop changes; reusing them failed
+    every fetch that had to wait in the second and later batches.
+
+    That assumes loops run one after another, as every entry point does today. Two
+    threads running loops at once on one throttle would each rebuild the semaphore, and
+    together exceed ``max_concurrent``; give each thread its own throttle.
     """
 
     def __init__(
@@ -221,7 +227,25 @@ class HostThrottle:
         self._max_concurrent = max_concurrent
         self._semaphore: asyncio.Semaphore | None = None
         self._locks: dict[str, asyncio.Lock] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._last: dict[str, float] = {}
+
+    def _bind(self) -> asyncio.Semaphore:
+        """Rebuild the loop-bound primitives if the running loop has changed.
+
+        ``_last`` survives, so per-host spacing still holds across batches.
+
+        Returns:
+            asyncio.Semaphore: The limiter for the running loop.
+        """
+        loop = asyncio.get_running_loop()
+        semaphore = self._semaphore
+        if semaphore is None or loop is not self._loop:
+            semaphore = asyncio.Semaphore(self._max_concurrent)
+            self._semaphore = semaphore
+            self._loop = loop
+            self._locks = {}
+        return semaphore
 
     def _sem(self) -> asyncio.Semaphore:
         """The global semaphore, created inside the running loop.
@@ -229,9 +253,7 @@ class HostThrottle:
         Returns:
             asyncio.Semaphore: The shared limiter.
         """
-        if self._semaphore is None:
-            self._semaphore = asyncio.Semaphore(self._max_concurrent)
-        return self._semaphore
+        return self._bind()
 
     async def wait(self, url: str, delay: float | None = None) -> None:
         """Block until it is polite to request this URL.
@@ -240,6 +262,7 @@ class HostThrottle:
             url: The URL about to be fetched.
             delay: Override the configured delay, e.g. with a host's ``Crawl-delay``.
         """
+        self._bind()
         host = urlsplit(url).netloc.lower()
         wanted = max(self.delay, delay or 0.0)
 
