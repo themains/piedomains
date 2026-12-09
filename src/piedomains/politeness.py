@@ -206,6 +206,10 @@ class HostThrottle:
     across batches. asyncio primitives bind to the first loop that waits on them, so the
     semaphore and locks are rebuilt whenever the running loop changes; reusing them failed
     every fetch that had to wait in the second and later batches.
+
+    That assumes loops run one after another, as every entry point does today. Two
+    threads running loops at once on one throttle would each rebuild the semaphore, and
+    together exceed ``max_concurrent``; give each thread its own throttle.
     """
 
     def __init__(

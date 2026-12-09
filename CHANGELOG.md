@@ -20,8 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its semaphore and per-host locks are now rebuilt when the loop changes. In a
   1,590-domain run, 200 domains (13%) failed this way.
 - Bare domains on TLDs that match blocked file extensions (`.app`, `.run`, `.dmg`) are no
-  longer rejected as executable downloads. Only a URL path is checked, and the
-  `validate_domain_extensions` setting, which had never taken effect, now does.
+  longer rejected as executable downloads; only a URL path is checked.
 - Chromium network errors are named instead of reported as `unknown`:
   `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
   `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Certificate failures that requests
@@ -33,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page that breaks the in-page text script (by mutating its DOM mid-run or patching a
   built-in) no longer fails the fetch. Text now comes from the HTML that was already
   captured.
+
+### Removed
+
+- The `validate_domain_extensions` setting. It never took effect, and honoring it would
+  have rejected every `.com` domain, since `.com` is also a blocked extension.
 
 ## [0.15.0] - 2026-10-13
 
