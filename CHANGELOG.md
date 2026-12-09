@@ -32,7 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
   `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Since these codes are
   archive-recoverable, the fallback now runs for them.
-
 - Batch fetches now send every archive-recoverable failure to archive.org (timeouts,
   connection, DNS, HTTP and TLS errors), as single fetches already did. Before, only
   bot walls went to the archive.
