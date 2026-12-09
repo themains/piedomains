@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `tests/eval/ut1_tranco.csv`, an evaluation set of 1,570 popular domains labeled by the
+  UT1 blacklists (CC BY-SA 4.0), and `training/build_ut1_eval.py`, which rebuilds it. Rows
+  exclude the training split, sites the model trained on under another name, and domains
+  UT1 also lists as threats or as having changed hands.
+
 ### Fixed
 
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
