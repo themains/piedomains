@@ -140,60 +140,25 @@ class ContentValidator:
 
         # Check for dangerous file extensions, but distinguish between domains and file paths
         if not ignore_extensions:
-            # Common domain TLDs that should not be blocked
-            domain_tlds = {
-                ".com",
-                ".org",
-                ".net",
-                ".edu",
-                ".gov",
-                ".mil",
-                ".int",
-                ".info",
-                ".biz",
-                ".name",
-                ".pro",
-                ".museum",
-                ".coop",
-                ".aero",
-                ".jobs",
-                ".mobi",
-                ".travel",
-                ".tel",
-                ".asia",
-                ".cat",
-                ".post",
-                ".xxx",
-            }
-
-            # Parse URL to distinguish domain from path
             from urllib.parse import urlparse
 
             parsed = urlparse(url if "://" in url else f"http://{url}")
             domain = parsed.netloc.lower()
             path = parsed.path.lower()
+            # A bare domain names a site, not a file: ``pornpics.app`` and ``rabbit.run``
+            # end in real TLDs that happen to match extensions. Only a path can name a
+            # download, unless the caller opts into checking domains too.
+            bare = path in ("", "/")
+            check_domain = bare and bool(
+                self.config.get("validate_domain_extensions", False)
+            )
 
-            # Only validate file extensions in the path, not the domain
             for ext in self.config.blocked_extensions:
                 ext_lower = ext.lower()
-
-                # Skip if this is just a domain ending in a TLD (unless explicitly configured to validate domains)
-                if (
-                    path in ("", "/")
-                    and any(domain.endswith(tld) for tld in domain_tlds)
-                    and not getattr(self.config, "validate_domain_extensions", False)
-                ):
-                    continue
-
-                # Check for dangerous extensions in the path
                 if (
                     path.endswith(ext_lower)
                     or f"{ext_lower}?" in path
-                    or (
-                        path == ""
-                        and url.lower().endswith(ext_lower)
-                        and not any(url.lower().endswith(tld) for tld in domain_tlds)
-                    )
+                    or (check_domain and domain.endswith(ext_lower))
                 ):
                     error_msg = (
                         f"Blocked file extension detected: {ext}\n"

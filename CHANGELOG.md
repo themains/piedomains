@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Fetches no longer fail with "bound to a different event loop" after the first batch.
+  The fetcher keeps one throttle across batches and each batch runs in a new event loop;
+  its semaphore and per-host locks are now rebuilt when the loop changes. In a
+  1,590-domain run, 200 domains (13%) failed this way.
+- Bare domains on TLDs that match blocked file extensions (`.app`, `.run`, `.dmg`) are no
+  longer rejected as executable downloads. Only a URL path is checked, and the
+  `validate_domain_extensions` setting, which had never taken effect, now does.
+
 ## [0.15.0] - 2026-10-13
 
 ### Added

@@ -166,6 +166,27 @@ class TestHostThrottle(unittest.TestCase):
         self.assertTrue(run(once()))
         self.assertTrue(asyncio.run(once()))
 
+    def test_contended_fetches_survive_a_second_loop(self):
+        # The fetcher keeps one throttle across batches and each batch gets a new loop.
+        # The semaphore binds to the first loop that waits on it, so before the fix every
+        # fetch that had to queue in batch two failed with "bound to a different event
+        # loop" -- 200 of 1,590 domains in the UT1 evaluation.
+        throttle = HostThrottle(delay=0.0, max_concurrent=2, jitter=0.0)
+
+        async def one(i):
+            async with throttle.limit():
+                await throttle.wait(f"https://test.org/{i}")
+                await asyncio.sleep(0.01)
+
+        async def batch():
+            return await asyncio.gather(
+                *(one(i) for i in range(5)), return_exceptions=True
+            )
+
+        for _ in range(2):
+            results = asyncio.run(batch())
+            self.assertEqual([r for r in results if isinstance(r, Exception)], [])
+
 
 class _RobotsServer(BaseHTTPRequestHandler):
     """Serves a robots.txt that disallows everything, and records every path asked for."""
