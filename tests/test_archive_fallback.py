@@ -111,7 +111,7 @@ class TestFallbackTriggers(unittest.TestCase):
     def test_tls_error_triggers_it(self):
         """A broken certificate is read from the archive, not by skipping verification."""
         bad_cert = FetchResult(
-            url="https://webaccess.co.id/",
+            url="https://cert.test.org/",
             success=False,
             error_code=ErrorCode.TLS_ERROR.value,
         )
@@ -138,7 +138,7 @@ class TestFallbackTriggers(unittest.TestCase):
             ErrorCode.THIN_CONTENT.value,
         ]
         fetched = [
-            FetchResult(url=f"https://d{i}.test/", success=False, error_code=c)
+            FetchResult(url=f"https://test.org/{i}", success=False, error_code=c)
             for i, c in enumerate(codes)
         ]
         recovered = FetchResult(

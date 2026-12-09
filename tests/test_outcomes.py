@@ -48,7 +48,7 @@ class TestClassifyException(unittest.TestCase):
     def test_tls_failures_are_named(self):
         """Messages copied from a UT1 x Tranco evaluation run, where all were `unknown`."""
         cases = [
-            "Page.goto: net::ERR_CERT_COMMON_NAME_INVALID at https://webaccess.co.id/",
+            "Page.goto: net::ERR_CERT_COMMON_NAME_INVALID at https://cert.test.org/",
             "Page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://a.example/",
             "Page.goto: net::ERR_CERT_DATE_INVALID at https://a.example/",
             "Page.goto: net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH at https://a.example/",
@@ -74,13 +74,13 @@ class TestClassifyException(unittest.TestCase):
 
     def test_chromium_network_errors_are_named(self):
         cases = {
-            "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://indusind.com/": (
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://dns.test.org/": (
                 ErrorCode.DNS_ERROR
             ),
             "Page.goto: net::ERR_ADDRESS_UNREACHABLE at https://a.example/": (
                 ErrorCode.CONNECTION_ERROR
             ),
-            "Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://northerntrust.com/": (
+            "Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://h2.test.org/": (
                 ErrorCode.CONNECTION_ERROR
             ),
             "Page.goto: net::ERR_CONNECTION_REFUSED at https://a.example/": (
