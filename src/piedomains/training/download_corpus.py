@@ -84,6 +84,10 @@ def session() -> requests.Session:
     )
     adapter = HTTPAdapter(max_retries=retry)
     http = requests.Session()
+    # Dataverse answers 403 to the default python-requests agent.
+    http.headers["User-Agent"] = (
+        "piedomains-download-corpus (+https://github.com/themains/piedomains)"
+    )
     http.mount("https://", adapter)
     http.mount("http://", adapter)
     return http
