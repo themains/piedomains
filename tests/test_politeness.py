@@ -187,6 +187,21 @@ class TestHostThrottle(unittest.TestCase):
             results = asyncio.run(batch())
             self.assertEqual([r for r in results if isinstance(r, Exception)], [])
 
+    def test_same_host_waits_survive_a_second_loop(self):
+        # With a delay, waits on one host queue on its lock, which binds to a loop just
+        # as the semaphore does. Rebuilding only the semaphore still fails batch two.
+        throttle = HostThrottle(delay=0.02, max_concurrent=8, jitter=0.0)
+
+        async def batch():
+            return await asyncio.gather(
+                *(throttle.wait("https://test.org/") for _ in range(3)),
+                return_exceptions=True,
+            )
+
+        for _ in range(2):
+            results = asyncio.run(batch())
+            self.assertEqual([r for r in results if isinstance(r, Exception)], [])
+
 
 class _RobotsServer(BaseHTTPRequestHandler):
     """Serves a robots.txt that disallows everything, and records every path asked for."""

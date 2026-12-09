@@ -2,7 +2,7 @@
 
 """Tests for the file-extension check in URL validation.
 
-Domains on TLDs that look like extensions (``.app``, ``.run``, ``.zip``) were rejected
+Domains on TLDs that look like extensions (``.app``, ``.run``, ``.dmg``) were rejected
 as executable downloads before any fetch. A bare domain names a site; only a path can
 name a file.
 """
@@ -20,8 +20,8 @@ class TestExtensionCheck(unittest.TestCase):
     def test_bare_domains_on_extension_like_tlds_are_allowed(self):
         for url in (
             "pornpics.app",
+            "cnn.com",
             "https://rabbit.run",
-            "https://test.org.zip/",
             "x.dmg",
         ):
             with self.subTest(url=url):
@@ -37,10 +37,8 @@ class TestExtensionCheck(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertFalse(self.validator.validate_url_offline(url).is_safe)
 
-    def test_domain_checking_is_still_available_on_request(self):
-        config = Config()
-        config.set("validate_domain_extensions", True)
-        result = ContentValidator(config).validate_url_offline("pornpics.app")
+    def test_extension_checks_ignore_case(self):
+        result = self.validator.validate_url_offline("https://example.com/SETUP.EXE")
         self.assertFalse(result.is_safe)
 
 

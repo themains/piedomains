@@ -171,7 +171,6 @@ class Config:
         "content_safety_mode": "moderate",  # strict, moderate, permissive (default: moderate for better UX)
         "max_content_length": 10 * 1024 * 1024,  # 10MB max download size
         "sandbox_mode_required": False,  # Force sandbox execution for risky content
-        "validate_domain_extensions": False,  # If True, validate domain TLDs (usually False for better UX)
         # Allowed content types (MIME types)
         "allowed_content_types": [
             "text/html",

@@ -138,28 +138,18 @@ class ContentValidator:
         """Validate URL patterns for suspicious content."""
         warnings = []
 
-        # Check for dangerous file extensions, but distinguish between domains and file paths
+        # Check the path for dangerous file extensions
         if not ignore_extensions:
             from urllib.parse import urlparse
 
             parsed = urlparse(url if "://" in url else f"http://{url}")
-            domain = parsed.netloc.lower()
             path = parsed.path.lower()
-            # A bare domain names a site, not a file: ``pornpics.app`` and ``rabbit.run``
-            # end in real TLDs that happen to match extensions. Only a path can name a
-            # download, unless the caller opts into checking domains too.
-            bare = path in ("", "/")
-            check_domain = bare and bool(
-                self.config.get("validate_domain_extensions", False)
-            )
-
+            # Only a path can name a download. A bare domain names a site:
+            # ``pornpics.app`` and ``rabbit.run`` end in real TLDs that happen to
+            # match extensions, and so does ``.com``.
             for ext in self.config.blocked_extensions:
                 ext_lower = ext.lower()
-                if (
-                    path.endswith(ext_lower)
-                    or f"{ext_lower}?" in path
-                    or (check_domain and domain.endswith(ext_lower))
-                ):
+                if path.endswith(ext_lower):
                     error_msg = (
                         f"Blocked file extension detected: {ext}\n"
                         f"This appears to be a binary/executable file.\n"
