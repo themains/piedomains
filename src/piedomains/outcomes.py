@@ -67,9 +67,10 @@ class ErrorCode(StrEnum):
     #: needs to get a favorable roll.
     PRIVATE_ADDRESS = "private_address"
     CONNECTION_ERROR = "connection_error"
-    #: The TLS handshake failed: an expired, self-signed or wrong-host
-    #: certificate, or no shared protocol. A property of the site's setup, so
-    #: not retryable; archive.org may still hold the page.
+    #: The TLS handshake failed for a reason in the site's setup: an expired,
+    #: self-signed or wrong-host certificate, or no protocol or cipher in common.
+    #: Not retryable; archive.org may still hold the page. Handshake resets and
+    #: other possibly transient SSL failures are ``connection_error`` instead.
     TLS_ERROR = "tls_error"
     TIMEOUT = "timeout"
     HTTP_ERROR = "http_error"
@@ -108,16 +109,24 @@ RETRYABLE: frozenset[ErrorCode] = frozenset(
 )
 
 
-#: Message fragments of a failed TLS handshake from Python's ssl module (as
-#: wrapped by requests/urllib3) and from Chromium (``net::ERR_CERT_*``,
-#: ``net::ERR_SSL_*``).
+#: Message fragments that name a TLS failure inherent to the site's setup: a
+#: certificate that fails verification, or no protocol or cipher in common.
+#: Specific enough not to match a hostname or URL in an unrelated message.
 _TLS_MARKERS: tuple[str, ...] = (
-    "sslerror",
     "certificate_verify_failed",
     "certificate verify failed",
     "net::err_cert_",
-    "net::err_ssl_",
+    "net::err_ssl_version_or_cipher_mismatch",
+    "net::err_ssl_unrecognized_name_alert",
     "net::err_bad_ssl_client_auth_cert",
+)
+
+#: TLS failures that are often transient (a reset or a middlebox mid-handshake),
+#: kept retryable rather than frozen into a permanent verdict.
+_TRANSIENT_TLS_MARKERS: tuple[str, ...] = (
+    "net::err_ssl_protocol_error",
+    "eof occurred in violation of protocol",
+    "unexpected_eof_while_reading",
 )
 
 #: Chromium network error names, lowercased, from
@@ -134,6 +143,23 @@ _CHROMIUM_NET_ERRORS: dict[str, ErrorCode] = {
     "net::err_empty_response": ErrorCode.CONNECTION_ERROR,
     "net::err_timed_out": ErrorCode.TIMEOUT,
 }
+
+
+def _is_ssl_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is an SSL error from the stdlib or an HTTP library's wrapper.
+
+    requests and httpx define their own ``SSLError`` classes, not subclasses of
+    :class:`ssl.SSLError`, so match on the class name across the MRO.
+
+    Args:
+        exc: The exception to test.
+
+    Returns:
+        bool: True for an SSL error of any origin.
+    """
+    return isinstance(exc, ssl.SSLError) or any(
+        cls.__name__ == "SSLError" for cls in type(exc).__mro__
+    )
 
 
 def classify_exception(exc: BaseException) -> ErrorCode:
@@ -164,8 +190,19 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     # Checked before the generic text rules: requests reports a certificate
     # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which
     # the "connection" rule below would otherwise claim.
-    if isinstance(exc, ssl.SSLError) or any(m in text for m in _TLS_MARKERS):
+    if any(m in text for m in _TRANSIENT_TLS_MARKERS) or isinstance(
+        exc, ssl.SSLEOFError
+    ):
+        return ErrorCode.CONNECTION_ERROR
+    if "timed out" in text and _is_ssl_error(exc):
+        return ErrorCode.TIMEOUT
+    if any(m in text for m in _TLS_MARKERS) or isinstance(
+        exc, ssl.SSLCertVerificationError
+    ):
         return ErrorCode.TLS_ERROR
+    # Any other SSL failure says nothing about whether it will recur.
+    if _is_ssl_error(exc):
+        return ErrorCode.CONNECTION_ERROR
     # Chromium names network failures net::ERR_*; Playwright passes them
     # through in the message. Only names whose meaning is unambiguous.
     for marker, code in _CHROMIUM_NET_ERRORS.items():

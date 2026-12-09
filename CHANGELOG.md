@@ -9,9 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- New `tls_error` code for a failed TLS handshake (expired, self-signed or wrong-host
-  certificate; no shared protocol). It is not retryable, and the archive.org fallback
-  now tries these domains; certificate verification stays on for live fetches.
+- New `tls_error` code for a TLS failure in the site's setup: an expired, self-signed
+  or wrong-host certificate, or no protocol or cipher in common. It is not retryable,
+  and the archive.org fallback now tries these domains; certificate verification stays
+  on for live fetches. Handshake resets and other SSL failures that may be transient
+  are `connection_error`. This adds a code to the output contract, so the R sibling
+  (rdomains) needs a matching contract update.
 
 ### Fixed
 
@@ -23,15 +26,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer rejected as executable downloads; only a URL path is checked.
 - Chromium network errors are named instead of reported as `unknown`:
   `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
-  `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Certificate failures that requests
-  reports as "HTTPSConnectionPool ... SSLError" move from `connection_error` to
-  `tls_error`. Since these codes are archive-recoverable, the fallback now runs for them.
+  `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Since these codes are
+  archive-recoverable, the fallback now runs for them.
+
 - Batch fetches now send every archive-recoverable failure to archive.org (timeouts,
   connection, DNS, HTTP and TLS errors), as single fetches already did. Before, only
   bot walls went to the archive.
 - A page that breaks the in-page text script (by mutating its DOM mid-run or patching a
   built-in) no longer fails the fetch. Text now comes from the HTML that was already
   captured.
+
+### Changed
+
+- Certificate verification failures reported by requests ("HTTPSConnectionPool ...
+  CERTIFICATE_VERIFY_FAILED") move from `connection_error` to `tls_error`, so their
+  `retryable` flag changes from true to false. Callers that retry on `retryable` stop
+  retrying them.
+- The batch archive fallback stops at the first rate-limit answer from archive.org.
+  The remaining failed domains keep their live verdict.
 
 ### Removed
 

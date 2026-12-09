@@ -74,6 +74,8 @@ class FetchResult:
     #: hit a bot wall and was recovered from archive.org reports ``archive``, so
     #: a caller can tell which rows are not the site as it stands today.
     source: str = "live"
+    #: When the archive fallback ran and failed, the archive's own error code.
+    archive_error_code: str = ""
 
 
 class BaseFetcher:
@@ -282,6 +284,7 @@ class BaseFetcher:
                 extra={"domain": domain, "stage": "fetch", "source": "archive"},
             )
             result.error = f"{result.error}; {recovered.error}"
+            result.archive_error_code = recovered.error_code
             # Only a definitive "the archive does not have this" is terminal.
             # archive.org being rate-limited or unreachable says nothing about
             # the domain, so that stays retryable rather than being frozen into
@@ -979,7 +982,9 @@ class PlaywrightFetcher(BaseFetcher):
         :meth:`fetch_single` falls back on; it used to cover bot walls only, so a
         batch left timeouts and certificate failures unrecovered that a single
         fetch would have recovered. Serialized because archive.org is
-        rate-limited.
+        rate-limited, and stops at the first rate-limit answer: the rest of the
+        batch would only be refused too, each after its own retries. Domains not
+        tried keep their live verdict, which says whether to retry them.
 
         Args:
             fetched: Live results, in the order of ``screenshot_paths``.
@@ -990,8 +995,19 @@ class PlaywrightFetcher(BaseFetcher):
             by the archive's answer.
         """
         for i, result in enumerate(fetched):
-            if result.error_code in _ARCHIVE_RECOVERABLE:
-                fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
+            if result.error_code not in _ARCHIVE_RECOVERABLE:
+                continue
+            fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
+            if fetched[i].archive_error_code == ErrorCode.ARCHIVE_RATE_LIMITED.value:
+                skipped = sum(
+                    r.error_code in _ARCHIVE_RECOVERABLE for r in fetched[i + 1 :]
+                )
+                logger.warning(
+                    f"archive.org is rate-limiting; skipping the archive fallback "
+                    f"for the remaining {skipped} failed domains in this batch",
+                    extra={"stage": "fetch", "source": "archive"},
+                )
+                break
         return fetched
 
     # Synchronous wrapper methods for compatibility

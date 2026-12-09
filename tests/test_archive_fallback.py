@@ -155,6 +155,30 @@ class TestFallbackTriggers(unittest.TestCase):
         self.assertEqual(archive.call_count, 2)
         self.assertEqual([r.source for r in out], ["archive", "archive", "live"])
 
+    def test_batch_stops_asking_once_archive_rate_limits(self):
+        fetched = [
+            FetchResult(
+                url=f"https://test.org/{i}",
+                success=False,
+                error_code=ErrorCode.TIMEOUT.value,
+            )
+            for i in range(4)
+        ]
+        limited = FetchResult(
+            url="https://web.archive.org/...",
+            success=False,
+            error="archive.org rate limited",
+            error_code=ErrorCode.ARCHIVE_RATE_LIMITED.value,
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=limited
+        ) as archive:
+            out = run(PlaywrightFetcher()._recover_batch(fetched, ["p"] * 4))
+        archive.assert_called_once()
+        # Every domain keeps its retryable live verdict.
+        self.assertEqual({r.error_code for r in out}, {ErrorCode.TIMEOUT.value})
+
     def test_disabled_by_config(self):
         fetcher = PlaywrightFetcher()
         with (

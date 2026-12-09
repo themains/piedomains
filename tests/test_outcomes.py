@@ -52,7 +52,6 @@ class TestClassifyException(unittest.TestCase):
             "Page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://a.example/",
             "Page.goto: net::ERR_CERT_DATE_INVALID at https://a.example/",
             "Page.goto: net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH at https://a.example/",
-            "Page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://a.example/",
             # requests wraps it in a message that also says "Connection".
             "HTTPSConnectionPool(host='madpain.com', port=443): Max retries "
             "exceeded with url: / (Caused by SSLError(SSLCertVerificationError("
@@ -68,6 +67,52 @@ class TestClassifyException(unittest.TestCase):
             classify_exception(ssl.SSLCertVerificationError(1, "verify failed")),
             ErrorCode.TLS_ERROR,
         )
+
+    def test_possibly_transient_tls_failures_stay_retryable(self):
+        class SSLError(OSError):  # requests' own class, not an ssl.SSLError
+            pass
+
+        cases = [
+            (
+                RuntimeError(
+                    "Page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://a.example/"
+                ),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                SSLError("[SSL: UNEXPECTED_EOF_WHILE_READING] unexpected eof"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                ssl.SSLError("_ssl.c:989: The handshake operation timed out"),
+                ErrorCode.TIMEOUT,
+            ),
+            (
+                SSLError("[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] handshake failure"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+        ]
+        for exc, expected in cases:
+            with self.subTest(exc=exc):
+                self.assertEqual(classify_exception(exc), expected)
+                self.assertIn(expected, RETRYABLE)
+
+    def test_tls_markers_do_not_match_hostnames(self):
+        """A hostname that happens to spell an error name is not a TLS failure."""
+        cases = {
+            "robots.txt disallows https://sslerror.test.org": ErrorCode.ROBOTS_BLOCKED,
+            "HTTP 429 for sslerror.test.org": ErrorCode.ARCHIVE_RATE_LIMITED,
+            "Page.goto: Timeout 30000ms exceeded at https://ssl.test.org/": (
+                ErrorCode.TIMEOUT
+            ),
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(classify_exception(RuntimeError(message)), expected)
 
     def test_tls_failures_are_not_retryable(self):
         self.assertNotIn(ErrorCode.TLS_ERROR, RETRYABLE)

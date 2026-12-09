@@ -7,6 +7,7 @@ captured, yet were reported as failed fetches.
 """
 
 import asyncio
+from unittest.mock import AsyncMock, patch
 
 from piedomains.fetchers import PlaywrightFetcher
 
@@ -52,9 +53,11 @@ def test_page_that_breaks_the_script_is_still_fetched():
                     "https://x.test/**",
                     lambda route: route.fulfill(body=hostile, content_type="text/html"),
                 )
-                return await PlaywrightFetcher()._extract_from_page(
-                    page, "https://x.test/"
-                )
+                fetcher = PlaywrightFetcher()
+                # Politeness asks the real host for robots.txt; page.route only
+                # intercepts the browser, so keep the test off the network.
+                with patch.object(fetcher, "_be_polite", AsyncMock()):
+                    return await fetcher._extract_from_page(page, "https://x.test/")
             finally:
                 await browser.close()
 
