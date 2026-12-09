@@ -19,6 +19,7 @@ Example:
 from __future__ import annotations
 
 import socket
+import ssl
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -66,6 +67,11 @@ class ErrorCode(StrEnum):
     #: needs to get a favorable roll.
     PRIVATE_ADDRESS = "private_address"
     CONNECTION_ERROR = "connection_error"
+    #: The TLS handshake failed for a reason in the site's setup: an expired,
+    #: self-signed or wrong-host certificate, or no protocol or cipher in common.
+    #: Not retryable; archive.org may still hold the page. Handshake resets and
+    #: other possibly transient SSL failures are ``connection_error`` instead.
+    TLS_ERROR = "tls_error"
     TIMEOUT = "timeout"
     HTTP_ERROR = "http_error"
     ROBOTS_BLOCKED = "robots_blocked"
@@ -103,6 +109,59 @@ RETRYABLE: frozenset[ErrorCode] = frozenset(
 )
 
 
+#: Message fragments that name a TLS failure inherent to the site's setup: a
+#: certificate that fails verification, or no protocol or cipher in common.
+#: Specific enough not to match a hostname or URL in an unrelated message.
+_TLS_MARKERS: tuple[str, ...] = (
+    "certificate_verify_failed",
+    "certificate verify failed",
+    "net::err_cert_",
+    "net::err_ssl_version_or_cipher_mismatch",
+    "net::err_ssl_unrecognized_name_alert",
+    "net::err_bad_ssl_client_auth_cert",
+)
+
+#: TLS failures that are often transient (a reset or a middlebox mid-handshake),
+#: kept retryable rather than frozen into a permanent verdict.
+_TRANSIENT_TLS_MARKERS: tuple[str, ...] = (
+    "net::err_ssl_protocol_error",
+    "eof occurred in violation of protocol",
+    "unexpected_eof_while_reading",
+)
+
+#: Chromium network error names, lowercased, from
+#: https://source.chromium.org/chromium/chromium/src/+/main:net/base/net_error_list.h
+_CHROMIUM_NET_ERRORS: dict[str, ErrorCode] = {
+    "net::err_name_not_resolved": ErrorCode.DNS_ERROR,
+    "net::err_name_resolution_failed": ErrorCode.DNS_ERROR,
+    "net::err_address_unreachable": ErrorCode.CONNECTION_ERROR,
+    "net::err_internet_disconnected": ErrorCode.CONNECTION_ERROR,
+    # Servers that close an HTTP/2 stream mid-response; several bank sites
+    # behind CDNs do this to headless browsers. Transient or not, it is a
+    # failed connection rather than an unknown.
+    "net::err_http2_protocol_error": ErrorCode.CONNECTION_ERROR,
+    "net::err_empty_response": ErrorCode.CONNECTION_ERROR,
+    "net::err_timed_out": ErrorCode.TIMEOUT,
+}
+
+
+def _is_ssl_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is an SSL error from the stdlib or an HTTP library's wrapper.
+
+    requests and httpx define their own ``SSLError`` classes, not subclasses of
+    :class:`ssl.SSLError`, so match on the class name across the MRO.
+
+    Args:
+        exc: The exception to test.
+
+    Returns:
+        bool: True for an SSL error of any origin.
+    """
+    return isinstance(exc, ssl.SSLError) or any(
+        cls.__name__ == "SSLError" for cls in type(exc).__mro__
+    )
+
+
 def classify_exception(exc: BaseException) -> ErrorCode:
     """Map an exception to a stable :class:`ErrorCode`.
 
@@ -127,6 +186,28 @@ def classify_exception(exc: BaseException) -> ErrorCode:
 
     name = type(exc).__name__.lower()
     text = f"{name} {exc}".lower()
+
+    # Checked before the generic text rules: requests reports a certificate
+    # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which
+    # the "connection" rule below would otherwise claim.
+    if any(m in text for m in _TRANSIENT_TLS_MARKERS) or isinstance(
+        exc, ssl.SSLEOFError
+    ):
+        return ErrorCode.CONNECTION_ERROR
+    if "timed out" in text and _is_ssl_error(exc):
+        return ErrorCode.TIMEOUT
+    if any(m in text for m in _TLS_MARKERS) or isinstance(
+        exc, ssl.SSLCertVerificationError
+    ):
+        return ErrorCode.TLS_ERROR
+    # Any other SSL failure says nothing about whether it will recur.
+    if _is_ssl_error(exc):
+        return ErrorCode.CONNECTION_ERROR
+    # Chromium names network failures net::ERR_*; Playwright passes them
+    # through in the message. Only names whose meaning is unambiguous.
+    for marker, code in _CHROMIUM_NET_ERRORS.items():
+        if marker in text:
+            return code
 
     if "timeout" in text:
         return ErrorCode.TIMEOUT

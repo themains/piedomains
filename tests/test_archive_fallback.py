@@ -108,6 +108,77 @@ class TestFallbackTriggers(unittest.TestCase):
         self.assertTrue(out.success)
         self.assertEqual(out.source, "archive")
 
+    def test_tls_error_triggers_it(self):
+        """A broken certificate is read from the archive, not by skipping verification."""
+        bad_cert = FetchResult(
+            url="https://cert.test.org/",
+            success=False,
+            error_code=ErrorCode.TLS_ERROR.value,
+        )
+        recovered = FetchResult(
+            url="https://web.archive.org/...",
+            success=True,
+            text="hosting domains email",
+            snapshot_timestamp="20260726153506",
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=recovered
+        ) as archive:
+            out = run(PlaywrightFetcher()._archive_fallback(bad_cert))
+        archive.assert_called_once()
+        self.assertTrue(out.success)
+        self.assertEqual(out.source, "archive")
+
+    def test_batch_falls_back_on_the_same_verdicts_as_single(self):
+        """A batch used to send only bot walls to the archive."""
+        codes = [
+            ErrorCode.TLS_ERROR.value,
+            ErrorCode.TIMEOUT.value,
+            ErrorCode.THIN_CONTENT.value,
+        ]
+        fetched = [
+            FetchResult(url=f"https://test.org/{i}", success=False, error_code=c)
+            for i, c in enumerate(codes)
+        ]
+        recovered = FetchResult(
+            url="https://web.archive.org/...",
+            success=True,
+            text="archived text",
+            snapshot_timestamp="20260726153506",
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=recovered
+        ) as archive:
+            out = run(PlaywrightFetcher()._recover_batch(fetched, ["a", "b", "c"]))
+        self.assertEqual(archive.call_count, 2)
+        self.assertEqual([r.source for r in out], ["archive", "archive", "live"])
+
+    def test_batch_stops_asking_once_archive_rate_limits(self):
+        fetched = [
+            FetchResult(
+                url=f"https://test.org/{i}",
+                success=False,
+                error_code=ErrorCode.TIMEOUT.value,
+            )
+            for i in range(4)
+        ]
+        limited = FetchResult(
+            url="https://web.archive.org/...",
+            success=False,
+            error="archive.org rate limited",
+            error_code=ErrorCode.ARCHIVE_RATE_LIMITED.value,
+            source="archive",
+        )
+        with patch.object(
+            ArchiveFetcher, "fetch_single", return_value=limited
+        ) as archive:
+            out = run(PlaywrightFetcher()._recover_batch(fetched, ["p"] * 4))
+        archive.assert_called_once()
+        # Every domain keeps its retryable live verdict.
+        self.assertEqual({r.error_code for r in out}, {ErrorCode.TIMEOUT.value})
+
     def test_disabled_by_config(self):
         fetcher = PlaywrightFetcher()
         with (

@@ -4,10 +4,12 @@
 
 import json
 import socket
+import ssl
 import unittest
 from datetime import UTC, datetime, timedelta
 
 from piedomains.outcomes import (
+    RETRYABLE,
     ErrorCode,
     Stage,
     Status,
@@ -38,6 +40,97 @@ class TestClassifyException(unittest.TestCase):
             "blocked by robots.txt": ErrorCode.ROBOTS_BLOCKED,
             "HTTP 429 Too Many Requests": ErrorCode.ARCHIVE_RATE_LIMITED,
             "no snapshot available near 20100101": ErrorCode.NO_ARCHIVE_SNAPSHOT,
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(classify_exception(RuntimeError(message)), expected)
+
+    def test_tls_failures_are_named(self):
+        """Messages copied from a UT1 x Tranco evaluation run, where all were `unknown`."""
+        cases = [
+            "Page.goto: net::ERR_CERT_COMMON_NAME_INVALID at https://cert.test.org/",
+            "Page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://a.example/",
+            "Page.goto: net::ERR_CERT_DATE_INVALID at https://a.example/",
+            "Page.goto: net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH at https://a.example/",
+            # requests wraps it in a message that also says "Connection".
+            "HTTPSConnectionPool(host='madpain.com', port=443): Max retries "
+            "exceeded with url: / (Caused by SSLError(SSLCertVerificationError("
+            "1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: "
+            "self-signed certificate (_ssl.c:1077)')))",
+        ]
+        for message in cases:
+            with self.subTest(message=message):
+                self.assertEqual(
+                    classify_exception(RuntimeError(message)), ErrorCode.TLS_ERROR
+                )
+        self.assertEqual(
+            classify_exception(ssl.SSLCertVerificationError(1, "verify failed")),
+            ErrorCode.TLS_ERROR,
+        )
+
+    def test_possibly_transient_tls_failures_stay_retryable(self):
+        class SSLError(OSError):  # requests' own class, not an ssl.SSLError
+            pass
+
+        cases = [
+            (
+                RuntimeError(
+                    "Page.goto: net::ERR_SSL_PROTOCOL_ERROR at https://a.example/"
+                ),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                ssl.SSLEOFError(8, "EOF occurred in violation of protocol"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                SSLError("[SSL: UNEXPECTED_EOF_WHILE_READING] unexpected eof"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+            (
+                ssl.SSLError("_ssl.c:989: The handshake operation timed out"),
+                ErrorCode.TIMEOUT,
+            ),
+            (
+                SSLError("[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] handshake failure"),
+                ErrorCode.CONNECTION_ERROR,
+            ),
+        ]
+        for exc, expected in cases:
+            with self.subTest(exc=exc):
+                self.assertEqual(classify_exception(exc), expected)
+                self.assertIn(expected, RETRYABLE)
+
+    def test_tls_markers_do_not_match_hostnames(self):
+        """A hostname that happens to spell an error name is not a TLS failure."""
+        cases = {
+            "robots.txt disallows https://sslerror.test.org": ErrorCode.ROBOTS_BLOCKED,
+            "HTTP 429 for sslerror.test.org": ErrorCode.ARCHIVE_RATE_LIMITED,
+            "Page.goto: Timeout 30000ms exceeded at https://ssl.test.org/": (
+                ErrorCode.TIMEOUT
+            ),
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(classify_exception(RuntimeError(message)), expected)
+
+    def test_tls_failures_are_not_retryable(self):
+        self.assertNotIn(ErrorCode.TLS_ERROR, RETRYABLE)
+
+    def test_chromium_network_errors_are_named(self):
+        cases = {
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at https://dns.test.org/": (
+                ErrorCode.DNS_ERROR
+            ),
+            "Page.goto: net::ERR_ADDRESS_UNREACHABLE at https://a.example/": (
+                ErrorCode.CONNECTION_ERROR
+            ),
+            "Page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://h2.test.org/": (
+                ErrorCode.CONNECTION_ERROR
+            ),
+            "Page.goto: net::ERR_CONNECTION_REFUSED at https://a.example/": (
+                ErrorCode.CONNECTION_ERROR
+            ),
         }
         for message, expected in cases.items():
             with self.subTest(message=message):
