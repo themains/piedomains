@@ -555,9 +555,6 @@ class PlaywrightFetcher(BaseFetcher):
             path=screenshot_path,
             full_page=False,  # Just viewport for consistency
             type="png",
-            # The default ("hide") writes a style attribute onto the focused input,
-            # and text is read after the screenshot; leave the page as it was.
-            caret="initial",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -583,24 +580,41 @@ class PlaywrightFetcher(BaseFetcher):
         try:
             return await page.evaluate(
                 """() => {
-                    // Remove script, style, and other non-content elements
-                    const elementsToRemove = document.querySelectorAll(
-                        'script, style, noscript, iframe, object, embed, applet'
+                    // <style> elements are put back afterwards: the screenshot is
+                    // taken next, and without them it is of an unstyled page
+                    // (ctpost.com in a default serif, its logo across the headlines).
+                    const styles = Array.from(document.querySelectorAll('style')).map(
+                        el => [el, el.parentNode, el.nextSibling]
                     );
-                    elementsToRemove.forEach(el => el.remove());
+                    try {
+                        for (const [el] of styles) el.remove();
 
-                    // Get text content from body
-                    const body = document.body;
-                    if (!body) return '';
+                        // Remove script and other non-content elements
+                        const elementsToRemove = document.querySelectorAll(
+                            'script, noscript, iframe, object, embed, applet'
+                        );
+                        elementsToRemove.forEach(el => el.remove());
 
-                    // Get text but preserve some structure
-                    let textContent = body.innerText || body.textContent || '';
+                        // Get text content from body
+                        const body = document.body;
+                        if (!body) return '';
 
-                    // Clean up excessive whitespace
-                    textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
-                    textContent = textContent.trim();
+                        // Get text but preserve some structure
+                        let textContent = body.innerText || body.textContent || '';
 
-                    return textContent;
+                        // Clean up excessive whitespace
+                        textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
+                        textContent = textContent.trim();
+
+                        return textContent;
+                    } finally {
+                        for (const [el, parent, next] of styles.reverse()) {
+                            if (!parent) continue;
+                            parent.insertBefore(
+                                el, next && next.parentNode === parent ? next : null
+                            );
+                        }
+                    }
                 }"""
             )
         except Exception as e:
@@ -673,18 +687,6 @@ class PlaywrightFetcher(BaseFetcher):
                 )
                 return result
 
-            # Before _rendered_text: its script deletes <style> and <script> nodes, and a
-            # screenshot taken after it is of an unstyled page (ctpost.com in a default
-            # serif with its logo blown up across the headlines).
-            try:
-                result.screenshot_path = await self._capture_screenshot(
-                    page, screenshot_path
-                )
-            except Exception:
-                # A screenshot failure fails the fetch, as it always has (callers retry
-                # and fall back on it), but keep the text it used to carry.
-                result.text = await self._rendered_text(page, url, result.html)
-                raise
             result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
@@ -698,8 +700,8 @@ class PlaywrightFetcher(BaseFetcher):
             # whole fetch here made the image path useless on exactly the pages
             # it is for. `espn.com` renders 11 words and a complete homepage.
             #
-            # So the screenshot (already captured above) is kept, and the text and
-            # HTML are dropped rather than the result. The collector writes HTML only when
+            # So capture the screenshot first, then drop the text and HTML
+            # rather than the result. The collector writes HTML only when
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
@@ -707,6 +709,9 @@ class PlaywrightFetcher(BaseFetcher):
             thin = is_thin(result.text, min_tokens=floor)
             if thin:
                 words = len(result.text.split())
+                result.screenshot_path = await self._capture_screenshot(
+                    page, screenshot_path
+                )
                 result.error = (
                     f"page rendered only {words} words, below the {floor}-word floor"
                 )
@@ -744,6 +749,10 @@ class PlaywrightFetcher(BaseFetcher):
                 if og_desc:
                     og_content = await og_desc.get_attribute("content")
                     result.meta_description = og_content or ""
+
+            result.screenshot_path = await self._capture_screenshot(
+                page, screenshot_path
+            )
 
             result.success = True
             logger.info(
