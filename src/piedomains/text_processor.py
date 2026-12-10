@@ -20,6 +20,30 @@ logger = get_logger()
 #: saved HTML still shows what was there, and stripped here before any extractor runs.
 OVERLAY_ATTR = "data-piedomains-overlay"
 
+#: The attribute inside a start tag. A page whose prose mentions the name (this
+#: package's documentation, say) is not marked.
+_MARK_RE = re.compile(r"(<[a-zA-Z][^<>]*\s)" + OVERLAY_ATTR + r"(?=[\s=/>])")
+
+#: Words a cookie, privacy or consent notice uses. The fetcher marks a fixed element
+#: only if its text has one: fixed panels also hold chat buttons, carts, promotions
+#: and, on ctlottery.org, the jackpot and winning numbers.
+NOTICE_RE = (
+    r"\b(cookies?|privacy|consent|gdpr|ccpa|personal (data|information)"
+    r"|do not sell|tracking technologies)\b"
+)
+
+
+def neutralize_marks(html_content: str) -> str:
+    """Rename overlay marks the fetcher did not write, so nothing drops them.
+
+    Args:
+        html_content: HTML from a source that never marks (an archive capture).
+
+    Returns:
+        str: The HTML with any mark renamed to ``data-site-overlay``.
+    """
+    return _MARK_RE.sub(r"\1data-site-overlay", html_content)
+
 
 def drop_overlays(html_content: str) -> str:
     """Remove elements the fetcher marked as fixed overlays.
@@ -31,7 +55,7 @@ def drop_overlays(html_content: str) -> str:
     domain name alone (``webmail`` at 0.93). Without the notice the same pages give
     400-1,350 words of headlines and all six come back ``news``. The notice carries
     no ``cookie`` or ``consent`` class, so class-name rules cannot find it; being
-    drawn fixed over the page is what identifies it.
+    drawn fixed over the page and worded as a notice is what identifies it.
 
     HTML without the marker is returned untouched, so the training corpus and
     archive.org captures extract exactly as before.
@@ -42,7 +66,7 @@ def drop_overlays(html_content: str) -> str:
     Returns:
         str: The HTML with marked elements removed.
     """
-    if OVERLAY_ATTR not in html_content:
+    if not _MARK_RE.search(html_content):
         return html_content
     from lxml import html as lxml_html
 
@@ -53,7 +77,9 @@ def drop_overlays(html_content: str) -> str:
         return html_content
     for element in tree.xpath(f"//*[@{OVERLAY_ATTR}]"):
         element.drop_tree()
-    return str(lxml_html.tostring(tree, encoding="unicode"))
+    # Serialize the tree, not the root, so the doctype survives: the legacy extractor
+    # reads a missing one as the word "html".
+    return str(lxml_html.tostring(tree.getroottree(), encoding="unicode"))
 
 
 #: Characters that, alone, make a token carry no meaning. Kept as a frozenset because

@@ -535,24 +535,23 @@ class PlaywrightFetcher(BaseFetcher):
         return ""
 
     async def _mark_overlays(self, page: Page, url: str) -> int:
-        """Mark elements drawn fixed over the page so extraction can skip them.
+        """Mark cookie and privacy notices drawn fixed over the page.
 
-        Cookie and privacy notices, subscription pop-ups and sticky bars are
-        ``position: fixed``. On a homepage made of headline lists they are often the
-        only prose, so trafilatura picks them as the page's content: six Hearst
-        papers reduced to one identical 52-word privacy notice. Computed style is
-        the one signal they share; their class names are generated (``r12zgbl0``)
-        and say nothing.
+        On a homepage made of headline lists the notice is often the only prose, so
+        trafilatura picks it as the page's content: six Hearst papers reduced to one
+        identical 52-word privacy notice. Their class names are generated
+        (``r12zgbl0``) and say nothing, so two other signals identify them: computed
+        style ``position: fixed``, and wording (:data:`~.text_processor.NOTICE_RE`).
+        Position alone is not enough. In a 132-page sample it also marked chat
+        buttons, carts, promotions, a news site's weather and headlines, and
+        ctlottery.org's jackpot and winning numbers.
 
-        Only a fixed element holding at most half the page's visible text is
-        marked, so a site that renders its whole body inside a fixed container
-        keeps it. An element whose text is mostly link text is navigation, not a
-        notice, and is left alone: korg.com's fixed sidebar is nearly all its text.
-        Position and size do not separate the two (that sidebar is full-height;
-        Cookiebot dialogs run past 2,000 words). Known miss: absa.co.za's fixed
-        header holds its promotional copy, and dropping it loses that copy. Nested matches are left to their outermost ancestor. Nothing is
-        removed here: the screenshot shows what a visitor sees, and the saved HTML
-        records what extraction dropped.
+        Two guards remain for notices embedded in larger fixed regions: an element
+        holding more than half the page's visible text is left alone (a site
+        rendered inside one fixed container), and so is one that is mostly link text
+        (navigation with a privacy link). Nested matches are left to their outermost
+        ancestor. Nothing is removed here: the screenshot shows what a visitor sees,
+        and the saved HTML records what extraction dropped.
 
         Args:
             page: The loaded Playwright page.
@@ -561,11 +560,12 @@ class PlaywrightFetcher(BaseFetcher):
         Returns:
             int: How many elements were marked; 0 if the script failed.
         """
-        from .text_processor import OVERLAY_ATTR
+        from .text_processor import NOTICE_RE, OVERLAY_ATTR
 
         try:
             return await page.evaluate(
-                """(attr) => {
+                """([attr, noticeSource]) => {
+                    const notice = new RegExp(noticeSource, 'i');
                     // Only our own marks count: a page could pre-mark its content to
                     // hide it from the classifier.
                     for (const el of document.querySelectorAll('[' + attr + ']')) {
@@ -582,13 +582,19 @@ class PlaywrightFetcher(BaseFetcher):
                         if (style.display === 'none' || style.visibility === 'hidden') {
                             continue;
                         }
-                        const length = (el.innerText || '').trim().length;
+                        const text = (el.innerText || '').trim();
+                        const length = text.length;
                         if (length === 0 || length > total / 2) continue;
-                        // Mostly links is navigation, not a notice: korg.com's fixed
-                        // sidebar is nearly all the text that page has.
+                        if (!notice.test(text)) continue;
+                        // Mostly links is navigation, not a notice. An element that
+                        // is itself inside a link is all link.
                         let linked = 0;
-                        for (const a of el.querySelectorAll('a')) {
-                            linked += (a.innerText || '').trim().length;
+                        if (el.closest('a')) {
+                            linked = length;
+                        } else {
+                            for (const a of el.querySelectorAll('a')) {
+                                linked += (a.innerText || '').trim().length;
+                            }
                         }
                         if (linked > length / 2) continue;
                         el.setAttribute(attr, '');
@@ -596,7 +602,7 @@ class PlaywrightFetcher(BaseFetcher):
                     }
                     return marked;
                 }""",
-                OVERLAY_ATTR,
+                [OVERLAY_ATTR, NOTICE_RE],
             )
         except Exception as e:
             # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
@@ -1375,9 +1381,9 @@ class ArchiveFetcher(BaseFetcher):
 
         # Nothing marks archived pages, so any overlay mark here was written by the
         # site itself; neutralize it rather than let it hide content.
-        from .text_processor import OVERLAY_ATTR
+        from .text_processor import neutralize_marks
 
-        html = html.replace(OVERLAY_ATTR, "data-site-overlay")
+        html = neutralize_marks(html)
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")

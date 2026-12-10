@@ -2,7 +2,7 @@
 
 Six Hearst papers (ctpost.com, timesunion.com, ...) reduced to one identical
 52-word privacy notice pinned to the bottom of the window, and the model labeled
-that one text six different ways. The fetcher marks elements drawn fixed over
+that one text six different ways. The fetcher marks notices drawn fixed over
 the page; extraction drops them.
 """
 
@@ -10,7 +10,12 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 from piedomains.fetchers import PlaywrightFetcher
-from piedomains.text_processor import OVERLAY_ATTR, TextProcessor, drop_overlays
+from piedomains.text_processor import (
+    OVERLAY_ATTR,
+    TextProcessor,
+    drop_overlays,
+    neutralize_marks,
+)
 
 from .conftest import skip_if_no_browser
 
@@ -67,6 +72,21 @@ def test_text_after_a_marked_element_is_kept():
     assert "before" in out and "after" in out
 
 
+def test_doctype_survives_dropping_a_mark():
+    """The legacy extractor reads a missing doctype as the word "html"."""
+    out = drop_overlays(f"<!DOCTYPE html>{page(f' {OVERLAY_ATTR}')}")
+    assert out.lower().startswith("<!doctype html>")
+
+
+def test_the_attribute_name_in_prose_is_not_a_mark():
+    html = (
+        "<!DOCTYPE html><html><body><p>Our docs for "
+        f"<code>{OVERLAY_ATTR}</code> explain it.</p></body></html>"
+    )
+    assert drop_overlays(html) is html
+    assert neutralize_marks(html) == html
+
+
 def _fetch(html: str):
     from playwright.async_api import async_playwright
 
@@ -104,22 +124,54 @@ def test_fetcher_marks_a_fixed_notice_and_classifier_text_skips_it():
 
 @skip_if_no_browser()
 def test_fixed_container_holding_the_whole_site_is_not_marked():
-    """Some sites render everything inside one fixed full-screen element."""
+    """Some sites render everything inside one fixed full-screen element.
+
+    Prose, not links, and worded like a notice, so only the half-page guard
+    protects it.
+    """
+    prose = "".join(
+        f"<p>Clinic {i} explains how patient privacy and consent work in practice.</p>"
+        for i in range(20)
+    )
     html = (
         "<html><body>"
-        f'<div style="position: fixed; inset: 0; overflow: auto">{HEADLINES}</div>'
+        f'<div style="position: fixed; inset: 0; overflow: auto">{prose}</div>'
         "</body></html>"
     )
     result = _fetch(html)
     assert result.success, result.error
     assert OVERLAY_ATTR not in result.html
-    assert "bridgeport" in TextProcessor.process_html_to_text(result.html)
+    assert "clinic 7" in TextProcessor.process_html_to_text(result.html).lower()
+
+
+@skip_if_no_browser()
+def test_fixed_content_that_is_not_a_notice_is_not_marked():
+    """ctlottery.org draws its jackpot and winning numbers in a fixed panel."""
+    panel = (
+        '<div style="position: fixed; right: 0; top: 0">$126 Million Est. Jackpot. '
+        "Next Drawing: Monday. Winning numbers 3 19 60 69 19.</div>"
+    )
+    result = _fetch(page().replace("<main>", panel + "<main>"))
+    assert result.success, result.error
+    assert OVERLAY_ATTR not in result.html
+
+
+@skip_if_no_browser()
+def test_fixed_element_that_is_itself_a_link_is_not_marked():
+    """It has no <a> descendants, so it used to count as zero link text."""
+    link = (
+        '<a href="/settings" style="position: fixed; top: 0">Review your cookie '
+        "and privacy settings for this site</a>"
+    )
+    result = _fetch(page().replace("<main>", link + "<main>"))
+    assert result.success, result.error
+    assert OVERLAY_ATTR not in result.html
 
 
 @skip_if_no_browser()
 def test_fixed_navigation_is_not_marked():
-    """korg.com's fixed nav sidebar is most of its text; dropping it left one word."""
-    nav = "".join(f'<a href="/{w}">{w}</a> ' for w in ("Home", "Products", "Store"))
+    """Navigation with a privacy link is not a notice; it is mostly links."""
+    nav = "".join(f'<a href="/{w}">{w}</a> ' for w in ("Home", "Products", "Privacy"))
     html = (
         page()
         .replace(
@@ -134,7 +186,7 @@ def test_fixed_navigation_is_not_marked():
     result = _fetch(html)
     assert result.success, result.error
     assert result.html.count(OVERLAY_ATTR) == 1
-    assert "home products store" in TextProcessor.process_html_to_text(result.html)
+    assert "home products privacy" in TextProcessor.process_html_to_text(result.html)
 
 
 @skip_if_no_browser()
