@@ -65,3 +65,42 @@ def test_page_that_breaks_the_script_is_still_fetched():
     assert result.success, result.error
     assert "lawn mowers" in result.text.lower()
     assert "Garden supplies" in result.html
+
+
+@skip_if_no_browser()
+def test_screenshot_keeps_the_page_styles(tmp_path):
+    """Text extraction runs before the screenshot and must not unstyle the page.
+
+    It used to delete every <style> element first, so ctpost.com was captured in a
+    default serif with its logo blown up across the headlines.
+    """
+    from PIL import Image
+    from playwright.async_api import async_playwright
+
+    styled = HTML.replace(
+        "<body>",
+        "<head><style>html, body { background: rgb(200, 0, 0); }</style></head><body>",
+    )
+    shot = tmp_path / "shot.png"
+
+    async def go():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://x.test/**",
+                    lambda route: route.fulfill(body=styled, content_type="text/html"),
+                )
+                fetcher = PlaywrightFetcher()
+                with patch.object(fetcher, "_be_polite", AsyncMock()):
+                    return await fetcher._extract_from_page(
+                        page, "https://x.test/", str(shot)
+                    )
+            finally:
+                await browser.close()
+
+    result = asyncio.run(go())
+    assert result.success, result.error
+    with Image.open(shot) as image:
+        assert image.convert("RGB").getpixel((5, 5)) == (200, 0, 0)

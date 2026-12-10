@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Screenshots are of the styled page. In-page text extraction deleted every `<style>`
+  element before the screenshot was taken, so live screenshots showed default fonts and
+  broken layout, unlike the 2022 screenshots the image model was trained on. Extraction
+  is now read-only; `innerText` already skips what the browser does not render.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a

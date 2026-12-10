@@ -563,9 +563,9 @@ class PlaywrightFetcher(BaseFetcher):
         """Return the page's visible text, falling back to the captured HTML.
 
         The in-page script runs in the site's own JavaScript realm, so a page
-        that mutates its DOM mid-run or overrides built-ins can make it throw
-        (``NotFoundError`` from ``remove()``, ``TypeError`` from a patched
-        prototype). The HTML is already captured by then and is what the text
+        that overrides built-ins can make it throw (``TypeError`` from a patched
+        prototype; ``NotFoundError`` from ``remove()`` when the script still
+        deleted nodes). The HTML is already captured by then and is what the text
         classifier reads, so losing the whole fetch to that is wrong; the
         archive path extracts text from HTML the same way.
 
@@ -578,26 +578,15 @@ class PlaywrightFetcher(BaseFetcher):
             str: The rendered text, or text extracted from ``html``.
         """
         try:
+            # Read-only on purpose. This used to delete <script>, <style> and friends
+            # first, but the screenshot is taken afterwards, so every screenshot was of
+            # an unstyled page (ctpost.com: default serif, its logo blown up over the
+            # headlines). innerText already skips what the browser does not render.
             return await page.evaluate(
                 """() => {
-                    // Remove script, style, and other non-content elements
-                    const elementsToRemove = document.querySelectorAll(
-                        'script, style, noscript, iframe, object, embed, applet'
-                    );
-                    elementsToRemove.forEach(el => el.remove());
-
-                    // Get text content from body
                     const body = document.body;
                     if (!body) return '';
-
-                    // Get text but preserve some structure
-                    let textContent = body.innerText || body.textContent || '';
-
-                    // Clean up excessive whitespace
-                    textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
-                    textContent = textContent.trim();
-
-                    return textContent;
+                    return (body.innerText || '').replace(/\\n\\n\\n+/g, '\\n\\n').trim();
                 }"""
             )
         except Exception as e:
