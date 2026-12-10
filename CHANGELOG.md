@@ -12,14 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - Requires Python 3.13 or newer. Runtime dependency minimums rise to releases that
-  install there (numpy 2.1, Pillow 10.4, aiohttp 3.14.2, torchvision 0.21, and others).
+  install there: numpy 2.1, Pillow 10.4, aiohttp 3.14.2, torchvision 0.21, playwright
+  1.48, litellm 1.106, requests 2.32.2 and warcio 1.8.2. huggingface-hub is capped
+  below 3.
 - New error code `tls_error` for TLS faults in the site's own setup: an expired,
   self-signed or wrong-host certificate, or no protocol or cipher in common. It is not
   retryable; the archive.org fallback tries these domains. Certificate failures
-  were `connection_error` (retryable) before, so callers that retry on `retryable` stop
-  retrying them. The R sibling, rdomains, needs the same contract update.
+  reported by requests were `connection_error` (retryable) before, so callers that retry
+  on `retryable` stop retrying them; Chromium's were `unknown`. The R sibling, rdomains,
+  needs the same contract update.
 - Removed the `validate_domain_extensions` setting, which never took effect.
-- Removed `safe_extract`'s `numeric_owner` argument, which did nothing.
+- Removed `safe_extract`'s `numeric_owner` argument. Extraction now uses the `tarfile`
+  data filter, which drops archive ownership and normalizes permissions (a `0444` file
+  extracts as `0644`).
 
 ### Security
 
@@ -27,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sibling folder sharing its name prefix or through hard links. It now checks members
   with the standard library's `tarfile` data filter (PEP 706).
 - The browser refuses file downloads and blocks service workers. Both were on by
-  Playwright default, and service-worker requests skipped the resource blocking and the
-  private-address guard.
+  Playwright default, and service-worker requests skipped the resource blocking.
 
 ### Fixed
 
@@ -39,19 +43,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the archive.org fallback instead of being classified as the site.
 - Batch fetches no longer fail with "bound to a different event loop" after the first
   batch (13% of domains in a 1,590-domain run).
-- Bare domains on TLDs that match blocked extensions (`.app`, `.run`, `.dmg`) are no
+- Bare domains on TLDs that match blocked extensions (`.app`, `.run`) are no
   longer rejected as downloads.
-- Chromium network errors are named (`dns_error`, `connection_error`) instead of
-  `unknown`, and batch fetches send every archive-recoverable failure to archive.org,
-  as single fetches did. The batch fallback stops at archive.org's first rate-limit
-  answer.
+- Chromium network errors are named (`dns_error`, `connection_error`, `timeout`)
+  instead of `unknown`. Batch fetches send timeouts, connection, HTTP and TLS failures
+  to archive.org, as single fetches did, and stop at archive.org's first rate-limit
+  answer. Fetch results gain `archive_error_code`.
 - A page that breaks the in-page text script no longer fails the fetch; text comes from
-  the captured HTML.
+  the captured HTML. Thin-page results now keep the page title and description.
 
 ### Added
 
 - `tests/eval/ut1_tranco.csv`: 1,570 popular domains labeled by the UT1 blacklists,
   kept out of training, and `training/build_ut1_eval.py` to rebuild it.
+- Training: `stage_images` command; Kaggle kernels share one bootstrap, and
+  `push_kernel.py --print` emits the standalone source to paste.
 
 ## [0.15.0] - 2026-10-13
 
