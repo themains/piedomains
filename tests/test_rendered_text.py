@@ -65,3 +65,65 @@ def test_page_that_breaks_the_script_is_still_fetched():
     assert result.success, result.error
     assert "lawn mowers" in result.text.lower()
     assert "Garden supplies" in result.html
+
+
+def _fetch(html, shot, **patches):
+    from playwright.async_api import async_playwright
+
+    async def go():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://x.test/**",
+                    lambda route: route.fulfill(body=html, content_type="text/html"),
+                )
+                fetcher = PlaywrightFetcher()
+                with patch.object(fetcher, "_be_polite", AsyncMock()):
+                    if "screenshot_error" in patches:
+                        with patch.object(
+                            fetcher,
+                            "_capture_screenshot",
+                            AsyncMock(side_effect=patches["screenshot_error"]),
+                        ):
+                            return await fetcher._extract_from_page(
+                                page, "https://x.test/", str(shot)
+                            )
+                    return await fetcher._extract_from_page(
+                        page, "https://x.test/", str(shot)
+                    )
+            finally:
+                await browser.close()
+
+    return asyncio.run(go())
+
+
+STYLED = HTML.replace(
+    "<html><body>",
+    "<html><head><title>Garden shop</title>"
+    "<style>html, body { background: rgb(0, 0, 200); }</style></head><body>",
+)
+
+
+@skip_if_no_browser()
+def test_screenshot_is_of_the_styled_page(tmp_path):
+    """The text read deletes <style>; the screenshot used to come after it."""
+    from PIL import Image
+
+    shot = tmp_path / "shot.png"
+    result = _fetch(STYLED, shot)
+    assert result.success, result.error
+    with Image.open(shot) as image:
+        assert image.convert("RGB").getpixel((5, 5)) == (0, 0, 200)
+
+
+@skip_if_no_browser()
+def test_failed_screenshot_fails_the_fetch_and_keeps_text_and_title(tmp_path):
+    result = _fetch(
+        STYLED, tmp_path / "shot.png", screenshot_error=TimeoutError("fonts")
+    )
+    assert not result.success
+    assert result.error_code == "timeout"
+    assert "lawn mowers" in result.text.lower()
+    assert result.title == "Garden shop"

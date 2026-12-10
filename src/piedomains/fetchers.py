@@ -670,7 +670,32 @@ class PlaywrightFetcher(BaseFetcher):
                 )
                 return result
 
-            result.text = await self._rendered_text(page, url, result.html)
+            # Extract metadata
+            result.title = await page.title()
+
+            # Get meta description
+            meta_desc = await page.query_selector('meta[name="description"]')
+            if meta_desc:
+                desc_content = await meta_desc.get_attribute("content")
+                result.meta_description = desc_content or ""
+
+            # Also try og:description if regular description is empty
+            if not result.meta_description:
+                og_desc = await page.query_selector('meta[property="og:description"]')
+                if og_desc:
+                    og_content = await og_desc.get_attribute("content")
+                    result.meta_description = og_content or ""
+
+            # Screenshot before the text read: that script deletes the page's <style>
+            # elements, so a screenshot taken after it was of an unstyled page. A
+            # failed screenshot still fails the fetch; the text is read either way,
+            # so the failed result carries it, as before.
+            try:
+                result.screenshot_path = await self._capture_screenshot(
+                    page, screenshot_path
+                )
+            finally:
+                result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is
@@ -683,8 +708,8 @@ class PlaywrightFetcher(BaseFetcher):
             # whole fetch here made the image path useless on exactly the pages
             # it is for. `espn.com` renders 11 words and a complete homepage.
             #
-            # So capture the screenshot first, then drop the text and HTML
-            # rather than the result. The collector writes HTML only when
+            # So keep the screenshot, and drop the text and HTML rather than the
+            # result. The collector writes HTML only when
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
@@ -692,9 +717,6 @@ class PlaywrightFetcher(BaseFetcher):
             thin = is_thin(result.text, min_tokens=floor)
             if thin:
                 words = len(result.text.split())
-                result.screenshot_path = await self._capture_screenshot(
-                    page, screenshot_path
-                )
                 result.error = (
                     f"page rendered only {words} words, below the {floor}-word floor"
                 )
@@ -716,26 +738,6 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
                 return result
-
-            # Extract metadata
-            result.title = await page.title()
-
-            # Get meta description
-            meta_desc = await page.query_selector('meta[name="description"]')
-            if meta_desc:
-                desc_content = await meta_desc.get_attribute("content")
-                result.meta_description = desc_content or ""
-
-            # Also try og:description if regular description is empty
-            if not result.meta_description:
-                og_desc = await page.query_selector('meta[property="og:description"]')
-                if og_desc:
-                    og_content = await og_desc.get_attribute("content")
-                    result.meta_description = og_content or ""
-
-            result.screenshot_path = await self._capture_screenshot(
-                page, screenshot_path
-            )
 
             result.success = True
             logger.info(

@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   250-page run, 8 pages were these and came back with labels like `pets` and `webmail`.
   Corpus preparation applies the same detector, so the next rebuild also drops the 10
   CloudFront pages in the training set.
+- Screenshots are of the styled page. The in-page text read deletes every `<style>`
+  element, and the screenshot was taken after it, so live screenshots showed default
+  fonts and broken layout, unlike the 2022 screenshots the image model was trained on.
+  The screenshot is now taken before the text read; the text read is unchanged.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a
