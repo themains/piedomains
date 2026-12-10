@@ -135,3 +135,39 @@ def test_fixed_navigation_is_not_marked():
     assert result.success, result.error
     assert result.html.count(OVERLAY_ATTR) == 1
     assert "home products store" in TextProcessor.process_html_to_text(result.html)
+
+
+@skip_if_no_browser()
+def test_marks_written_by_the_page_are_ignored():
+    """A site must not be able to hide its own content by pre-marking it."""
+    html = (
+        page()
+        .replace("<main>", f"<main {OVERLAY_ATTR}>")
+        .replace(
+            'class="left x100 z1007 bottom fix"',
+            'class="left x100 z1007 bottom fix" style="position: fixed; bottom: 0"',
+        )
+    )
+    result = _fetch(html)
+    assert result.success, result.error
+    assert result.html.count(OVERLAY_ATTR) == 1  # the notice, not <main>
+    assert "bridgeport" in TextProcessor.process_html_to_text(result.html)
+
+
+def test_marks_in_an_archived_page_are_ignored():
+    """Nothing marks archived captures, so a mark there was written by the site."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from piedomains.fetchers import ArchiveFetcher
+
+    html = page().replace("<main>", f"<main {OVERLAY_ATTR}>")
+    record = SimpleNamespace(
+        timestamp=datetime(2020, 1, 1, tzinfo=UTC),
+        original="http://x.test/",
+        status_code=200,
+        mimetype="text/html",
+    )
+    with patch.object(ArchiveFetcher, "_fetch_html", return_value=(record, html, "")):
+        result = asyncio.run(ArchiveFetcher("20200101").fetch_single("https://x.test"))
+    assert OVERLAY_ATTR not in result.html

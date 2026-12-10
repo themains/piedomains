@@ -566,6 +566,11 @@ class PlaywrightFetcher(BaseFetcher):
         try:
             return await page.evaluate(
                 """(attr) => {
+                    // Only our own marks count: a page could pre-mark its content to
+                    // hide it from the classifier.
+                    for (const el of document.querySelectorAll('[' + attr + ']')) {
+                        el.removeAttribute(attr);
+                    }
                     const body = document.body;
                     if (!body) return 0;
                     const total = (body.innerText || '').length;
@@ -1368,6 +1373,11 @@ class ArchiveFetcher(BaseFetcher):
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
 
+        # Nothing marks archived pages, so any overlay mark here was written by the
+        # site itself; neutralize it rather than let it hide content.
+        from .text_processor import OVERLAY_ATTR
+
+        html = html.replace(OVERLAY_ATTR, "data-site-overlay")
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
