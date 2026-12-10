@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The browser no longer saves files a site triggers for download, and sites can no
+  longer register service workers. Playwright accepts downloads and allows service
+  workers by default; service-worker requests bypass the resource blocking and the
+  address guard.
 - Fastly's bot check ("Client Challenge") and CloudFront's error page ("ERROR: The
   request could not be satisfied") are no longer classified as the site. Each needs its
   title and the vendor's own marker. They report `bot_blocked` and go to the

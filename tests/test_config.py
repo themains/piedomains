@@ -212,7 +212,16 @@ class TestScreenshotScale(unittest.TestCase):
         from piedomains.fetchers import BaseFetcher
 
         kwargs = BaseFetcher()._context_kwargs()
-        self.assertEqual(set(kwargs), {"user_agent", "viewport", "device_scale_factor"})
+        self.assertEqual(
+            set(kwargs),
+            {
+                "user_agent",
+                "viewport",
+                "device_scale_factor",
+                "accept_downloads",
+                "service_workers",
+            },
+        )
 
 
 if __name__ == "__main__":
