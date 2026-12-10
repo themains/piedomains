@@ -118,6 +118,17 @@ class TestFailureMapping(unittest.TestCase):
         self.assertIn("block page", result.error)
         self.assertEqual(result.html, "")
 
+    def test_capture_titled_with_its_domain_is_kept(self):
+        """The live-path stub heuristic reads no body text; archives skip it."""
+        page = (
+            "<html><head><title>cnn.com</title></head><body><p>"
+            + "Community orchard volunteers pick apples every Saturday morning. " * 5
+            + "</p></body></html>"
+        )
+        ts = datetime(2010, 1, 1, tzinfo=UTC)
+        result = self._fetch(html_result=(record(ts), page, ""))
+        self.assertTrue(result.success, result.error)
+
     def test_robots_block_maps_to_robots_blocked(self):
         from wayback.exceptions import BlockedByRobotsError
 

@@ -105,6 +105,15 @@ class TestTruePositives(unittest.TestCase):
         self.assertTrue(d.blocked)
         self.assertEqual(d.vendor, "cloudfront")
 
+    def test_cloudfront_refusal_and_outage_get_different_codes(self):
+        self.assertEqual(detect_block(CLOUDFRONT_ERROR).code, "bot_blocked")
+        outage = CLOUDFRONT_ERROR.replace("403 ERROR", "504 ERROR").replace(
+            "Request blocked.", "The origin server timed out."
+        )
+        d = detect_block(outage)
+        self.assertTrue(d.blocked)
+        self.assertEqual(d.code, "http_error")
+
     def test_blocking_http_status(self):
         for status in (401, 403, 429, 503):
             with self.subTest(status=status):
@@ -140,6 +149,18 @@ class TestFalsePositives(unittest.TestCase):
         ):
             with self.subTest(html=html[:60]):
                 self.assertFalse(detect_block(html, domain="example.org"))
+
+    def test_vendor_title_and_marker_on_a_full_page(self):
+        """Both strings on a full homepage are not the vendor's small error page."""
+        # Real Fastly-fronted homepages here run 560 KB to 2 MB; the challenge is ~20 KB.
+        html = (
+            "<html><head><title>Client Challenge</title></head><body>"
+            '<script src="/_fs-ch-1T1wmsGaOgGaSxcX/script.js"></script>'
+            + "<h3>Bridgeport officer suspended over force incident</h3>" * 2000
+            + "</body></html>"
+        )
+        d = detect_block(html, domain="ctpost.com")
+        self.assertFalse(d.blocked, f"flagged as {d.vendor}: {d.reason}")
 
     def test_denial_wording_in_legal_copy(self):
         d = detect_block(HEALTHY_WITH_LEGAL_TEXT, domain="bankofamerica.com")

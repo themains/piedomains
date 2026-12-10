@@ -65,7 +65,10 @@ _CHALLENGE_TITLES = frozenset(
 #: "JavaScript is disabled") and backcountry.com and unionleader.com (CloudFront's
 #: 923-byte error page). Scored as pages, these came back as ``pets`` and ``webmail``.
 #: CloudFront serves the same page for a refusal (403) and an origin failure (502,
-#: 504); neither has site content, and both are recovered from the archive.
+#: 504). Neither has site content; only the refusal says "Request blocked", and the
+#: other is reported as ``http_error``. Both go to the archive fallback. The pages are
+#: also small (923 bytes and ~20 KB), which keeps a full homepage that happens to
+#: carry both strings from matching.
 _TITLED_VENDOR_PAGES: tuple[tuple[str, str, str], ...] = (
     ("fastly", "client challenge", "/_fs-ch-"),
     (
@@ -104,6 +107,9 @@ class BlockDetection:
     vendor: str = ""
     #: Human-readable reason, suitable for the row's ``error`` field.
     reason: str = ""
+    #: The ``ErrorCode`` value to report. A CDN's error page for an origin that is
+    #: down is a broken site, not a refusal, and callers aggregate on this.
+    code: str = "bot_blocked"
 
     def __bool__(self) -> bool:
         """Allow ``if detect_block(...):``.
@@ -178,11 +184,17 @@ def detect_block(
         )
 
     for vendor, vendor_title, marker in _TITLED_VENDOR_PAGES:
-        if title == vendor_title and marker in lowered:
+        if (
+            title == vendor_title
+            and marker in lowered
+            and len(html) < _INTERSTITIAL_MAX_BYTES
+        ):
+            refused = vendor != "cloudfront" or "request blocked" in lowered
             return BlockDetection(
                 True,
                 vendor,
                 f"{vendor} page titled {title!r} served instead of content",
+                "bot_blocked" if refused else "http_error",
             )
 
     if status in _BLOCK_STATUSES:
