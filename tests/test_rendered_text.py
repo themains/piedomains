@@ -108,8 +108,8 @@ def test_screenshot_keeps_the_page_styles(tmp_path):
 
 
 @skip_if_no_browser()
-def test_failed_screenshot_keeps_the_text():
-    """The screenshot now comes first, so its failure must not cost the text."""
+def test_failed_screenshot_fails_the_fetch_but_keeps_the_text():
+    """A failed screenshot still fails the fetch, but keeps the text, as on main."""
     from playwright.async_api import async_playwright
 
     async def go():
@@ -137,7 +137,8 @@ def test_failed_screenshot_keeps_the_text():
                 await browser.close()
 
     result = asyncio.run(go())
-    assert result.success, result.error
+    assert not result.success
+    assert result.error_code == "timeout"
     assert "lawn mowers" in result.text.lower()
     assert not result.screenshot_path
 

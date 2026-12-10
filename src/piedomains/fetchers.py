@@ -680,13 +680,11 @@ class PlaywrightFetcher(BaseFetcher):
                 result.screenshot_path = await self._capture_screenshot(
                     page, screenshot_path
                 )
-            except Exception as e:
-                # A font that never loads times the screenshot out; the text is
-                # still there and still worth classifying.
-                logger.warning(
-                    f"{url}: screenshot failed ({e}); continuing without one",
-                    extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
-                )
+            except Exception:
+                # A screenshot failure fails the fetch, as it always has (callers retry
+                # and fall back on it), but keep the text it used to carry.
+                result.text = await self._rendered_text(page, url, result.html)
+                raise
             result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
