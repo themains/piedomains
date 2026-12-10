@@ -15,6 +15,80 @@ from .piedomains_logging import get_logger
 
 logger = get_logger()
 
+#: Set by the fetcher on elements the browser draws fixed over the page: cookie and
+#: privacy notices, subscription pop-ups, sticky bars. Marked rather than deleted so the
+#: saved HTML still shows what was there, and stripped here before any extractor runs.
+OVERLAY_ATTR = "data-piedomains-overlay"
+_ANY_MARK_RE = re.compile(re.escape(OVERLAY_ATTR), re.IGNORECASE)
+
+#: Words a cookie, privacy or consent notice uses. The fetcher marks a fixed element
+#: only if its text has one: fixed panels also hold chat buttons, carts, promotions
+#: and, on ctlottery.org, the jackpot and winning numbers.
+NOTICE_RE = (
+    r"\b(cookies?|privacy|consent|gdpr|ccpa|personal (data|information)"
+    r"|do not sell|tracking technologies)\b"
+)
+
+
+def neutralize_marks(html_content: str) -> str:
+    """Rename overlay marks the fetcher did not write, so nothing drops them.
+
+    A plain case-insensitive replace, not a tag-aware one: a pattern for "inside a
+    start tag" misses marks lxml still parses (a quoted ``>`` earlier in the tag, an
+    upper-case name), and a missed mark would let a site hide its own content. A
+    mention in prose is renamed too, which costs nothing.
+
+    Args:
+        html_content: HTML from a source that never marks (an archive capture).
+
+    Returns:
+        str: The HTML with every occurrence renamed to ``data-site-overlay``.
+    """
+    return _ANY_MARK_RE.sub("data-site-overlay", html_content)
+
+
+def drop_overlays(html_content: str) -> str:
+    """Remove elements the fetcher marked as fixed overlays.
+
+    **Why.** Six Hearst papers (ctpost.com, timesunion.com, ...) reduced to the same
+    52-word privacy notice: the homepage is headline lists, trafilatura looks for
+    prose, and the only prose on the page is the notice pinned to the bottom of the
+    window. The model then labeled one identical text six different ways from the
+    domain name alone (``webmail`` at 0.93). Without the notice the same pages give
+    400-1,350 words of headlines and all six come back ``news``. The notice carries
+    no ``cookie`` or ``consent`` class, so class-name rules cannot find it; being
+    drawn fixed over the page and worded as a notice is what identifies it.
+
+    HTML without the marker is returned untouched, so the training corpus and
+    archive.org captures extract exactly as before.
+
+    Args:
+        html_content: Raw HTML, possibly carrying :data:`OVERLAY_ATTR` marks.
+
+    Returns:
+        str: The HTML with marked elements removed.
+    """
+    if not _ANY_MARK_RE.search(html_content):
+        return html_content
+    from lxml import html as lxml_html
+
+    try:
+        tree = lxml_html.document_fromstring(html_content)
+    except Exception as e:  # lxml's ParserError, ValueError; never lose the page
+        logger.warning(f"could not parse HTML to drop overlays: {e}")
+        return html_content
+    # The parser decides what is marked, so this check and the drop cannot disagree.
+    # No marks (the name only in prose) means the original HTML, not a reserialization.
+    marked = tree.xpath(f"//*[@{OVERLAY_ATTR}]")
+    if not marked:
+        return html_content
+    for element in marked:
+        element.drop_tree()
+    # Serialize the tree, not the root, so the doctype survives: the legacy extractor
+    # reads a missing one as the word "html".
+    return str(lxml_html.tostring(tree.getroottree(), encoding="unicode"))
+
+
 #: Characters that, alone, make a token carry no meaning. Kept as a frozenset because
 #: this runs per token over the whole corpus.
 _PUNCTUATION = frozenset(string.punctuation + "|\u2013\u2014\u2022\u00b7\u2026")
@@ -265,10 +339,9 @@ class TextProcessor:
     def extract_text(cls, html_content: str) -> str:
         """Extract page text using the configured extractor.
 
-        Defaults to the legacy visible-text walk, because the shipped TensorFlow
-        model was *trained* on its output -- switching wholesale would break
-        train/serve parity. Set ``extractor = "trafilatura"`` in config (or train
-        a model on its output) to use the better one.
+        Defaults to trafilatura (see ``config.py``); ``extractor = "legacy"`` selects
+        the visible-text walk. Elements the fetcher marked as fixed overlays are
+        removed first, whichever extractor runs.
 
         Args:
             html_content: Raw HTML content.
@@ -279,6 +352,7 @@ class TextProcessor:
         """
         from .config import get_config
 
+        html_content = drop_overlays(html_content)
         which = get_config().get("extractor", "legacy")
         if which == "trafilatura":
             text = cls.extract_with_trafilatura(html_content)

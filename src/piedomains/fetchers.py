@@ -534,6 +534,84 @@ class PlaywrightFetcher(BaseFetcher):
                 await page.wait_for_timeout(500)
         return ""
 
+    async def _mark_overlays(self, page: Page, url: str) -> int:
+        """Mark cookie and privacy notices drawn fixed over the page.
+
+        On a homepage made of headline lists the notice is often the only prose, so
+        trafilatura picks it as the page's content: six Hearst papers reduced to one
+        identical 52-word privacy notice. Their class names are generated
+        (``r12zgbl0``) and say nothing, so two other signals identify them: computed
+        style ``position: fixed``, and wording (:data:`~.text_processor.NOTICE_RE`).
+        Position alone is not enough. In a 132-page sample it also marked chat
+        buttons, carts, promotions, a news site's weather and headlines, and
+        ctlottery.org's jackpot and winning numbers.
+
+        Two guards remain for notices embedded in larger fixed regions: an element
+        holding more than half the page's visible text is left alone (a site
+        rendered inside one fixed container), and so is one that is mostly link text
+        (navigation with a privacy link). Nested matches are left to their outermost
+        ancestor. Nothing is removed here: the screenshot shows what a visitor sees,
+        and the saved HTML records what extraction dropped.
+
+        Args:
+            page: The loaded Playwright page.
+            url: URL being fetched, for logging.
+
+        Returns:
+            int: How many elements were marked; 0 if the script failed.
+        """
+        from .text_processor import NOTICE_RE, OVERLAY_ATTR
+
+        try:
+            return await page.evaluate(
+                """([attr, noticeSource]) => {
+                    const notice = new RegExp(noticeSource, 'i');
+                    // Only our own marks count: a page could pre-mark its content to
+                    // hide it from the classifier.
+                    for (const el of document.querySelectorAll('[' + attr + ']')) {
+                        el.removeAttribute(attr);
+                    }
+                    const body = document.body;
+                    if (!body) return 0;
+                    const total = (body.innerText || '').length;
+                    let marked = 0;
+                    for (const el of body.querySelectorAll('*')) {
+                        if (el.closest('[' + attr + ']')) continue;
+                        const style = getComputedStyle(el);
+                        if (style.position !== 'fixed') continue;
+                        if (style.display === 'none' || style.visibility === 'hidden') {
+                            continue;
+                        }
+                        const text = (el.innerText || '').trim();
+                        const length = text.length;
+                        if (length === 0 || length > total / 2) continue;
+                        if (!notice.test(text)) continue;
+                        // Mostly links is navigation, not a notice. An element that
+                        // is itself inside a link is all link.
+                        let linked = 0;
+                        if (el.closest('a')) {
+                            linked = length;
+                        } else {
+                            for (const a of el.querySelectorAll('a')) {
+                                linked += (a.innerText || '').trim().length;
+                            }
+                        }
+                        if (linked > length / 2) continue;
+                        el.setAttribute(attr, '');
+                        marked += 1;
+                    }
+                    return marked;
+                }""",
+                [OVERLAY_ATTR, NOTICE_RE],
+            )
+        except Exception as e:
+            # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
+            logger.warning(
+                f"{url}: could not mark overlays ({e})",
+                extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
+            )
+            return 0
+
     async def _capture_screenshot(self, page: Page, screenshot_path: str | None) -> str:
         """Write a screenshot of the loaded page, if one was asked for.
 
@@ -652,6 +730,7 @@ class PlaywrightFetcher(BaseFetcher):
             # raises "Unable to retrieve content because the page is navigating".
             # `networkidle` used to mask this by waiting for the redirect to
             # finish; wait explicitly instead of going back to it.
+            await self._mark_overlays(page, url)
             result.html = await self._content_after_navigation(page, timeout)
 
             blocked = detect_block(result.html, domain=self._parse_domain_name(url))
@@ -1300,6 +1379,11 @@ class ArchiveFetcher(BaseFetcher):
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
 
+        # Nothing marks archived pages, so any overlay mark here was written by the
+        # site itself; neutralize it rather than let it hide content.
+        from .text_processor import neutralize_marks
+
+        html = neutralize_marks(html)
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
