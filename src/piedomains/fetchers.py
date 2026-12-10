@@ -1304,32 +1304,6 @@ class ArchiveFetcher(BaseFetcher):
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
 
-        # archive.org's crawler gets challenged too, and a capture of the same CAPTCHA
-        # that blocked the live fetch is not a recovery. Only unambiguous signatures
-        # count here; the size-and-wording heuristics rejected real archived pages (a
-        # small homepage titled with its own name, a manual quoting "access denied"),
-        # and a real stub fails the word floor below.
-        blocked = detect_block(html, heuristics=False)
-        if blocked:
-            result.success = False
-            result.html = ""
-            result.text = ""
-            result.error = (
-                f"archived capture {result.snapshot_timestamp} is itself a block page "
-                f"({blocked.reason})"
-            )
-            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
-            logger.warning(
-                f"{url}: {result.error}",
-                extra={
-                    "domain": url,
-                    "stage": "fetch",
-                    "error_code": ErrorCode.NO_ARCHIVE_SNAPSHOT.value,
-                    "snapshot_timestamp": result.snapshot_timestamp,
-                },
-            )
-            return result
-
         # The same floor the live path applies. It was missing here because archived text
         # is fetched as raw HTML rather than rendered, so it never passes through
         # `_extract_from_page` where the live check lives -- and a capture of a dead site

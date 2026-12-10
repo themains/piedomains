@@ -100,48 +100,6 @@ class TestFailureMapping(unittest.TestCase):
         result = self._fetch(side_effect=RateLimitError("429", 60))
         self.assertEqual(result.error_code, ErrorCode.ARCHIVE_RATE_LIMITED.value)
 
-    def test_captured_challenge_page_is_not_a_recovery(self):
-        """archive.org gets challenged too; Codex found this path skipped detect_block."""
-        challenge = (
-            "<html><head><title>Client Challenge</title></head><body>"
-            "<p>JavaScript is disabled in your browser. Please enable JavaScript to "
-            "proceed. A required part of this site couldn't load. This may be due to "
-            "a browser extension, network issues, or browser settings. Please check "
-            "your connection, disable any ad blockers, or try using a different "
-            "browser. Enter the characters seen in the image below.</p>"
-            '<div id="captchaContainer">Download audio CAPTCHA</div>'
-            '<script src="/_fs-ch-1T1wmsGaOgGaSxcX/script.js"></script></body></html>'
-        )
-        ts = datetime(2010, 1, 1, tzinfo=UTC)
-        result = self._fetch(html_result=(record(ts), challenge, ""))
-        self.assertFalse(result.success)
-        self.assertEqual(result.error_code, ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
-        self.assertIn("block page", result.error)
-        self.assertEqual(result.html, "")
-
-    def test_capture_titled_with_its_domain_is_kept(self):
-        """The live-path stub heuristic reads no body text; archives skip it."""
-        page = (
-            "<html><head><title>cnn.com</title></head><body><p>"
-            + "Community orchard volunteers pick apples every Saturday morning. " * 5
-            + '</p><form><div class="g-recaptcha"></div></form></body></html>'
-        )
-        ts = datetime(2010, 1, 1, tzinfo=UTC)
-        result = self._fetch(html_result=(record(ts), page, ""))
-        self.assertTrue(result.success, result.error)
-
-    def test_capture_quoting_a_denial_phrase_is_kept(self):
-        """Codex: an archived OpenSSL manual lists the TLS alert "access denied"."""
-        page = (
-            "<html><head><title>SSL_alert_type_string</title></head><body><p>"
-            + "Returns a string describing the type of an alert message. " * 5
-            + '"AD"/"access denied": a valid certificate was received, but the '
-            "access control was not applied.</p></body></html>"
-        )
-        ts = datetime(2010, 1, 1, tzinfo=UTC)
-        result = self._fetch(html_result=(record(ts), page, ""))
-        self.assertTrue(result.success, result.error)
-
     def test_robots_block_maps_to_robots_blocked(self):
         from wayback.exceptions import BlockedByRobotsError
 
