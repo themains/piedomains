@@ -47,6 +47,14 @@ _WEAK_MARKERS: dict[str, tuple[str, ...]] = {
 }
 
 #: Titles that are themselves the tell.
+#:
+#: ``client challenge`` is Fastly's bot check (greenmangaming.com, attheraces.com: a
+#: CAPTCHA and "JavaScript is disabled"). Its script path ``/_fs-ch-`` is *not* a usable
+#: marker: every Fastly-fronted site serves it, including the Hearst papers and
+#: newsweek.com on full, healthy homepages. ``error: the request could not be
+#: satisfied`` is CloudFront's 923-byte error page (backcountry.com, unionleader.com);
+#: whether CloudFront refused us or the origin is down, there is no site content on it.
+#: Scored as pages, these came back as ``pets``, ``webmail`` and ``searchengines``.
 _CHALLENGE_TITLES = frozenset(
     {
         "just a moment...",
@@ -55,6 +63,8 @@ _CHALLENGE_TITLES = frozenset(
         "security check",
         "are you a robot?",
         "verifying you are human",
+        "client challenge",
+        "error: the request could not be satisfied",
     }
 )
 
