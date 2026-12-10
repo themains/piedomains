@@ -658,13 +658,13 @@ class PlaywrightFetcher(BaseFetcher):
             if blocked:
                 result.success = False
                 result.error = blocked.reason
-                result.error_code = blocked.code
+                result.error_code = blocked.code or ErrorCode.BOT_BLOCKED.value
                 logger.warning(
                     f"{url}: {blocked.reason}",
                     extra={
                         "domain": self._parse_domain_name(url),
                         "stage": "fetch",
-                        "error_code": blocked.code,
+                        "error_code": blocked.code or ErrorCode.BOT_BLOCKED.value,
                         "vendor": blocked.vendor,
                     },
                 )
@@ -1305,11 +1305,11 @@ class ArchiveFetcher(BaseFetcher):
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
 
         # archive.org's crawler gets challenged too, and a capture of the same CAPTCHA
-        # that blocked the live fetch is not a recovery. The title-equals-domain stub
-        # heuristic is skipped: it reads no body text, a small archived homepage titled
-        # with its own name would fail it, and a real stub is caught by the word floor.
-        blocked = detect_block(html, domain=self._parse_domain_name(url))
-        if blocked and blocked.vendor != "stub":
+        # that blocked the live fetch is not a recovery. No domain is passed: the
+        # title-equals-domain heuristics read no body text, so a small archived homepage
+        # titled with its own name failed them, and a real stub fails the word floor.
+        blocked = detect_block(html)
+        if blocked:
             result.success = False
             result.html = ""
             result.text = ""

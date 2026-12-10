@@ -109,6 +109,7 @@ class TestFailureMapping(unittest.TestCase):
             "a browser extension, network issues, or browser settings. Please check "
             "your connection, disable any ad blockers, or try using a different "
             "browser. Enter the characters seen in the image below.</p>"
+            '<div id="captchaContainer">Download audio CAPTCHA</div>'
             '<script src="/_fs-ch-1T1wmsGaOgGaSxcX/script.js"></script></body></html>'
         )
         ts = datetime(2010, 1, 1, tzinfo=UTC)
@@ -123,7 +124,7 @@ class TestFailureMapping(unittest.TestCase):
         page = (
             "<html><head><title>cnn.com</title></head><body><p>"
             + "Community orchard volunteers pick apples every Saturday morning. " * 5
-            + "</p></body></html>"
+            + '</p><form><div class="g-recaptcha"></div></form></body></html>'
         )
         ts = datetime(2010, 1, 1, tzinfo=UTC)
         result = self._fetch(html_result=(record(ts), page, ""))
