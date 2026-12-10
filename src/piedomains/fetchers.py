@@ -563,9 +563,9 @@ class PlaywrightFetcher(BaseFetcher):
         """Return the page's visible text, falling back to the captured HTML.
 
         The in-page script runs in the site's own JavaScript realm, so a page
-        that overrides built-ins can make it throw (``TypeError`` from a patched
-        prototype; ``NotFoundError`` from ``remove()`` when the script still
-        deleted nodes). The HTML is already captured by then and is what the text
+        that mutates its DOM mid-run or overrides built-ins can make it throw
+        (``NotFoundError`` from ``remove()``, ``TypeError`` from a patched
+        prototype). The HTML is already captured by then and is what the text
         classifier reads, so losing the whole fetch to that is wrong; the
         archive path extracts text from HTML the same way.
 
@@ -578,15 +578,26 @@ class PlaywrightFetcher(BaseFetcher):
             str: The rendered text, or text extracted from ``html``.
         """
         try:
-            # Read-only on purpose. This used to delete <script>, <style> and friends
-            # first, but the screenshot is taken afterwards, so every screenshot was of
-            # an unstyled page (ctpost.com: default serif, its logo blown up over the
-            # headlines). innerText already skips what the browser does not render.
             return await page.evaluate(
                 """() => {
+                    // Remove script, style, and other non-content elements
+                    const elementsToRemove = document.querySelectorAll(
+                        'script, style, noscript, iframe, object, embed, applet'
+                    );
+                    elementsToRemove.forEach(el => el.remove());
+
+                    // Get text content from body
                     const body = document.body;
                     if (!body) return '';
-                    return (body.innerText || '').replace(/\\n\\n\\n+/g, '\\n\\n').trim();
+
+                    // Get text but preserve some structure
+                    let textContent = body.innerText || body.textContent || '';
+
+                    // Clean up excessive whitespace
+                    textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
+                    textContent = textContent.trim();
+
+                    return textContent;
                 }"""
             )
         except Exception as e:
@@ -659,6 +670,12 @@ class PlaywrightFetcher(BaseFetcher):
                 )
                 return result
 
+            # Before _rendered_text: its script deletes <style> and <script> nodes, and a
+            # screenshot taken after it is of an unstyled page (ctpost.com in a default
+            # serif with its logo blown up across the headlines).
+            result.screenshot_path = await self._capture_screenshot(
+                page, screenshot_path
+            )
             result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
@@ -672,8 +689,8 @@ class PlaywrightFetcher(BaseFetcher):
             # whole fetch here made the image path useless on exactly the pages
             # it is for. `espn.com` renders 11 words and a complete homepage.
             #
-            # So capture the screenshot first, then drop the text and HTML
-            # rather than the result. The collector writes HTML only when
+            # So the screenshot (already captured above) is kept, and the text and
+            # HTML are dropped rather than the result. The collector writes HTML only when
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
@@ -681,9 +698,6 @@ class PlaywrightFetcher(BaseFetcher):
             thin = is_thin(result.text, min_tokens=floor)
             if thin:
                 words = len(result.text.split())
-                result.screenshot_path = await self._capture_screenshot(
-                    page, screenshot_path
-                )
                 result.error = (
                     f"page rendered only {words} words, below the {floor}-word floor"
                 )
@@ -721,10 +735,6 @@ class PlaywrightFetcher(BaseFetcher):
                 if og_desc:
                     og_content = await og_desc.get_attribute("content")
                     result.meta_description = og_content or ""
-
-            result.screenshot_path = await self._capture_screenshot(
-                page, screenshot_path
-            )
 
             result.success = True
             logger.info(

@@ -69,10 +69,11 @@ def test_page_that_breaks_the_script_is_still_fetched():
 
 @skip_if_no_browser()
 def test_screenshot_keeps_the_page_styles(tmp_path):
-    """Text extraction runs before the screenshot and must not unstyle the page.
+    """The screenshot must be taken before text extraction edits the page.
 
-    It used to delete every <style> element first, so ctpost.com was captured in a
-    default serif with its logo blown up across the headlines.
+    The extraction script deletes <style> elements, and the screenshot used to be
+    taken after it, so ctpost.com was captured in a default serif with its logo
+    blown up across the headlines.
     """
     from PIL import Image
     from playwright.async_api import async_playwright
