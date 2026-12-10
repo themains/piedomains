@@ -658,13 +658,13 @@ class PlaywrightFetcher(BaseFetcher):
             if blocked:
                 result.success = False
                 result.error = blocked.reason
-                result.error_code = blocked.code or ErrorCode.BOT_BLOCKED.value
+                result.error_code = ErrorCode.BOT_BLOCKED.value
                 logger.warning(
                     f"{url}: {blocked.reason}",
                     extra={
                         "domain": self._parse_domain_name(url),
                         "stage": "fetch",
-                        "error_code": blocked.code or ErrorCode.BOT_BLOCKED.value,
+                        "error_code": "bot_blocked",
                         "vendor": blocked.vendor,
                     },
                 )

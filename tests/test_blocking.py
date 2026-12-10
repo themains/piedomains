@@ -106,15 +106,6 @@ class TestTruePositives(unittest.TestCase):
         self.assertTrue(d.blocked)
         self.assertEqual(d.vendor, "cloudfront")
 
-    def test_cloudfront_refusal_and_outage_get_different_codes(self):
-        self.assertEqual(detect_block(CLOUDFRONT_ERROR).code, "")  # bot_blocked
-        outage = CLOUDFRONT_ERROR.replace("403 ERROR", "504 ERROR").replace(
-            "Request blocked.", "The origin server timed out."
-        )
-        d = detect_block(outage)
-        self.assertTrue(d.blocked)
-        self.assertEqual(d.code, "http_error")
-
     def test_blocking_http_status(self):
         for status in (401, 403, 429, 503):
             with self.subTest(status=status):
@@ -150,9 +141,6 @@ class TestFalsePositives(unittest.TestCase):
         ):
             with self.subTest(html=html[:60]):
                 self.assertFalse(detect_block(html, domain="example.org"))
-
-    def test_no_block_carries_no_code(self):
-        self.assertEqual(detect_block("<html><title>CNN</title>news</html>").code, "")
 
     def test_denial_wording_in_legal_copy(self):
         d = detect_block(HEALTHY_WITH_LEGAL_TEXT, domain="bankofamerica.com")

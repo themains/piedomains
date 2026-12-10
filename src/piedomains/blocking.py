@@ -64,8 +64,7 @@ _CHALLENGE_TITLES = frozenset(
 #: attheraces.com (Fastly's CAPTCHA) and backcountry.com and unionleader.com
 #: (CloudFront's 923-byte error page). Scored as pages, these came back as ``pets`` and
 #: ``webmail``. CloudFront serves the same page for a refusal (403) and an origin
-#: failure (502, 504); only the refusal says "Request blocked", and the other is
-#: reported as ``http_error``. Both go to the archive fallback.
+#: failure (502, 504); neither has site content, and both go to the archive fallback.
 _TITLED_VENDOR_PAGES = (
     ("fastly", "client challenge", "/_fs-ch-"),
     (
@@ -104,10 +103,6 @@ class BlockDetection:
     vendor: str = ""
     #: Human-readable reason, suitable for the row's ``error`` field.
     reason: str = ""
-    #: The ``ErrorCode`` value to report when it is not ``bot_blocked``. A CDN's error
-    #: page for an origin that is down is a broken site, not a refusal, and callers
-    #: aggregate on this. Empty when ``blocked`` is false.
-    code: str = ""
 
     def __bool__(self) -> bool:
         """Allow ``if detect_block(...):``.
@@ -183,12 +178,10 @@ def detect_block(
 
     for vendor, vendor_title, marker in _TITLED_VENDOR_PAGES:
         if title == vendor_title and marker in lowered:
-            refused = vendor != "cloudfront" or "request blocked" in lowered
             return BlockDetection(
                 True,
                 vendor,
                 f"{vendor} page titled {title!r} served instead of content",
-                "" if refused else "http_error",
             )
 
     if status in _BLOCK_STATUSES:
