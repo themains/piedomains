@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fastly's bot check ("Client Challenge") and CloudFront's error page ("ERROR: The
+  request could not be satisfied") are no longer classified as the site. Each needs its
+  title and the vendor's own marker. They report `bot_blocked` and go to the
+  archive.org fallback. In a
+  250-page run, 8 pages were these and came back with labels like `pets` and `webmail`.
+  Corpus preparation applies the same detector, so the next rebuild also drops the 10
+  CloudFront pages in the training set.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a
