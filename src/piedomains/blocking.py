@@ -167,9 +167,9 @@ def detect_block(
         status: HTTP status, when the caller knows it.
         domain: Domain requested, used for the degenerate-title heuristic.
         heuristics: Also apply the size-and-wording heuristics (weak vendor markers,
-            denial phrases, the domain-name stub). Off, only signatures found on
-            nothing but a block page count: strong markers, challenge titles and the
-            vendor pages. The archive path turns them off: an archived OpenSSL manual
+            denial phrases, the domain-name stub). Off, only a refusal status and
+            signatures found on nothing but a block page count: strong markers,
+            challenge titles and the vendor pages. The archive path turns them off: an archived OpenSSL manual
             that explains the "access denied" TLS alert is not a block page.
 
     Returns:
