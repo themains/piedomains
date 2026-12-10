@@ -688,16 +688,14 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Screenshot before the text read: that script deletes the page's <style>
             # elements, so a screenshot taken after it was of an unstyled page. A
-            # failed screenshot still fails the fetch, with the text read first so
-            # the result carries it, as before.
+            # failed screenshot still fails the fetch; the text is read either way,
+            # so the failed result carries it, as before.
             try:
                 result.screenshot_path = await self._capture_screenshot(
                     page, screenshot_path
                 )
-            except Exception:
+            finally:
                 result.text = await self._rendered_text(page, url, result.html)
-                raise
-            result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is
