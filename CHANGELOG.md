@@ -24,10 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fastly's bot check ("Client Challenge") and CloudFront's error page ("ERROR: The
   request could not be satisfied") are now detected as `bot_blocked` and recovered from
-  archive.org, instead of being classified as the site. In a 250-page run, 8 pages were
-  these and came back with labels like `pets` and `webmail`. Corpus preparation applies
-  the same detector, so the next rebuild also drops the 10 CloudFront pages in the
-  training set.
+  archive.org, instead of being classified as the site. Each needs its title and the
+  vendor's own marker. In a 250-page run, 8 pages were these and came back with labels
+  like `pets` and `webmail`. Corpus preparation applies the same detector, so the next
+  rebuild also drops the 10 CloudFront pages in the training set.
+- An archive.org capture that is itself a block page is no longer reported as a
+  recovery; it fails with `no_archive_snapshot`.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a

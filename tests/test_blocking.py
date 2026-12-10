@@ -98,12 +98,12 @@ class TestTruePositives(unittest.TestCase):
     def test_fastly_challenge(self):
         d = detect_block(FASTLY_CHALLENGE, domain="greenmangaming.com")
         self.assertTrue(d.blocked)
-        self.assertEqual(d.vendor, "challenge_title")
+        self.assertEqual(d.vendor, "fastly")
 
     def test_cloudfront_error_page(self):
         d = detect_block(CLOUDFRONT_ERROR, domain="backcountry.com")
         self.assertTrue(d.blocked)
-        self.assertEqual(d.vendor, "challenge_title")
+        self.assertEqual(d.vendor, "cloudfront")
 
     def test_blocking_http_status(self):
         for status in (401, 403, 429, 503):
@@ -127,6 +127,19 @@ class TestFalsePositives(unittest.TestCase):
     def test_fastly_script_on_a_real_page(self):
         d = detect_block(HEALTHY_ON_FASTLY, domain="ctpost.com")
         self.assertFalse(d.blocked, f"flagged as {d.vendor}: {d.reason}")
+
+    def test_vendor_title_without_the_vendor(self):
+        """A real page may carry the title; without the vendor's marker it is kept."""
+        for html in (
+            "<html><head><title>Client Challenge</title></head><body>"
+            "<p>Design brief for second-year students: a chair for small flats.</p>"
+            "</body></html>",
+            "<html><head><title>ERROR: The request could not be satisfied</title>"
+            "</head><body><p>How to read the error pages our CDN returns.</p>"
+            "</body></html>",
+        ):
+            with self.subTest(html=html[:60]):
+                self.assertFalse(detect_block(html, domain="example.org"))
 
     def test_denial_wording_in_legal_copy(self):
         d = detect_block(HEALTHY_WITH_LEGAL_TEXT, domain="bankofamerica.com")
