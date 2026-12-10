@@ -555,10 +555,6 @@ class PlaywrightFetcher(BaseFetcher):
             path=screenshot_path,
             full_page=False,  # Just viewport for consistency
             type="png",
-            # Re-enabling the stylesheets after the text read restarts CSS animations,
-            # so a delayed fade-in would be captured invisible. This finishes finite
-            # animations and resets infinite ones to their first frame.
-            animations="disabled",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -584,47 +580,24 @@ class PlaywrightFetcher(BaseFetcher):
         try:
             return await page.evaluate(
                 """() => {
-                    // <style> sheets are disabled for the read, not deleted, and
-                    // each gets its own disabled state back: the screenshot is taken
-                    // next, and deleting them left it of an unstyled page (ctpost.com
-                    // in a default serif, its logo across the headlines). Toggling
-                    // keeps each sheet object, its place in the cascade, and any
-                    // rules the page changed at runtime.
-                    const sheets = Array.from(document.querySelectorAll('style'))
-                        .map(el => el.sheet)
-                        .filter(sheet => sheet)
-                        .map(sheet => [sheet, sheet.disabled]);
-                    try {
-                        for (const [sheet] of sheets) sheet.disabled = true;
+                    // Remove script, style, and other non-content elements
+                    const elementsToRemove = document.querySelectorAll(
+                        'script, style, noscript, iframe, object, embed, applet'
+                    );
+                    elementsToRemove.forEach(el => el.remove());
 
-                        // Remove script and other non-content elements
-                        const elementsToRemove = document.querySelectorAll(
-                            'script, noscript, iframe, object, embed, applet'
-                        );
-                        elementsToRemove.forEach(el => el.remove());
+                    // Get text content from body
+                    const body = document.body;
+                    if (!body) return '';
 
-                        // Get text content from body
-                        const body = document.body;
-                        if (!body) return '';
+                    // Get text but preserve some structure
+                    let textContent = body.innerText || body.textContent || '';
 
-                        // Get text but preserve some structure. The textContent
-                        // fallback reads a copy without <style>, whose CSS source
-                        // it would otherwise include.
-                        let textContent = body.innerText;
-                        if (!textContent) {
-                            const copy = body.cloneNode(true);
-                            copy.querySelectorAll('style').forEach(el => el.remove());
-                            textContent = copy.textContent || '';
-                        }
+                    // Clean up excessive whitespace
+                    textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
+                    textContent = textContent.trim();
 
-                        // Clean up excessive whitespace
-                        textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
-                        textContent = textContent.trim();
-
-                        return textContent;
-                    } finally {
-                        for (const [sheet, disabled] of sheets) sheet.disabled = disabled;
-                    }
+                    return textContent;
                 }"""
             )
         except Exception as e:
@@ -697,6 +670,33 @@ class PlaywrightFetcher(BaseFetcher):
                 )
                 return result
 
+            # Extract metadata
+            result.title = await page.title()
+
+            # Get meta description
+            meta_desc = await page.query_selector('meta[name="description"]')
+            if meta_desc:
+                desc_content = await meta_desc.get_attribute("content")
+                result.meta_description = desc_content or ""
+
+            # Also try og:description if regular description is empty
+            if not result.meta_description:
+                og_desc = await page.query_selector('meta[property="og:description"]')
+                if og_desc:
+                    og_content = await og_desc.get_attribute("content")
+                    result.meta_description = og_content or ""
+
+            # Screenshot before the text read: that script deletes the page's <style>
+            # elements, so a screenshot taken after it was of an unstyled page. A
+            # failed screenshot still fails the fetch, with the text read first so
+            # the result carries it, as before.
+            try:
+                result.screenshot_path = await self._capture_screenshot(
+                    page, screenshot_path
+                )
+            except Exception:
+                result.text = await self._rendered_text(page, url, result.html)
+                raise
             result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
@@ -710,8 +710,8 @@ class PlaywrightFetcher(BaseFetcher):
             # whole fetch here made the image path useless on exactly the pages
             # it is for. `espn.com` renders 11 words and a complete homepage.
             #
-            # So capture the screenshot first, then drop the text and HTML
-            # rather than the result. The collector writes HTML only when
+            # So keep the screenshot, and drop the text and HTML rather than the
+            # result. The collector writes HTML only when
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
@@ -719,9 +719,6 @@ class PlaywrightFetcher(BaseFetcher):
             thin = is_thin(result.text, min_tokens=floor)
             if thin:
                 words = len(result.text.split())
-                result.screenshot_path = await self._capture_screenshot(
-                    page, screenshot_path
-                )
                 result.error = (
                     f"page rendered only {words} words, below the {floor}-word floor"
                 )
@@ -743,26 +740,6 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
                 return result
-
-            # Extract metadata
-            result.title = await page.title()
-
-            # Get meta description
-            meta_desc = await page.query_selector('meta[name="description"]')
-            if meta_desc:
-                desc_content = await meta_desc.get_attribute("content")
-                result.meta_description = desc_content or ""
-
-            # Also try og:description if regular description is empty
-            if not result.meta_description:
-                og_desc = await page.query_selector('meta[property="og:description"]')
-                if og_desc:
-                    og_content = await og_desc.get_attribute("content")
-                    result.meta_description = og_content or ""
-
-            result.screenshot_path = await self._capture_screenshot(
-                page, screenshot_path
-            )
 
             result.success = True
             logger.info(
