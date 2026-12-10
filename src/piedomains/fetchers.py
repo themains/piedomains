@@ -555,6 +555,9 @@ class PlaywrightFetcher(BaseFetcher):
             path=screenshot_path,
             full_page=False,  # Just viewport for consistency
             type="png",
+            # The default ("hide") writes a style attribute onto the focused input,
+            # and text is read after the screenshot; leave the page as it was.
+            caret="initial",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -673,9 +676,17 @@ class PlaywrightFetcher(BaseFetcher):
             # Before _rendered_text: its script deletes <style> and <script> nodes, and a
             # screenshot taken after it is of an unstyled page (ctpost.com in a default
             # serif with its logo blown up across the headlines).
-            result.screenshot_path = await self._capture_screenshot(
-                page, screenshot_path
-            )
+            try:
+                result.screenshot_path = await self._capture_screenshot(
+                    page, screenshot_path
+                )
+            except Exception as e:
+                # A font that never loads times the screenshot out; the text is
+                # still there and still worth classifying.
+                logger.warning(
+                    f"{url}: screenshot failed ({e}); continuing without one",
+                    extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
+                )
             result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not

@@ -105,3 +105,75 @@ def test_screenshot_keeps_the_page_styles(tmp_path):
     assert result.success, result.error
     with Image.open(shot) as image:
         assert image.convert("RGB").getpixel((5, 5)) == (200, 0, 0)
+
+
+@skip_if_no_browser()
+def test_failed_screenshot_keeps_the_text():
+    """The screenshot now comes first, so its failure must not cost the text."""
+    from playwright.async_api import async_playwright
+
+    async def go():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://x.test/**",
+                    lambda route: route.fulfill(body=HTML, content_type="text/html"),
+                )
+                fetcher = PlaywrightFetcher()
+                with (
+                    patch.object(fetcher, "_be_polite", AsyncMock()),
+                    patch.object(
+                        fetcher,
+                        "_capture_screenshot",
+                        AsyncMock(side_effect=TimeoutError("waiting for fonts")),
+                    ),
+                ):
+                    return await fetcher._extract_from_page(
+                        page, "https://x.test/", "/tmp/unused.png"
+                    )
+            finally:
+                await browser.close()
+
+    result = asyncio.run(go())
+    assert result.success, result.error
+    assert "lawn mowers" in result.text.lower()
+    assert not result.screenshot_path
+
+
+@skip_if_no_browser()
+def test_screenshot_leaves_the_page_unmodified(tmp_path):
+    """Playwright's default caret hiding writes style="" onto inputs.
+
+    The text is read after the screenshot, so a stylesheet keyed on that attribute
+    (Codex's probe: ``input[style] ~ main { display: none }``) changed what was
+    extracted, 31 words to 1.
+    """
+    from playwright.async_api import async_playwright
+
+    page_html = HTML.replace("<body>", '<body><input id="q">')
+
+    async def go():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.route(
+                    "https://x.test/**",
+                    lambda route: route.fulfill(
+                        body=page_html, content_type="text/html"
+                    ),
+                )
+                fetcher = PlaywrightFetcher()
+                with patch.object(fetcher, "_be_polite", AsyncMock()):
+                    await fetcher._extract_from_page(
+                        page, "https://x.test/", str(tmp_path / "shot.png")
+                    )
+                return await page.evaluate(
+                    "document.getElementById('q').getAttribute('style')"
+                )
+            finally:
+                await browser.close()
+
+    assert asyncio.run(go()) is None
