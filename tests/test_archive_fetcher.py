@@ -130,6 +130,18 @@ class TestFailureMapping(unittest.TestCase):
         result = self._fetch(html_result=(record(ts), page, ""))
         self.assertTrue(result.success, result.error)
 
+    def test_capture_quoting_a_denial_phrase_is_kept(self):
+        """Codex: an archived OpenSSL manual lists the TLS alert "access denied"."""
+        page = (
+            "<html><head><title>SSL_alert_type_string</title></head><body><p>"
+            + "Returns a string describing the type of an alert message. " * 5
+            + '"AD"/"access denied": a valid certificate was received, but the '
+            "access control was not applied.</p></body></html>"
+        )
+        ts = datetime(2010, 1, 1, tzinfo=UTC)
+        result = self._fetch(html_result=(record(ts), page, ""))
+        self.assertTrue(result.success, result.error)
+
     def test_robots_block_maps_to_robots_blocked(self):
         from wayback.exceptions import BlockedByRobotsError
 

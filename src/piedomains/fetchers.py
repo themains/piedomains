@@ -1305,10 +1305,11 @@ class ArchiveFetcher(BaseFetcher):
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
 
         # archive.org's crawler gets challenged too, and a capture of the same CAPTCHA
-        # that blocked the live fetch is not a recovery. No domain is passed: the
-        # title-equals-domain heuristics read no body text, so a small archived homepage
-        # titled with its own name failed them, and a real stub fails the word floor.
-        blocked = detect_block(html)
+        # that blocked the live fetch is not a recovery. Only unambiguous signatures
+        # count here; the size-and-wording heuristics rejected real archived pages (a
+        # small homepage titled with its own name, a manual quoting "access denied"),
+        # and a real stub fails the word floor below.
+        blocked = detect_block(html, heuristics=False)
         if blocked:
             result.success = False
             result.html = ""
