@@ -117,6 +117,12 @@ class BaseFetcher:
                 "playwright_viewport", {"width": 1280, "height": 1024}
             ),
             "device_scale_factor": self.config.get("screenshot_scale", 1),
+            # A page can trigger a file download, and Playwright accepts downloads by
+            # default (to a temp folder). Nothing here needs a file from the site.
+            "accept_downloads": False,
+            # Service-worker requests bypass page.route, and with it the resource
+            # blocking and the address guard (netsafety.py lists this gap).
+            "service_workers": "block",
         }
 
     def _validate_url_security(
