@@ -7,66 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [0.16.0] - 2026-12-10
 
-- `tests/eval/ut1_tranco.csv`, an evaluation set of 1,570 popular domains labeled by the
-  UT1 blacklists (CC BY-SA 4.0), and `training/build_ut1_eval.py`, which rebuilds it. Rows
-  exclude the training split, sites the model trained on under another name, and domains
-  UT1 also lists as threats or as having changed hands.
-- New `tls_error` code for a TLS failure in the site's setup: an expired, self-signed
-  or wrong-host certificate, or no protocol or cipher in common. It is not retryable,
-  and the archive.org fallback now tries these domains; certificate verification stays
-  on for live fetches. Handshake resets and other SSL failures that may be transient
-  are `connection_error`. This adds a code to the output contract, so the R sibling
-  (rdomains) needs a matching contract update.
+### Breaking
+
+- Requires Python 3.13 or newer. Runtime dependency minimums rise to releases that
+  install there (numpy 2.1, Pillow 10.4, aiohttp 3.14.2, torchvision 0.21, and others).
+- New error code `tls_error` for TLS faults in the site's own setup: an expired,
+  self-signed or wrong-host certificate, or no protocol or cipher in common. It is not
+  retryable; the archive.org fallback tries these domains. Certificate failures
+  were `connection_error` (retryable) before, so callers that retry on `retryable` stop
+  retrying them. The R sibling, rdomains, needs the same contract update.
+- Removed the `validate_domain_extensions` setting, which never took effect.
+- Removed `safe_extract`'s `numeric_owner` argument, which did nothing.
+
+### Security
+
+- `safe_extract` no longer lets archive members escape the target folder through a
+  sibling folder sharing its name prefix or through hard links. It now checks members
+  with the standard library's `tarfile` data filter (PEP 706).
+- The browser refuses file downloads and blocks service workers. Both were on by
+  Playwright default, and service-worker requests skipped the resource blocking and the
+  private-address guard.
 
 ### Fixed
 
-- The browser no longer saves files a site triggers for download, and sites can no
-  longer register service workers. Playwright accepts downloads and allows service
-  workers by default; service-worker requests bypass the resource blocking and the
-  address guard.
-- Fastly's bot check ("Client Challenge") and CloudFront's error page ("ERROR: The
-  request could not be satisfied") are no longer classified as the site. Each needs its
-  title and the vendor's own marker. They report `bot_blocked` and go to the
-  archive.org fallback. In a
-  250-page run, 8 pages were these and came back with labels like `pets` and `webmail`.
-  Corpus preparation applies the same detector, so the next rebuild also drops the 10
-  CloudFront pages in the training set.
-- Screenshots are of the styled page. The in-page text read deletes every `<style>`
-  element, and the screenshot was taken after it, so live screenshots showed default
-  fonts and broken layout, unlike the 2022 screenshots the image model was trained on.
-  The screenshot is now taken before the text read; the text read is unchanged.
-- Fetches no longer fail with "bound to a different event loop" after the first batch.
-  The fetcher keeps one throttle across batches and each batch runs in a new event loop;
-  its semaphore and per-host locks are now rebuilt when the loop changes. In a
-  1,590-domain run, 200 domains (13%) failed this way.
-- Bare domains on TLDs that match blocked file extensions (`.app`, `.run`, `.dmg`) are no
-  longer rejected as executable downloads; only a URL path is checked.
-- Chromium network errors are named instead of reported as `unknown`:
-  `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
-  `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Since these codes are
-  archive-recoverable, the fallback now runs for them.
-- Batch fetches now send every archive-recoverable failure to archive.org (timeouts,
-  connection, DNS, HTTP and TLS errors), as single fetches already did. Before, only
-  bot walls went to the archive.
-- A page that breaks the in-page text script (by mutating its DOM mid-run or patching a
-  built-in) no longer fails the fetch. Text now comes from the HTML that was already
-  captured.
+- Screenshots show the styled page. They were taken after the text read, which removes
+  `<style>` elements, so they showed unstyled pages unlike the training screenshots.
+  On 234 pages, image-model agreement with UT1 rose from 119 to 131.
+- Fastly bot checks and CloudFront error pages are reported as `bot_blocked` and sent to
+  the archive.org fallback instead of being classified as the site.
+- Batch fetches no longer fail with "bound to a different event loop" after the first
+  batch (13% of domains in a 1,590-domain run).
+- Bare domains on TLDs that match blocked extensions (`.app`, `.run`, `.dmg`) are no
+  longer rejected as downloads.
+- Chromium network errors are named (`dns_error`, `connection_error`) instead of
+  `unknown`, and batch fetches send every archive-recoverable failure to archive.org,
+  as single fetches did. The batch fallback stops at archive.org's first rate-limit
+  answer.
+- A page that breaks the in-page text script no longer fails the fetch; text comes from
+  the captured HTML.
 
-### Changed
+### Added
 
-- Certificate verification failures reported by requests ("HTTPSConnectionPool ...
-  CERTIFICATE_VERIFY_FAILED") move from `connection_error` to `tls_error`, so their
-  `retryable` flag changes from true to false. Callers that retry on `retryable` stop
-  retrying them.
-- The batch archive fallback stops at the first rate-limit answer from archive.org.
-  The remaining failed domains keep their live verdict.
-
-### Removed
-
-- The `validate_domain_extensions` setting. It never took effect, and honoring it would
-  have rejected every `.com` domain, since `.com` is also a blocked extension.
+- `tests/eval/ut1_tranco.csv`: 1,570 popular domains labeled by the UT1 blacklists,
+  kept out of training, and `training/build_ut1_eval.py` to rebuild it.
 
 ## [0.15.0] - 2026-10-13
 
