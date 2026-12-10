@@ -24,9 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Screenshots are of the styled page. In-page text extraction deleted every `<style>`
   element before the screenshot was taken, so live screenshots showed default fonts and
-  broken layout, unlike the 2022 screenshots the image model was trained on. The
-  elements are now put back after the text is read; the text and the order of steps
-  are unchanged.
+  broken layout, unlike the 2022 screenshots the image model was trained on. The sheets
+  are now disabled for the text read and then restored to their own state; the text
+  and the order of steps are unchanged. Screenshots finish CSS animations (Playwright's
+  `animations="disabled"`), since restoring the sheets restarts them.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a

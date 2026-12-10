@@ -555,6 +555,10 @@ class PlaywrightFetcher(BaseFetcher):
             path=screenshot_path,
             full_page=False,  # Just viewport for consistency
             type="png",
+            # Re-enabling the stylesheets after the text read restarts CSS animations,
+            # so a delayed fade-in would be captured invisible. This finishes finite
+            # animations and resets infinite ones to their first frame.
+            animations="disabled",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -580,14 +584,18 @@ class PlaywrightFetcher(BaseFetcher):
         try:
             return await page.evaluate(
                 """() => {
-                    // <style> elements are put back afterwards: the screenshot is
-                    // taken next, and without them it is of an unstyled page
-                    // (ctpost.com in a default serif, its logo across the headlines).
-                    const styles = Array.from(document.querySelectorAll('style')).map(
-                        el => [el, el.parentNode, el.nextSibling]
-                    );
+                    // <style> sheets are disabled for the read, not deleted, and
+                    // each gets its own disabled state back: the screenshot is taken
+                    // next, and deleting them left it of an unstyled page (ctpost.com
+                    // in a default serif, its logo across the headlines). Toggling
+                    // keeps each sheet object, its place in the cascade, and any
+                    // rules the page changed at runtime.
+                    const sheets = Array.from(document.querySelectorAll('style'))
+                        .map(el => el.sheet)
+                        .filter(sheet => sheet)
+                        .map(sheet => [sheet, sheet.disabled]);
                     try {
-                        for (const [el] of styles) el.remove();
+                        for (const [sheet] of sheets) sheet.disabled = true;
 
                         // Remove script and other non-content elements
                         const elementsToRemove = document.querySelectorAll(
@@ -599,8 +607,15 @@ class PlaywrightFetcher(BaseFetcher):
                         const body = document.body;
                         if (!body) return '';
 
-                        // Get text but preserve some structure
-                        let textContent = body.innerText || body.textContent || '';
+                        // Get text but preserve some structure. The textContent
+                        // fallback reads a copy without <style>, whose CSS source
+                        // it would otherwise include.
+                        let textContent = body.innerText;
+                        if (!textContent) {
+                            const copy = body.cloneNode(true);
+                            copy.querySelectorAll('style').forEach(el => el.remove());
+                            textContent = copy.textContent || '';
+                        }
 
                         // Clean up excessive whitespace
                         textContent = textContent.replace(/\\n\\n\\n+/g, '\\n\\n');
@@ -608,12 +623,7 @@ class PlaywrightFetcher(BaseFetcher):
 
                         return textContent;
                     } finally {
-                        for (const [el, parent, next] of styles.reverse()) {
-                            if (!parent) continue;
-                            parent.insertBefore(
-                                el, next && next.parentNode === parent ? next : null
-                            );
-                        }
+                        for (const [sheet, disabled] of sheets) sheet.disabled = disabled;
                     }
                 }"""
             )
