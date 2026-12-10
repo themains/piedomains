@@ -19,10 +19,7 @@ logger = get_logger()
 #: privacy notices, subscription pop-ups, sticky bars. Marked rather than deleted so the
 #: saved HTML still shows what was there, and stripped here before any extractor runs.
 OVERLAY_ATTR = "data-piedomains-overlay"
-
-#: The attribute inside a start tag. A page whose prose mentions the name (this
-#: package's documentation, say) is not marked.
-_MARK_RE = re.compile(r"(<[a-zA-Z][^<>]*\s)" + OVERLAY_ATTR + r"(?=[\s=/>])")
+_ANY_MARK_RE = re.compile(re.escape(OVERLAY_ATTR), re.IGNORECASE)
 
 #: Words a cookie, privacy or consent notice uses. The fetcher marks a fixed element
 #: only if its text has one: fixed panels also hold chat buttons, carts, promotions
@@ -36,13 +33,18 @@ NOTICE_RE = (
 def neutralize_marks(html_content: str) -> str:
     """Rename overlay marks the fetcher did not write, so nothing drops them.
 
+    A plain case-insensitive replace, not a tag-aware one: a pattern for "inside a
+    start tag" misses marks lxml still parses (a quoted ``>`` earlier in the tag, an
+    upper-case name), and a missed mark would let a site hide its own content. A
+    mention in prose is renamed too, which costs nothing.
+
     Args:
         html_content: HTML from a source that never marks (an archive capture).
 
     Returns:
-        str: The HTML with any mark renamed to ``data-site-overlay``.
+        str: The HTML with every occurrence renamed to ``data-site-overlay``.
     """
-    return _MARK_RE.sub(r"\1data-site-overlay", html_content)
+    return _ANY_MARK_RE.sub("data-site-overlay", html_content)
 
 
 def drop_overlays(html_content: str) -> str:
@@ -66,7 +68,7 @@ def drop_overlays(html_content: str) -> str:
     Returns:
         str: The HTML with marked elements removed.
     """
-    if not _MARK_RE.search(html_content):
+    if not _ANY_MARK_RE.search(html_content):
         return html_content
     from lxml import html as lxml_html
 
@@ -75,7 +77,12 @@ def drop_overlays(html_content: str) -> str:
     except Exception as e:  # lxml's ParserError, ValueError; never lose the page
         logger.warning(f"could not parse HTML to drop overlays: {e}")
         return html_content
-    for element in tree.xpath(f"//*[@{OVERLAY_ATTR}]"):
+    # The parser decides what is marked, so this check and the drop cannot disagree.
+    # No marks (the name only in prose) means the original HTML, not a reserialization.
+    marked = tree.xpath(f"//*[@{OVERLAY_ATTR}]")
+    if not marked:
+        return html_content
+    for element in marked:
         element.drop_tree()
     # Serialize the tree, not the root, so the doctype survives: the legacy extractor
     # reads a missing one as the word "html".

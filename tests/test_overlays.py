@@ -9,6 +9,8 @@ the page; extraction drops them.
 import asyncio
 from unittest.mock import AsyncMock, patch
 
+from lxml.html import document_fromstring
+
 from piedomains.fetchers import PlaywrightFetcher
 from piedomains.text_processor import (
     OVERLAY_ATTR,
@@ -84,7 +86,21 @@ def test_the_attribute_name_in_prose_is_not_a_mark():
         f"<code>{OVERLAY_ATTR}</code> explain it.</p></body></html>"
     )
     assert drop_overlays(html) is html
-    assert neutralize_marks(html) == html
+
+
+def test_archive_renames_marks_the_parser_would_see():
+    """A quoted ">" or an upper-case name must not let a site-written mark through."""
+    for tag in (
+        f'<main title="a>b" {OVERLAY_ATTR}>',
+        f"<main {OVERLAY_ATTR.upper()}>",
+    ):
+        html = page().replace("<main>", tag)
+        # The parser sees the mark, so left alone it would hide the page.
+        assert (
+            "bridgeport" not in TextProcessor.extract_text(drop_overlays(html)).lower()
+        )
+        cleaned = neutralize_marks(html)
+        assert not document_fromstring(cleaned).xpath(f"//*[@{OVERLAY_ATTR}]")
 
 
 def _fetch(html: str):
