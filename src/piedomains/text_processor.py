@@ -15,6 +15,47 @@ from .piedomains_logging import get_logger
 
 logger = get_logger()
 
+#: Set by the fetcher on elements the browser draws fixed over the page: cookie and
+#: privacy notices, subscription pop-ups, sticky bars. Marked rather than deleted so the
+#: saved HTML still shows what was there, and stripped here before any extractor runs.
+OVERLAY_ATTR = "data-piedomains-overlay"
+
+
+def drop_overlays(html_content: str) -> str:
+    """Remove elements the fetcher marked as fixed overlays.
+
+    **Why.** Six Hearst papers (ctpost.com, timesunion.com, ...) reduced to the same
+    52-word privacy notice: the homepage is headline lists, trafilatura looks for
+    prose, and the only prose on the page is the notice pinned to the bottom of the
+    window. The model then labeled one identical text six different ways from the
+    domain name alone (``webmail`` at 0.93). Without the notice the same pages give
+    400-1,350 words of headlines and all six come back ``news``. The notice carries
+    no ``cookie`` or ``consent`` class, so class-name rules cannot find it; being
+    drawn fixed over the page is what identifies it.
+
+    HTML without the marker is returned untouched, so the training corpus and
+    archive.org captures extract exactly as before.
+
+    Args:
+        html_content: Raw HTML, possibly carrying :data:`OVERLAY_ATTR` marks.
+
+    Returns:
+        str: The HTML with marked elements removed.
+    """
+    if OVERLAY_ATTR not in html_content:
+        return html_content
+    from lxml import html as lxml_html
+
+    try:
+        tree = lxml_html.document_fromstring(html_content)
+    except Exception as e:  # lxml's ParserError, ValueError; never lose the page
+        logger.warning(f"could not parse HTML to drop overlays: {e}")
+        return html_content
+    for element in tree.xpath(f"//*[@{OVERLAY_ATTR}]"):
+        element.drop_tree()
+    return str(lxml_html.tostring(tree, encoding="unicode"))
+
+
 #: Characters that, alone, make a token carry no meaning. Kept as a frozenset because
 #: this runs per token over the whole corpus.
 _PUNCTUATION = frozenset(string.punctuation + "|\u2013\u2014\u2022\u00b7\u2026")
@@ -265,10 +306,9 @@ class TextProcessor:
     def extract_text(cls, html_content: str) -> str:
         """Extract page text using the configured extractor.
 
-        Defaults to the legacy visible-text walk, because the shipped TensorFlow
-        model was *trained* on its output -- switching wholesale would break
-        train/serve parity. Set ``extractor = "trafilatura"`` in config (or train
-        a model on its output) to use the better one.
+        Defaults to trafilatura (see ``config.py``); ``extractor = "legacy"`` selects
+        the visible-text walk. Elements the fetcher marked as fixed overlays are
+        removed first, whichever extractor runs.
 
         Args:
             html_content: Raw HTML content.
@@ -279,6 +319,7 @@ class TextProcessor:
         """
         from .config import get_config
 
+        html_content = drop_overlays(html_content)
         which = get_config().get("extractor", "legacy")
         if which == "trafilatura":
             text = cls.extract_with_trafilatura(html_content)

@@ -534,6 +534,73 @@ class PlaywrightFetcher(BaseFetcher):
                 await page.wait_for_timeout(500)
         return ""
 
+    async def _mark_overlays(self, page: Page, url: str) -> int:
+        """Mark elements drawn fixed over the page so extraction can skip them.
+
+        Cookie and privacy notices, subscription pop-ups and sticky bars are
+        ``position: fixed``. On a homepage made of headline lists they are often the
+        only prose, so trafilatura picks them as the page's content: six Hearst
+        papers reduced to one identical 52-word privacy notice. Computed style is
+        the one signal they share; their class names are generated (``r12zgbl0``)
+        and say nothing.
+
+        Only a fixed element holding at most half the page's visible text is
+        marked, so a site that renders its whole body inside a fixed container
+        keeps it. An element whose text is mostly link text is navigation, not a
+        notice, and is left alone: korg.com's fixed sidebar is nearly all its text.
+        Position and size do not separate the two (that sidebar is full-height;
+        Cookiebot dialogs run past 2,000 words). Known miss: absa.co.za's fixed
+        header holds its promotional copy, and dropping it loses that copy. Nested matches are left to their outermost ancestor. Nothing is
+        removed here: the screenshot shows what a visitor sees, and the saved HTML
+        records what extraction dropped.
+
+        Args:
+            page: The loaded Playwright page.
+            url: URL being fetched, for logging.
+
+        Returns:
+            int: How many elements were marked; 0 if the script failed.
+        """
+        from .text_processor import OVERLAY_ATTR
+
+        try:
+            return await page.evaluate(
+                """(attr) => {
+                    const body = document.body;
+                    if (!body) return 0;
+                    const total = (body.innerText || '').length;
+                    let marked = 0;
+                    for (const el of body.querySelectorAll('*')) {
+                        if (el.closest('[' + attr + ']')) continue;
+                        const style = getComputedStyle(el);
+                        if (style.position !== 'fixed') continue;
+                        if (style.display === 'none' || style.visibility === 'hidden') {
+                            continue;
+                        }
+                        const length = (el.innerText || '').trim().length;
+                        if (length === 0 || length > total / 2) continue;
+                        // Mostly links is navigation, not a notice: korg.com's fixed
+                        // sidebar is nearly all the text that page has.
+                        let linked = 0;
+                        for (const a of el.querySelectorAll('a')) {
+                            linked += (a.innerText || '').trim().length;
+                        }
+                        if (linked > length / 2) continue;
+                        el.setAttribute(attr, '');
+                        marked += 1;
+                    }
+                    return marked;
+                }""",
+                OVERLAY_ATTR,
+            )
+        except Exception as e:
+            # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
+            logger.warning(
+                f"{url}: could not mark overlays ({e})",
+                extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
+            )
+            return 0
+
     async def _capture_screenshot(self, page: Page, screenshot_path: str | None) -> str:
         """Write a screenshot of the loaded page, if one was asked for.
 
@@ -652,6 +719,7 @@ class PlaywrightFetcher(BaseFetcher):
             # raises "Unable to retrieve content because the page is navigating".
             # `networkidle` used to mask this by waiting for the redirect to
             # finish; wait explicitly instead of going back to it.
+            await self._mark_overlays(page, url)
             result.html = await self._content_after_navigation(page, timeout)
 
             blocked = detect_block(result.html, domain=self._parse_domain_name(url))

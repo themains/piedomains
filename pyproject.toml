@@ -70,6 +70,9 @@ dependencies = [
     # the floor against 0/188, while cutting deadspin.com's gambling-ad tokens from
     # 264 to 7.
     "trafilatura>=2.0",
+    # Used directly to strip marked overlays before extraction; trafilatura already
+    # depends on it, so this only makes the import honest.
+    "lxml>=5.0",
 ]
 version = "0.15.0"
 

@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cookie and privacy notices drawn over the page no longer become its text. The fetcher
+  marks visible `position: fixed` elements (not mostly links, not more than half the
+  page) and extraction drops them. On homepages of headline lists trafilatura took the
+  notice as the content: six Hearst papers reduced to one 52-word notice and came back
+  as `webmail`, `shopping`, `politics` and `realestate`. On a fresh 132-page fetch,
+  pages whose text opened with such a notice went from 6 to 12 of 15 agreeing with UT1;
+  the rest were unchanged (median word loss 0%). HTML without the marks, including the
+  training corpus and archive.org captures, extracts as before.
 - Fetches no longer fail with "bound to a different event loop" after the first batch.
   The fetcher keeps one throttle across batches and each batch runs in a new event loop;
   its semaphore and per-host locks are now rebuilt when the loop changes. In a
