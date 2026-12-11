@@ -832,7 +832,7 @@ class DomainClassifier:
             # text-only list, so `categories` and `raw_predictions` described different
             # distributions -- the exact disagreement text.py documents as impossible.
             merged["categories"] = top_labels(
-                blended, get_config().get("multilabel_threshold", 0.10)
+                blended, get_config().multilabel_threshold
             )
             merged["model_used"] = "combined/text_image"
             merged["modalities"] = [

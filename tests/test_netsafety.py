@@ -238,7 +238,7 @@ class TestNothingReachesTheNetwork(unittest.TestCase):
         if not browser_available():
             self.skipTest("Playwright browsers not available")
 
-        original = get_config().get("check_addresses", True)
+        original = get_config().check_addresses
         try:
             configure(check_addresses=False, obey_robots=False)
             run(PlaywrightFetcher().fetch_single(f"http://127.0.0.1:{self.port}/page"))

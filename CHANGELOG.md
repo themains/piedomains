@@ -109,6 +109,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Settings are typed fields (pydantic-settings) instead of a dict. Read them as
+  attributes, `get_config().archive_fallback`; `Config.get`, `set` and `update` are
+  gone, and `Config` takes keyword arguments. A misspelled setting name or an invalid
+  value (`http_timeout="soon"`, `multilabel_threshold=1.5`) raises instead of being
+  stored, or, from the environment, logged and replaced by the default. Every setting
+  can be set as `PIEDOMAINS_<NAME>`. `text_max_length`, `text_model` and `image_model`
+  were read but had no default; they now do.
 - `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
   `data/`.
 

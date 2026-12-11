@@ -103,7 +103,7 @@ class BaseFetcher:
         Returns:
             dict: ``{"proxy": {...}}`` when configured, otherwise empty.
         """
-        server = str(self.config.get("proxy_server", "") or "").strip()
+        server = self.config.proxy_server.strip()
         return {"proxy": {"server": server}} if server else {}
 
     def _context_kwargs(self) -> dict:
@@ -118,10 +118,8 @@ class BaseFetcher:
         """
         return {
             "user_agent": self.config.user_agent,
-            "viewport": self.config.get(
-                "playwright_viewport", {"width": 1280, "height": 1024}
-            ),
-            "device_scale_factor": self.config.get("screenshot_scale", 1),
+            "viewport": self.config.playwright_viewport,
+            "device_scale_factor": self.config.screenshot_scale,
             # A page can trigger a file download, and Playwright accepts downloads by
             # default (to a temp folder). Nothing here needs a file from the site.
             "accept_downloads": False,
@@ -190,11 +188,11 @@ class BaseFetcher:
         """
         if result.error_code not in _ARCHIVE_RECOVERABLE:
             return result
-        if not self.config.get("archive_fallback", True):
+        if not self.config.archive_fallback:
             return result
 
         domain = domain_of(result.url)
-        max_age = self.config.get("archive_max_age_days", 365)
+        max_age = self.config.archive_max_age_days
         fetcher = ArchiveFetcher(
             datetime.now(UTC).strftime("%Y%m%d"), max_parallel=1, max_age_days=max_age
         )
@@ -254,13 +252,13 @@ class BaseFetcher:
             config = self.config
             self._politeness_state = (
                 RobotsCache(
-                    user_agent=config.get("user_agent", "piedomains"),
-                    timeout=float(config.get("http_timeout", 10)),
-                    proxy=str(config.get("proxy_server", "") or "").strip(),
+                    user_agent=config.user_agent,
+                    timeout=config.http_timeout,
+                    proxy=config.proxy_server.strip(),
                 ),
                 HostThrottle(
-                    delay=float(config.get("crawl_delay", 1.0)),
-                    max_concurrent=int(config.get("max_concurrent_fetches", 8)),
+                    delay=config.crawl_delay,
+                    max_concurrent=config.max_concurrent_fetches,
                 ),
             )
         return self._politeness_state
@@ -282,12 +280,10 @@ class BaseFetcher:
                 # Normalized like the hosts they are compared with, so `bücher.de`
                 # matches the punycode host a URL is fetched by.
                 allow_hosts=frozenset(
-                    host_key(h).strip("[]")
-                    for h in config.get("allow_hosts", [])
-                    if h.strip()
+                    host_key(h).strip("[]") for h in config.allow_hosts if h.strip()
                 ),
-                ttl=float(config.get("address_cache_ttl", 300.0)),
-                timeout=float(config.get("dns_timeout", 5.0)),
+                ttl=config.address_cache_ttl,
+                timeout=config.dns_timeout,
             )
         return self._address_guard_state
 
@@ -300,7 +296,7 @@ class BaseFetcher:
         Returns:
             str | None: ``None`` when safe, otherwise an :class:`ErrorCode` value.
         """
-        if not self.config.get("check_addresses", True):
+        if not self.config.check_addresses:
             return None
         from .netsafety import check_url
 
@@ -318,7 +314,7 @@ class BaseFetcher:
         Returns:
             bool: True when permitted, or when robots compliance is switched off.
         """
-        if not self.config.get("obey_robots", True):
+        if not self.config.obey_robots:
             return True
         robots, _ = self._politeness()
         try:
@@ -334,10 +330,10 @@ class BaseFetcher:
         """
         robots, throttle = self._politeness()
         delay = None
-        if self.config.get("obey_robots", True):
+        if self.config.obey_robots:
             try:
                 delay = await robots.crawl_delay(url)
-                cap = float(self.config.get("max_crawl_delay", 30.0))
+                cap = self.config.max_crawl_delay
                 if delay is not None and delay > cap:
                     delay = cap
             except Exception:
@@ -387,14 +383,12 @@ class PlaywrightFetcher(BaseFetcher):
             max_parallel: Maximum number of parallel browser contexts
         """
         super().__init__()
-        self.max_parallel = max_parallel or self.config.get("max_parallel", 4)
+        self.max_parallel = max_parallel or self.config.max_parallel
 
     async def _configure_page(self, page: Page) -> None:
         """Configure page with security and performance settings."""
         # Block heavy resources
-        blocked_resources = self.config.get(
-            "block_resources", ["media", "video", "font", "websocket", "manifest"]
-        )
+        blocked_resources = self.config.block_resources
 
         async def handle_route(route):
             if route.request.resource_type in blocked_resources:
@@ -564,7 +558,7 @@ class PlaywrightFetcher(BaseFetcher):
         result = FetchResult(url=url, success=False)
 
         try:
-            timeout = self.config.get("playwright_timeout", 30000)
+            timeout = self.config.playwright_timeout
             # `networkidle` loses whole sites: theverge, stackoverflow and
             # weather.com all time out on it (3 of 10 popular sites tested), and
             # outlook.com yields 1 usable token against 414 with this strategy.
@@ -593,8 +587,8 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
                 return result
-            settle = self.config.get("settle_ms", 1500)
-            quiet = self.config.get("network_quiet_ms", 3000)
+            settle = self.config.settle_ms
+            quiet = self.config.network_quiet_ms
             await page.wait_for_timeout(settle)
             # A chatty page never going quiet is fine -- we already have the DOM.
             with contextlib.suppress(Exception):
@@ -603,7 +597,7 @@ class PlaywrightFetcher(BaseFetcher):
             # Content-Length can be absent or false, so measure what actually loaded,
             # cheaply in the page first. The navigation timeout already
             # bounds how long a download can run.
-            limit = int(self.config.get("max_page_bytes", 5 * 1024 * 1024))
+            limit = self.config.max_page_bytes
             size = await page.evaluate(
                 "() => (document.documentElement?.outerHTML.length ?? 0)"
             )
@@ -702,7 +696,7 @@ class PlaywrightFetcher(BaseFetcher):
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
-            floor = self.config.get("min_tokens", 30)
+            floor = self.config.min_tokens
             thin = is_thin(result.text, min_tokens=floor)
             if thin:
                 words = len(result.text.split())
@@ -795,7 +789,7 @@ class PlaywrightFetcher(BaseFetcher):
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(
-                headless=self.config.get("playwright_headless", True),
+                headless=self.config.playwright_headless,
                 # No automation-hiding flag: blocking.py states this project detects bot
                 # walls and falls back to archive.org rather than evading them.
                 args=[],
@@ -891,7 +885,7 @@ class PlaywrightFetcher(BaseFetcher):
 
         async with async_playwright() as p:
             browser = await p.chromium.launch(
-                headless=self.config.get("playwright_headless", True),
+                headless=self.config.playwright_headless,
                 # No automation-hiding flag: blocking.py states this project detects bot
                 # walls and falls back to archive.org rather than evading them.
                 args=[],
@@ -1060,14 +1054,14 @@ class ArchiveFetcher(BaseFetcher):
             self.target_date = target_date
 
         self.target = datetime.strptime(self.target_date, "%Y%m%d").replace(tzinfo=UTC)
-        self.max_parallel = max_parallel or self.config.get("archive_max_parallel", 2)
-        self.search_window = timedelta(days=self.config.get("archive_window_days", 365))
+        self.max_parallel = max_parallel or self.config.archive_max_parallel
+        self.search_window = timedelta(days=self.config.archive_window_days)
         self.max_age = timedelta(days=max_age_days) if max_age_days else None
         self._session_kwargs = {
-            "retries": self.config.get("archive_retries", 3),
-            "backoff": self.config.get("archive_backoff", 2),
-            "search_calls_per_second": self.config.get("archive_search_rate", 1),
-            "memento_calls_per_second": self.config.get("archive_memento_rate", 4),
+            "retries": self.config.archive_retries,
+            "backoff": self.config.archive_backoff,
+            "search_calls_per_second": self.config.archive_search_rate,
+            "memento_calls_per_second": self.config.archive_memento_rate,
         }
 
     def _client(self) -> WaybackClient:
@@ -1168,11 +1162,11 @@ class ArchiveFetcher(BaseFetcher):
         Returns:
             str: The screenshot path on success, or ``""`` on failure.
         """
-        timeout = self.config.get("playwright_timeout", 30000)
+        timeout = self.config.playwright_timeout
         try:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(
-                    headless=self.config.get("playwright_headless", True)
+                    headless=self.config.playwright_headless
                 )
                 try:
                     context = await browser.new_context(
@@ -1201,16 +1195,14 @@ class ArchiveFetcher(BaseFetcher):
                         wait_until="domcontentloaded",
                         timeout=timeout,
                     )
-                    await page.wait_for_timeout(
-                        self.config.get("archive_render_settle_ms", 1500)
-                    )
+                    await page.wait_for_timeout(self.config.archive_render_settle_ms)
                     Path(screenshot_path).parent.mkdir(parents=True, exist_ok=True)
                     await page.screenshot(
                         path=screenshot_path,
                         full_page=False,
                         type="png",
                         animations="disabled",
-                        timeout=self.config.get("archive_screenshot_timeout", 15000),
+                        timeout=self.config.archive_screenshot_timeout,
                     )
                     return screenshot_path
                 finally:
@@ -1303,7 +1295,7 @@ class ArchiveFetcher(BaseFetcher):
         # screenshot. The asymmetry is the point: a live page with no text usually
         # renders fine and is real input for the image model, whereas a 114-byte capture
         # has nothing to render -- the screenshot would be as empty as the text.
-        floor = self.config.get("min_tokens", 30)
+        floor = self.config.min_tokens
         if is_thin(result.text, min_tokens=floor):
             result.success = False
             result.error = (

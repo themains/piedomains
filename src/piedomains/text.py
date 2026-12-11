@@ -50,9 +50,7 @@ def resolve_text_model(latest: bool = False) -> str:
     Returns:
         str: A local path or a Hugging Face Hub repo id.
     """
-    configured = os.environ.get("PIEDOMAINS_TEXT_MODEL") or get_config().get(
-        "text_model"
-    )
+    configured = os.environ.get("PIEDOMAINS_TEXT_MODEL") or get_config().text_model
     if configured:
         return str(configured)
     if latest:
@@ -78,7 +76,7 @@ class TextClassifier:
         self._labels: list[str] = list(classes)
         #: Fitted by training/calibrate.py; 1.0 means no scaling.
         self._temperature: float = 1.0
-        self._max_length: int = get_config().get("text_max_length", 256)
+        self._max_length: int = get_config().text_max_length
 
     def load_models(self, latest: bool = False) -> None:
         """Load the classifier, its tokenizer, labels and temperature.
@@ -243,7 +241,7 @@ class TextClassifier:
             result["stage"] = Stage.PROCESS.value
             return
 
-        floor = get_config().get("min_tokens", 30)
+        floor = get_config().min_tokens
         if is_thin(text, min_tokens=floor):
             result["error"] = (
                 f"only {len(text.split())} usable tokens, below the {floor}-token "
@@ -453,7 +451,7 @@ class TextClassifier:
 
         # Built from the same distribution as `text_domain_probs`, so the reported
         # labels and the raw probabilities cannot disagree.
-        ranked = top_labels(scores, get_config().get("multilabel_threshold", 0.10))
+        ranked = top_labels(scores, get_config().multilabel_threshold)
 
         return {
             "text_label": best,

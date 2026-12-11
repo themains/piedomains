@@ -148,7 +148,7 @@ class TextProcessor:
 
         from .config import get_config
 
-        if get_config().get("text_cleaning", "minimal") == "legacy":
+        if get_config().text_cleaning == "legacy":
             return TextProcessor._clean_legacy(text)
 
         # Collapse runs of whitespace so the tokenizer is not fed page layout, and
@@ -164,7 +164,7 @@ class TextProcessor:
         # `strip_punctuation=True` restores the other behavior. Do not flip the default
         # without retraining: the model is fitted to whichever form it was shown.
         collapsed = re.sub(r"\s+", " ", text).strip().lower()
-        if not get_config().get("strip_punctuation", False):
+        if not get_config().strip_punctuation:
             return collapsed
         return " ".join(
             word
@@ -197,7 +197,7 @@ class TextProcessor:
 
         from .config import get_config
 
-        if words and get_config().get("filter_non_english", False):
+        if words and get_config().filter_non_english:
             tokens = [w for w in tokens if w in words]
         if stop_words:
             tokens = [w for w in tokens if w not in stop_words]
@@ -279,7 +279,7 @@ class TextProcessor:
         """
         from .config import get_config
 
-        which = get_config().get("extractor", "legacy")
+        which = get_config().extractor
         if which == "trafilatura":
             text = cls.extract_with_trafilatura(html_content)
             # Fall back rather than lose the page: trafilatura is precision-first
