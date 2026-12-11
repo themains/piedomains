@@ -746,6 +746,13 @@ class DomainClassifier:
 
             best = max(blended, key=lambda k: blended[k])
             merged = dict(row)
+            if not text_probs:
+                # The answer is the screenshot's. Keep the text row's fields (text_path
+                # and the rest of the row contract) but not its failure verdict
+                # (thin_content), which would mark a page with a prediction as failed.
+                merged["error"] = None
+                for key in ("error_code", "status", "stage", "retryable"):
+                    merged.pop(key, None)
             merged["category"] = best
             merged["confidence"] = blended[best]
             merged["raw_predictions"] = blended

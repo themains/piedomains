@@ -109,21 +109,27 @@ def fuse_probabilities(
             failures otherwise: a permuted label set mislabels everything while looking
             perfectly healthy.
     """
-    present = text if text is not None else image
-    if present is None:
-        raise ValueError("fusion needs at least one modality")
-    if tuple(present) != weights.labels:
+    if text is None:
+        if not image:
+            raise ValueError("fusion needs at least one modality")
+        # The screenshot model emits only the classes it was trained on (39 of 44), so
+        # its labels are checked as a subset, not against the full fitted order. Holding
+        # it to the full order refused every page with a screenshot but no usable text.
+        unknown = [name for name in image if name not in weights.labels]
+        if unknown:
+            raise ValueError(
+                f"screenshot model emits classes the fusion weights do not know: {unknown}"
+            )
+        logger.debug("no page text; returning image-only rather than blending")
+        return dict(image)
+    if tuple(text) != weights.labels:
         raise ValueError(
             "model label order does not match the order fusion weights were fitted "
-            f"on ({len(present)} vs {len(weights.labels)} classes)"
+            f"on ({len(text)} vs {len(weights.labels)} classes)"
         )
-
     if image is None:
         logger.debug("no screenshot; returning text-only rather than blending")
-        return dict(present)
-    if text is None:
-        logger.debug("no page text; returning image-only rather than blending")
-        return dict(present)
+        return dict(text)
 
     # The screenshot model covers 42 of the 47 classes -- `aggressive`, `homestyle`,
     # `library`, `military` and `parked` are absent from it -- too few screenshots, and
