@@ -102,6 +102,19 @@ class TestBlending(unittest.TestCase):
         got = fuse_probabilities(None, self.image, self.scalar)
         self.assertEqual(got, self.image)
 
+    def test_missing_text_returns_the_screenshot_models_partial_answer(self):
+        """The screenshot model emits a subset of the classes (39 of 44 in production).
+
+        Checking it against the full fitted order refused every page that had a
+        screenshot but no usable text, so those pages got no combined answer at all.
+        """
+        partial = {"news": 0.3, "adult": 0.7}  # no "shopping"
+        self.assertEqual(fuse_probabilities(None, partial, self.scalar), partial)
+
+    def test_missing_text_with_an_unknown_image_class_is_refused(self):
+        with self.assertRaises(ValueError):
+            fuse_probabilities(None, {"news": 0.5, "porn": 0.5}, self.scalar)
+
     def test_neither_modality_is_an_error(self):
         with self.assertRaises(ValueError):
             fuse_probabilities(None, None, self.scalar)

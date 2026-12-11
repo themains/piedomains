@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Combined classification answers pages that have a screenshot but no usable text, with
+  the screenshot model's prediction. The fusion step checked the screenshot model's 39
+  classes against the full 44-class order and refused, so these pages got no answer: 28
+  of 479 fetched pages in a UT1 run. The screenshot model agrees with UT1 on 9 of those
+  28, often at low confidence (median under 0.15).
+
 ## [0.16.0] - 2026-12-10
 
 ### Breaking
