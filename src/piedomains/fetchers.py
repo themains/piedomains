@@ -35,7 +35,7 @@ from .config import get_config
 from .content_validation import ContentValidator
 from .outcomes import ErrorCode
 from .piedomains_logging import get_logger
-from .urls import domain_of, page_url
+from .urls import domain_of, host_key, page_url
 
 logger = get_logger()
 
@@ -348,8 +348,10 @@ class BaseFetcher:
 
             config = self.config
             self._address_guard_state = AddressGuard(
+                # Normalized like the hosts they are compared with, so `bücher.de`
+                # matches the punycode host a URL is fetched by.
                 allow_hosts=frozenset(
-                    h.strip().lower()
+                    host_key(h).strip("[]")
                     for h in config.get("allow_hosts", [])
                     if h.strip()
                 ),
@@ -1280,6 +1282,7 @@ class ArchiveFetcher(BaseFetcher):
         from .outcomes import ErrorCode
         from .text_processor import TextProcessor
 
+        url = page_url(url)
         result = FetchResult(url=url, success=False, source="archive")
         try:
             record, html, why = await asyncio.to_thread(self._fetch_html, url)

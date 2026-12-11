@@ -105,20 +105,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Modules nothing in the package called: `piedomain` (the legacy engine and its
-  validators), `context_managers`, `http_client` and `utils`. Turning an input into a URL, a page and
-  a domain now lives in one module, `urls`, built on `url-normalize` instead of five
-  hand-written helpers. Default ports are dropped (`https://a.com:443` is `a.com`), and
-  an international domain is reported and cached in punycode (`xn--bcher-kva.de`).
-  A non-http(s) URL such as `ftp://...` is no longer fetched as `https://ftp://...`; it
-  fails on its own.
-- Thirteen settings nothing read, and their environment variables: `block_media`,
-  `model_cache_dir`, `image_size`, `batch_size`, `parallel_workers`, `html_extension`,
-  `image_extension`, `webdriver_timeout`, `webdriver_window_size`, `log_level`,
-  `log_format`, `max_content_length`, `sandbox_mode_required`. Setting them did nothing;
-  a test now fails if a default setting is never read.
-- `Config.page_load_timeout` and `Config.screenshot_wait_time`, which raised `KeyError`,
-  and the other properties for deleted settings.
-
+  validators), `context_managers`, `http_client` and `utils`. Turning an input into a
+  URL and a domain now lives in one module, `urls`, instead of five places. Only the
+  scheme and host are normalized: a default port is dropped (`https://a.com:443` is
+  `a.com`), and an international host is reported and cached in punycode
+  (`xn--bcher-kva.de`). The path, query and fragment are fetched exactly as typed. A
+  non-http(s) URL such as `ftp://...` is no longer rewritten to `https://ftp://...`.
+- An input that names no valid host (`./foo/bar`) gets a hashed cache name; it could
+  name a path inside the cache directory. `allow_hosts` entries match however they are
+  spelled (`Bücher.de` matches the punycode host). A row's `domain` never includes a
+  user name or password from the URL.
 - `ContentProcessor`, a second content cache keyed by domain. The text and image
   classifiers built one and never used it.
 - Combined classification answers pages that have a screenshot but no usable text, with

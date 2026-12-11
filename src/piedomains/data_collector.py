@@ -7,6 +7,7 @@ enabling reusability, transparency, and reproducibility.
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from .fetchers import FetchResult, get_fetcher
 from .piedomains_logging import get_logger
 from .urls import domain_of, page_url
 
+_SAFE_STEM = re.compile(r"[a-z0-9.\-_:\[\]]+")
 logger = get_logger()
 
 
@@ -163,9 +165,12 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        # Hosts are case-insensitive; `NEWS.example` and `news.example` are one site.
-        stem = domain_of(url).lower()
+        stem = domain_of(url)
         page = page_url(url)
+        # An input that names no valid host comes back as typed, and may hold path
+        # separators (`./foo/bar`): it gets a name that is only a hash.
+        if not _SAFE_STEM.fullmatch(stem):
+            return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
         # The site root over https keeps the bare stem; any other page gets a hash of
         # its full identity, so pages that differ only by scheme, a trailing slash or
         # a fragment route never share files.
