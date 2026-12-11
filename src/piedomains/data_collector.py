@@ -20,8 +20,20 @@ logger = get_logger()
 
 
 def _with_scheme(domain: str) -> str:
-    """The URL to fetch for a domain or URL input."""
-    return domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
+    """The URL to fetch for a domain or URL input.
+
+    Schemes are case-insensitive: `HTTPS://a.com` is a URL, not a host named `HTTPS:`.
+
+    Args:
+        domain: A domain or URL, as the caller gave it.
+
+    Returns:
+        str: An http(s) URL with a lower-case scheme.
+    """
+    scheme, sep, rest = domain.partition("://")
+    if sep and scheme.lower() in ("http", "https"):
+        return f"{scheme.lower()}://{rest}"
+    return f"https://{domain}"
 
 
 def _page(text: str) -> str:
@@ -580,10 +592,32 @@ class DataCollector:
 
         with open(metadata_file, encoding="utf-8") as f:
             collection = json.load(f)
-        # The files are wherever this collector found the metadata, which is not
-        # where they were recorded if the cache directory has moved since.
-        collection.setdefault("config", {})["cache_dir"] = str(self.cache_dir.resolve())
+        self._locate_files(collection)
         return collection
+
+    def _locate_files(self, collection: dict) -> None:
+        """Point a loaded collection's ``cache_dir`` at the directory holding its files.
+
+        Recorded paths are relative to the cache directory. That is still the recorded
+        one when only the metadata was copied, and this collector's when the whole
+        cache was moved. Whichever directory holds every referenced file wins; the
+        recorded one is kept when neither does.
+
+        Args:
+            collection: A loaded collection, updated in place.
+        """
+        config = collection.setdefault("config", {})
+        files = [
+            entry[key]
+            for entry in collection.get("domains", [])
+            for key in ("text_path", "image_path")
+            if entry.get(key)
+        ]
+        recorded = config.get("cache_dir")
+        for candidate in (recorded, str(self.cache_dir.resolve())):
+            if candidate and all((Path(candidate) / f).exists() for f in files):
+                config["cache_dir"] = candidate
+                return
 
     def list_collections(self) -> list[dict]:
         """List all available collections.
@@ -597,6 +631,7 @@ class DataCollector:
             try:
                 with open(metadata_file, encoding="utf-8") as f:
                     metadata = json.load(f)
+                self._locate_files(metadata)
 
                 collections.append(
                     {

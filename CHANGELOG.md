@@ -41,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pages that differ by scheme, trailing slash or fragment route (`http://` and
   `https://`, `/catalog` and `/catalog/`, `/#/news` and `/#/shop`) are separate pages,
   in the cache and in a call; spellings of the site root are one page.
-  `paper.example?lang=en` parses to the domain `paper.example`, and an unparseable
-  input fails on its own instead of aborting the call.
+  `paper.example?lang=en` parses to the domain `paper.example`, `HTTPS://a.com` is a
+  URL rather than a host named `HTTPS:`, and an unparseable input fails on its own
+  instead of aborting the call.
 - `PlaywrightFetcher.fetch_batch` returns results in input order, as documented, and
   writes each input's screenshot to that input's path.
 - `classify_from_collection` returns one complete, annotated row per collected input,
