@@ -71,7 +71,7 @@ class Piedomain:
         # gave `paper.example?lang=en` a domain of `paper.example?lang=en`, while its
         # https spelling gave `paper.example`.
         try:
-            if url.startswith(("http://", "https://")):
+            if url.lower().startswith(("http://", "https://")):
                 return urlsplit(url).netloc
             return urlsplit(f"https://{url}").netloc or url
         except ValueError:
