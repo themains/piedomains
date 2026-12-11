@@ -114,6 +114,72 @@ class TestClassifyException(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(classify_exception(RuntimeError(message)), expected)
 
+    def test_the_url_in_a_message_is_not_read_as_the_error(self):
+        """A DNS failure for a URL whose path spells a TLS error is still DNS."""
+        message = (
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at "
+            "https://example.test/docs/certificate_verify_failed"
+        )
+        self.assertEqual(classify_exception(RuntimeError(message)), ErrorCode.DNS_ERROR)
+
+    def test_messages_that_quote_a_url_keep_their_code(self):
+        cases = {
+            # requests prints the path without a scheme
+            "HTTPSConnectionPool(host='x.test', port=443): Max retries exceeded with "
+            'url: /unsupported_protocol (Caused by NameResolutionError("Failed to '
+            "resolve 'x.test' ([Errno 8] nodename nor servname provided, or not "
+            'known)"))': ErrorCode.DNS_ERROR,
+            '{"url":"https://example.org/","error":"net::ERR_NAME_NOT_RESOLVED"}': (
+                ErrorCode.DNS_ERROR
+            ),
+            "Unexpected status 503 for https://example.org/": ErrorCode.HTTP_ERROR,
+        }
+        # Chromium's code wins over whatever the URL says, quotes and all.
+        cases[
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at "
+            "https://x.test/O'Reilly/unsupported_protocol"
+        ] = ErrorCode.DNS_ERROR
+        cases[
+            "Page.goto: net::ERR_CONNECTION_REFUSED at "
+            "https://x.test/O'Reilly/unsupported_protocol"
+        ] = ErrorCode.CONNECTION_ERROR
+        for message, expected in cases.items():
+            with self.subTest(message=message[:50]):
+                self.assertEqual(classify_exception(RuntimeError(message)), expected)
+
+    def test_an_http_library_error_is_read_by_its_status(self):
+        """httpx says "Client error '403 Forbidden' for url '...'": no "status"."""
+
+        class StatusError(Exception):
+            def __init__(self, code):
+                super().__init__(
+                    f"Client error '{code} Forbidden' for url 'https://example.org/'"
+                )
+                self.response = type("Response", (), {"status_code": code})()
+
+        for code, expected in {
+            101: ErrorCode.HTTP_ERROR,
+            302: ErrorCode.HTTP_ERROR,
+            304: ErrorCode.HTTP_ERROR,
+            403: ErrorCode.HTTP_ERROR,
+            429: ErrorCode.ARCHIVE_RATE_LIMITED,
+            503: ErrorCode.HTTP_ERROR,
+        }.items():
+            with self.subTest(code=code):
+                self.assertEqual(classify_exception(StatusError(code)), expected)
+
+    def test_protocol_and_cipher_mismatches_are_tls_errors(self):
+        """The server and client share no protocol or cipher: retrying cannot help."""
+        for reason in (
+            "[SSL: NO_SHARED_CIPHER] no shared cipher (_ssl.c:1006)",
+            "[SSL: TLSV1_ALERT_PROTOCOL_VERSION] tlsv1 alert protocol version",
+            "[SSL: UNSUPPORTED_PROTOCOL] unsupported protocol (_ssl.c:1006)",
+        ):
+            with self.subTest(reason=reason):
+                code = classify_exception(ssl.SSLError(1, reason))
+                self.assertEqual(code, ErrorCode.TLS_ERROR)
+                self.assertNotIn(code, RETRYABLE)
+
     def test_tls_failures_are_not_retryable(self):
         self.assertNotIn(ErrorCode.TLS_ERROR, RETRYABLE)
 

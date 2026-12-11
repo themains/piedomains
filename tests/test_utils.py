@@ -136,6 +136,21 @@ class TestUtils(unittest.TestCase):
             extracted_file = os.path.join(extract_dir, "test.txt")
             self.assertTrue(os.path.exists(extracted_file))
 
+    def test_safe_extract_an_empty_selection_extracts_nothing(self):
+        """`members=[]` selects no members; it extracted every one."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = os.path.join(temp_dir, "test.txt")
+            with open(source, "w") as f:
+                f.write("test content")
+            tar_path = os.path.join(temp_dir, "test.tar")
+            with tarfile.open(tar_path, "w") as tar:
+                tar.add(source, arcname="test.txt")
+            extract_dir = os.path.join(temp_dir, "extract")
+            os.makedirs(extract_dir)
+            with tarfile.open(tar_path, "r") as tar:
+                utils.safe_extract(tar, extract_dir, members=[])
+            self.assertEqual(os.listdir(extract_dir), [])
+
     def test_safe_extract_path_traversal_attempt(self):
         """Test safe_extract with path traversal attempt."""
         with tempfile.TemporaryDirectory() as temp_dir:
