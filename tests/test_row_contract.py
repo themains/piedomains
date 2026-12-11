@@ -61,6 +61,7 @@ PAGES = {
         "ts": "20100101041727",
     },
     "boom.example": {"text": _words("boom")},  # the text model raises
+    "noshot.example": {"text": _words("shopping"), "shot": False},  # screenshot failed
     # Two pages of one site, with different content.
     "site.example/news": {"text": _words("news")},
     "site.example/shop?page=2": {"text": _words("shopping")},
@@ -74,13 +75,14 @@ def _fetch(url: str, image_file: Path) -> FetchResult:
         return FetchResult(
             url=url, success=False, error="name not resolved", error_code=spec["fail"]
         )
-    image_file.parent.mkdir(parents=True, exist_ok=True)
-    image_file.write_bytes(b"png")
+    if spec.get("shot", True):
+        image_file.parent.mkdir(parents=True, exist_ok=True)
+        image_file.write_bytes(b"png")
     return FetchResult(
         url=url,
         success=True,
         html=f"<html><body><p>{spec['text']}</p></body></html>",
-        screenshot_path=str(image_file),
+        screenshot_path=str(image_file) if spec.get("shot", True) else "",
         source=spec.get("source", "live"),
         snapshot_timestamp=spec.get("ts", ""),
         error="" if len(spec["text"].split()) > 30 else "thin",
@@ -278,3 +280,20 @@ def test_two_pages_of_one_site_are_classified_separately(web, batch):
         assert rows[pages[0]]["category"] == "news"
         assert rows[pages[1]]["category"] == "shopping"
         assert rows[pages[0]]["text_path"] != rows[pages[1]]["text_path"]
+
+
+def test_a_failed_screenshot_keeps_the_text(web):
+    """Text that loaded is all text classification needs; only the image path fails."""
+    classifier, fetcher = web
+    page = ["noshot.example"]
+    text = _check(classifier.classify(page), page)[0]
+    assert text["category"] == "shopping"
+    image = _check(classifier.classify_by_images(page), page)[0]
+    assert image["error_code"] == "missing_screenshot"
+    combined = _check(classifier.classify(page, use_screenshots=True), page)[0]
+    assert combined["category"] == "shopping"
+    # Only a complete fetch is a cache hit. A partial one is retried, like a thin
+    # page, rather than cached as permanently missing its screenshot.
+    calls = fetcher.calls
+    _check(classifier.classify(page), page)
+    assert fetcher.calls == calls + 1

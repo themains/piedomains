@@ -119,11 +119,13 @@ def test_screenshot_is_of_the_styled_page(tmp_path):
 
 
 @skip_if_no_browser()
-def test_failed_screenshot_fails_the_fetch_and_keeps_text_and_title(tmp_path):
+def test_failed_screenshot_keeps_the_fetch(tmp_path):
+    """A screenshot timing out on a web font used to throw away text that loaded."""
     result = _fetch(
         STYLED, tmp_path / "shot.png", screenshot_error=TimeoutError("fonts")
     )
-    assert not result.success
-    assert result.error_code == "timeout"
+    assert result.success, result.error
+    assert result.screenshot_path == ""
     assert "lawn mowers" in result.text.lower()
+    assert "lawn mowers" in result.html.lower()
     assert result.title == "Garden shop"

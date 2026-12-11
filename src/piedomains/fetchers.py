@@ -698,15 +698,27 @@ class PlaywrightFetcher(BaseFetcher):
                     result.meta_description = og_content or ""
 
             # Screenshot before the text read: that script deletes the page's <style>
-            # elements, so a screenshot taken after it was of an unstyled page. A
-            # failed screenshot still fails the fetch; the text is read either way,
-            # so the failed result carries it, as before.
+            # elements, so a screenshot taken after it was of an unstyled page.
+            # The two succeed independently. A screenshot that times out on a
+            # web font must not throw away text that loaded, which is all a text
+            # classification needs; the image path reports the missing screenshot.
             try:
                 result.screenshot_path = await self._capture_screenshot(
                     page, screenshot_path
                 )
-            finally:
-                result.text = await self._rendered_text(page, url, result.html)
+            except Exception as e:
+                from .outcomes import classify_exception
+
+                result.screenshot_path = ""
+                logger.warning(
+                    f"Screenshot failed for {url}, keeping the text: {e}",
+                    extra={
+                        "domain": self._parse_domain_name(url),
+                        "stage": "fetch",
+                        "error_code": classify_exception(e).value,
+                    },
+                )
+            result.text = await self._rendered_text(page, url, result.html)
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is

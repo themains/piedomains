@@ -192,6 +192,10 @@ class DataCollector:
     def _cached_entry(self, url: str, domain_name: str) -> dict | None:
         """The saved entry for a domain, if its files and fetch record are all present.
 
+        Only a complete fetch is a hit. A page saved without its screenshot, or
+        without its text, is fetched again rather than served as permanently
+        missing one modality.
+
         The record keeps what the files alone cannot say: whether the content came
         from the live site or archive.org, the capture used, and when it was
         collected. Without it a cache hit reported archived content as live, timed
