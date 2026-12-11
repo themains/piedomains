@@ -600,8 +600,8 @@ class PlaywrightFetcher(BaseFetcher):
             with contextlib.suppress(Exception):
                 await page.wait_for_load_state("networkidle", timeout=quiet)
 
-            # Content-Length can be absent or false, so measure what actually loaded
-            # before copying it out of the browser. The navigation timeout already
+            # Content-Length can be absent or false, so measure what actually loaded,
+            # cheaply in the page first. The navigation timeout already
             # bounds how long a download can run.
             limit = int(self.config.get("max_page_bytes", 5 * 1024 * 1024))
             size = await page.evaluate(
@@ -621,6 +621,15 @@ class PlaywrightFetcher(BaseFetcher):
             # `networkidle` used to mask this by waiting for the redirect to
             # finish; wait explicitly instead of going back to it.
             result.html = await self._content_after_navigation(page, timeout)
+            # The in-page measurement above runs in the page's own world, which its
+            # scripts can fake or outgrow; this one they cannot. Checked before the
+            # HTML is parsed or cached.
+            if len(result.html.encode("utf-8", errors="replace")) > limit:
+                result.error = f"page HTML is over the {limit:,}-byte limit"
+                result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
+                result.html = ""
+                logger.warning(f"{url}: {result.error}")
+                return result
 
             blocked = detect_block(result.html, domain=domain_of(url))
             if blocked:

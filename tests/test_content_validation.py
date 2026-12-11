@@ -76,6 +76,15 @@ _ROUTES = {
     "/file": ("text/html", {"Content-Disposition": "attachment; filename=x"}, _PAGE),
     # Chunked, so there is no Content-Length to read: only the loaded page tells.
     "/big": ("text/html", {"Transfer-Encoding": "chunked"}, _PAGE * 400),
+    # Reports its own size as 1 to any script that asks.
+    "/liar": (
+        "text/html",
+        {"Transfer-Encoding": "chunked"},
+        b"<html><head><script>Object.defineProperty(Element.prototype, 'outerHTML',"
+        b" {get() { return 'x'; }});</script></head><body><p>"
+        + b"word " * 60_000
+        + b"</p></body></html>",
+    ),
 }
 
 
@@ -160,6 +169,16 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
         result = self._fetch("/big")
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
+
+    def test_a_page_that_fakes_its_size_is_still_measured(self):
+        from piedomains.config import configure, get_config
+
+        self.addCleanup(configure, max_page_bytes=get_config().get("max_page_bytes"))
+        configure(max_page_bytes=100_000)
+        result = self._fetch("/liar")
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
+        self.assertEqual(result.html, "")
 
     def test_a_forced_download_is_refused_and_named(self):
         result = self._fetch("/file")
