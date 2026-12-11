@@ -82,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and one prediction. A page other than the site root is now keyed by its path and
   query too. `fetch_batch` takes the screenshot path for each URL from the caller
   instead of naming files itself.
+- Console logs go to stderr. On stdout they came before the CLI's results, so
+  `--output json` did not parse.
 
 ### Changed
 
