@@ -25,6 +25,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
     WaybackRetryError,
 )
 
+from ..inputs import archive_date, positive_count
 from ..logs import get_logger
 from ..urls import domain_of, page_url
 from .base import BaseFetcher, FetchResult
@@ -88,16 +89,23 @@ class ArchiveFetcher(BaseFetcher):
                 ``target_date``. ``None`` (the default) accepts whatever the
                 search window returns, which is what a deliberate historical
                 request wants. The bot-wall fallback sets it, because a capture
-                from years ago is not a stand-in for the live page.
+                from years ago is not a stand-in for the live page. ``0`` means
+                same-day captures only.
+
+        Raises:
+            ValueError: If the date, ``max_parallel`` or ``max_age_days`` is invalid.
         """
         super().__init__()
-        if isinstance(target_date, datetime):
-            self.target_date = target_date.strftime("%Y%m%d")
-        else:
-            self.target_date = target_date
-
-        self.target = datetime.strptime(self.target_date, "%Y%m%d").replace(tzinfo=UTC)
-        self.max_parallel = max_parallel or self.config.archive_max_parallel
+        date = archive_date(target_date)
+        if date is None:
+            raise ValueError("target_date is required")
+        self.target_date = date
+        self.target = datetime.strptime(date, "%Y%m%d").replace(tzinfo=UTC)
+        self.max_parallel = positive_count(
+            "max_parallel", max_parallel, self.config.archive_max_parallel
+        )
+        if max_age_days is not None and max_age_days < 0:
+            raise ValueError(f"max_age_days must be 0 or more, got {max_age_days}")
         self.search_window = timedelta(days=self.config.archive_window_days)
         self.max_age = (
             timedelta(days=max_age_days) if max_age_days is not None else None
@@ -121,8 +129,11 @@ class ArchiveFetcher(BaseFetcher):
             WaybackClient: A client configured from the archive settings.
         """
         session = WaybackSession(**self._session_kwargs)
-        if self.config.proxy_server:
-            proxy = self.config.proxy_server
+        proxy = self.config.proxy_server.strip()
+        if proxy:
+            # requests lets HTTPS_PROXY and friends override session.proxies,
+            # which would route around the egress proxy this setting names.
+            session.trust_env = False
             session.proxies = {"http": proxy, "https": proxy}
         return WaybackClient(session=session)
 

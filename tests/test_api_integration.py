@@ -199,18 +199,17 @@ class TestNewAPIIntegration(unittest.TestCase):
 
         # Test with datetime object
         test_date = datetime(2020, 1, 1)
-        classifier = DomainClassifier()
+        from piedomains.inputs import archive_date
 
-        # Test the internal date normalization method directly
-        normalized_date = classifier._normalize_archive_date(test_date)
+        normalized_date = archive_date(test_date)
         self.assertEqual(normalized_date, "20200101")
 
         # Test with string date
-        normalized_date = classifier._normalize_archive_date("20200101")
+        normalized_date = archive_date("20200101")
         self.assertEqual(normalized_date, "20200101")
 
         # Test with None
-        normalized_date = classifier._normalize_archive_date(None)
+        normalized_date = archive_date(None)
         self.assertIsNone(normalized_date)
 
     # Patched at the classifier's entry point: two inputs take the single-page path,

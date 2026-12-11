@@ -7,9 +7,14 @@ from unittest.mock import AsyncMock, patch
 from piedomains.fetch import FetchResult, PlaywrightFetcher
 
 
+class _Page:
+    async def close(self):
+        pass
+
+
 class _Context:
     async def new_page(self):
-        return object()
+        return _Page()
 
     async def close(self):
         pass

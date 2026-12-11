@@ -9,7 +9,6 @@ historical archive.org snapshots.
 from __future__ import annotations
 
 import os
-import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +17,8 @@ from .classify.labels import top_labels
 
 # LLM imports happen lazily when needed
 from .config import get_config
+from .inputs import archive_date as valid_archive_date
+from .inputs import input_list, positive_count
 from .logs import bind_context, get_logger
 from .outcomes import (
     ErrorCode,
@@ -198,43 +199,6 @@ class DomainClassifier:
         self._llm_classifier = None
         logger.info(f"Initialized DomainClassifier with cache_dir: {self.cache_dir}")
 
-    def _normalize_archive_date(
-        self, archive_date: str | datetime | None
-    ) -> str | None:
-        """Validate and normalize archive date.
-
-        Args:
-            archive_date: Date string in ``YYYYMMDD`` format or ``datetime``.
-
-        Returns:
-            Normalized date string or ``None``.
-
-        Raises:
-            ValueError: If the date is invalid or outside allowed range.
-        """
-        if archive_date is None:
-            return None
-
-        if isinstance(archive_date, datetime):
-            archive_date = archive_date.strftime("%Y%m%d")
-
-        if not isinstance(archive_date, str) or not re.fullmatch(
-            r"\d{8}", archive_date
-        ):
-            raise ValueError("archive_date must be in YYYYMMDD format")
-
-        try:
-            parsed = datetime.strptime(archive_date, "%Y%m%d")
-        except ValueError as exc:  # invalid date
-            raise ValueError(
-                "archive_date must be a valid date in YYYYMMDD format"
-            ) from exc
-
-        if parsed < datetime(2000, 1, 1) or parsed > datetime.now():
-            raise ValueError("archive_date must be between 20000101 and today's date")
-
-        return archive_date
-
     def _run(
         self,
         domains: list[str],
@@ -249,7 +213,7 @@ class DomainClassifier:
         and the run report are produced identically regardless of method.
 
         Args:
-            domains: Domain names or URLs to classify.
+            domains: Domain names or URLs to classify. A single string raises ``TypeError``.
             method: One of ``text``, ``images``, ``combined``, ``llm``.
             archive_date: Optional historical date for archive.org analysis.
             use_cache: Whether to reuse cached content.
@@ -262,6 +226,7 @@ class DomainClassifier:
             ValueError: If ``domains`` is empty.
             RuntimeError: If collection broke its one-entry-per-input contract.
         """
+        domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -327,7 +292,7 @@ class DomainClassifier:
         returns the text answer rather than falling back to averaging.
 
         Args:
-            domains: List of domain names or URLs to classify
+            domains: List of domain names or URLs to classify. A single string raises ``TypeError``.
                                e.g., ["google.com", "https://facebook.com/page"]
             archive_date: For historical analysis.
                                                     Format: "YYYYMMDD" or datetime object
@@ -366,7 +331,7 @@ class DomainClassifier:
         screenshots are not needed.
 
         Args:
-            domains: List of domain names or URLs to classify
+            domains: List of domain names or URLs to classify. A single string raises ``TypeError``.
             archive_date: For historical analysis
             use_cache: Whether to reuse cached content (default: True)
             latest: Whether to download latest model versions (default: False)
@@ -407,7 +372,7 @@ class DomainClassifier:
         is minimal or misleading.
 
         Args:
-            domains: List of domain names or URLs to classify
+            domains: List of domain names or URLs to classify. A single string raises ``TypeError``.
             archive_date: For historical analysis
             use_cache: Whether to reuse cached content (default: True)
             latest: Whether to download latest model versions (default: False)
@@ -486,7 +451,7 @@ class DomainClassifier:
         """Classify domains using LLM analysis.
 
         Args:
-            domains: List of domain names to classify
+            domains: List of domain names to classify. A single string raises ``TypeError``.
             custom_instructions: Optional custom classification instructions
             use_cache: Whether to use cached content (default: True)
             mode: LLM mode - "text", "image", or "multimodal" (default: "text")
@@ -520,6 +485,7 @@ class DomainClassifier:
         if self._llm_classifier is None:
             raise RuntimeError("LLM not configured. Call configure_llm() first.")
 
+        domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -540,7 +506,7 @@ class DomainClassifier:
         """Classify domains using LLM multimodal analysis (text + screenshots).
 
         Args:
-            domains: List of domain names to classify
+            domains: List of domain names to classify. A single string raises ``TypeError``.
             custom_instructions: Optional custom classification instructions
             use_cache: Whether to use cached content (default: True)
 
@@ -596,11 +562,11 @@ class DomainClassifier:
         - Reproducible analysis workflows
 
         Args:
-            domains: List of domain names or URLs to collect content for
+            domains: List of domain names or URLs to collect content for. A single string raises ``TypeError``.
             archive_date: For historical analysis
             collection_id: Identifier for this collection
             use_cache: Whether to use cached content when available
-            batch_size: Number of domains to process in parallel
+            batch_size: Pages per chunk; each chunk is fetched, then cached.
 
         Returns:
             dict: Collection metadata with file paths for downstream inference
@@ -611,7 +577,9 @@ class DomainClassifier:
             >>> print(collection["domains"][0]["text_path"])
             html/cnn.com.html
         """
-        archive_date = self._normalize_archive_date(archive_date)
+        archive_date = valid_archive_date(archive_date)
+        domains = input_list(domains)
+        batch_size = positive_count("batch_size", batch_size)
 
         # Import DataCollector
         from .collection import DataCollector
@@ -669,7 +637,13 @@ class DomainClassifier:
         # return one row per page, in order, so rows are paired with entries by
         # position. Matching by URL or domain paired two spellings, two fetches, or
         # two pages of one site with each other's rows.
-        entries = list(collection_data.get("domains", []))
+        if not isinstance(collection_data, dict) or not isinstance(
+            collection_data.get("domains"), list
+        ):
+            raise ValueError(
+                "collection_data must be a collection, with a 'domains' list"
+            )
+        entries = list(collection_data["domains"])
         fetched = [e for e in entries if e.get("fetch_success")]
         pages = {**collection_data, "domains": fetched}
         # Paths in a collection are relative to the directory it was collected into,

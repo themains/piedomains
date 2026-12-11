@@ -14,6 +14,8 @@ from pathlib import Path
 
 from .config import get_config
 from .fetch import FetchResult, get_fetcher
+from .inputs import archive_date as valid_archive_date
+from .inputs import input_list, positive_count
 from .logs import get_logger
 from .urls import domain_of, page_url
 
@@ -46,11 +48,12 @@ class DataCollector:
         Args:
             cache_dir: Directory for storing collected data
             archive_date: Date for archive.org snapshots (YYYYMMDD format)
-            max_parallel: Maximum parallel fetching operations
+            max_parallel: Pages fetched at once. ``None`` uses the fetcher's setting;
+                below 1 raises ``ValueError``, as does a malformed ``archive_date``.
         """
         self.config = get_config()
         self.cache_dir = Path(cache_dir)
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
 
         # Create organized directory structure
         self.html_dir = self.cache_dir / "html"
@@ -86,7 +89,8 @@ class DataCollector:
         """Collect data for domains and return structured metadata.
 
         Args:
-            domains: List of domain names or URLs to collect data for
+            domains: List of domain names or URLs to collect data for. A single
+                string raises ``TypeError``.
             collection_id: Optional identifier for this collection (auto-generated if None)
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
@@ -100,10 +104,10 @@ class DataCollector:
             >>> print(data["domains"][0]["text_path"])
             html/cnn.com.html
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -396,19 +400,21 @@ class DataCollector:
         """Collect data for large batches of domains with optimized parallel processing.
 
         Args:
-            domains: List of domain names or URLs
+            domains: List of domain names or URLs. A single string raises
+                ``TypeError``.
             collection_id: Optional identifier for this collection
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
-            batch_size: Number of domains to process in parallel
+            batch_size: Pages per chunk; each chunk is fetched, then cached.
 
         Returns:
             Dictionary with collection metadata and file paths
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
+        batch_size = positive_count("batch_size", batch_size)
         if not domains:
             raise ValueError("domains list cannot be empty")
 

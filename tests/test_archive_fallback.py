@@ -425,6 +425,33 @@ class TestArchiveTrafficTakesTheSettings(unittest.TestCase):
             _ConnectRecorder.asked,
         )
 
+    def test_an_environment_proxy_does_not_override_the_setting(self):
+        from piedomains.config import configure
+
+        _ConnectRecorder.asked = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _ConnectRecorder)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        configure(
+            proxy_server=f" http://127.0.0.1:{server.server_address[1]} ",
+            archive_retries=0,
+        )
+        # Port 9 (discard) on loopback: a request sent there fails differently
+        # and never reaches the recorder.
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    "HTTPS_PROXY": "http://127.0.0.1:9",
+                    "https_proxy": "http://127.0.0.1:9",
+                },
+            ),
+            self.assertRaises(WaybackRetryError),
+        ):
+            ArchiveFetcher("20260726").find_closest_record("site.example")
+        self.assertEqual(len(_ConnectRecorder.asked), 1, _ConnectRecorder.asked)
+
     def test_sessions_take_the_timeout_and_user_agent(self):
         from piedomains.config import configure
 

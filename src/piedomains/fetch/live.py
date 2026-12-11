@@ -6,6 +6,7 @@ from pathlib import Path
 
 from playwright.async_api import Page, async_playwright
 
+from ..inputs import positive_count
 from ..logs import get_logger
 from ..outcomes import ErrorCode
 from ..urls import domain_of, page_url
@@ -23,10 +24,13 @@ class PlaywrightFetcher(BaseFetcher):
         """Initialize Playwright fetcher.
 
         Args:
-            max_parallel: Maximum number of parallel browser contexts
+            max_parallel: Pages a batch loads at once. ``None`` uses the
+                ``max_parallel`` setting; below 1 raises ``ValueError``.
         """
         super().__init__()
-        self.max_parallel = max_parallel or self.config.max_parallel
+        self.max_parallel = positive_count(
+            "max_parallel", max_parallel, self.config.max_parallel
+        )
 
     async def _configure_page(self, page: Page) -> None:
         """Configure page with security and performance settings."""
@@ -219,9 +223,8 @@ class PlaywrightFetcher(BaseFetcher):
             # because nytimes.com does yield more text once the network settles,
             # so the upside is kept without the 20s cliff.
             # Both fetch_single and fetch_batch navigate here, so one throttle covers
-            # both. max_parallel bounds browser contexts, not navigations -- a page is
-            # opened per URL and all are gathered at once -- so without this a batch of
-            # 500 arrives simultaneously.
+            # both. max_parallel bounds one batch's pages in flight; this bounds
+            # navigations across every fetcher in the process.
             await self._be_polite(url)
             async with self._politeness()[1].limit():
                 response = await page.goto(
@@ -562,44 +565,40 @@ class PlaywrightFetcher(BaseFetcher):
                 args=[],
             )
 
-            # Create parallel contexts
-            contexts = []
-            for i in range(min(self.max_parallel, len(to_fetch))):
-                context = await browser.new_context(
+            # max_parallel workers, each with its own context, each loading one page
+            # at a time: so max_parallel is the number of pages in flight, and a
+            # batch of 500 holds 500 pages open at no point.
+            contexts = [
+                await browser.new_context(
                     **self._proxy_kwargs(),
                     **self._context_kwargs(),
                     ignore_https_errors=False,
                 )
-                contexts.append(context)
-                logger.debug(f"Created context {i + 1}/{self.max_parallel}")
+                for _ in range(min(self.max_parallel, len(to_fetch)))
+            ]
+            fetched: list[FetchResult] = [
+                FetchResult(url=url, success=False) for _, url, _ in to_fetch
+            ]
+            pending = iter(enumerate(to_fetch))
 
-            # Process URLs in parallel
-            tasks = []
-            for i, (_, url, screenshot_path) in enumerate(to_fetch):
-                context = contexts[i % len(contexts)]
-                page = await context.new_page()
-                await self._configure_page(page)
+            async def work(context) -> None:
+                # One shared iterator: next() runs between awaits, so no two
+                # workers take the same URL.
+                for i, (_, url, screenshot_path) in pending:
+                    page = await context.new_page()
+                    try:
+                        await self._configure_page(page)
+                        fetched[i] = await self._extract_from_page(
+                            page, url, screenshot_path
+                        )
+                    except Exception as exc:
+                        logger.error(f"Task failed for {url}: {exc}")
+                        fetched[i] = FetchResult(url=url, success=False, error=str(exc))
+                    finally:
+                        await page.close()
 
-                # Create task
-                task = self._extract_from_page(page, url, screenshot_path)
-                tasks.append(task)
-                logger.debug(f"Created task for {url}")
-
-            # Execute all tasks
-            logger.info(f"Executing {len(tasks)} parallel fetch tasks")
-            batch_results = await asyncio.gather(*tasks, return_exceptions=True)
-
-            # Process results
-            fetched: list[FetchResult] = []
-            for i, result in enumerate(batch_results):
-                if isinstance(result, BaseException):
-                    url = to_fetch[i][1]
-                    logger.error(f"Task failed for {url}: {result}")
-                    fetched.append(
-                        FetchResult(url=url, success=False, error=str(result))
-                    )
-                else:
-                    fetched.append(result)
+            logger.info(f"Fetching {len(to_fetch)} URLs on {len(contexts)} workers")
+            await asyncio.gather(*(work(c) for c in contexts))
 
             # Cleanup
             logger.debug("Cleaning up browser contexts")

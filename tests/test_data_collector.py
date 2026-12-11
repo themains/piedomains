@@ -148,30 +148,27 @@ class TestSeparatedWorkflow(unittest.TestCase):
         """Test DomainClassifier.collect_content method."""
         classifier = DomainClassifier(cache_dir=self.temp_dir)
 
-        with patch.object(classifier, "_normalize_archive_date") as mock_normalize:
-            mock_normalize.return_value = None
+        with patch("piedomains.collection.DataCollector") as mock_collector_class:
+            mock_collector = MagicMock()
+            mock_collector_class.return_value = mock_collector
 
-            with patch("piedomains.collection.DataCollector") as mock_collector_class:
-                mock_collector = MagicMock()
-                mock_collector_class.return_value = mock_collector
+            mock_collector.collect.return_value = {
+                "collection_id": "test-789",
+                "domains": [{"domain": "test.com", "fetch_success": True}],
+            }
 
-                mock_collector.collect.return_value = {
-                    "collection_id": "test-789",
-                    "domains": [{"domain": "test.com", "fetch_success": True}],
-                }
+            # Test collect_content
+            result = classifier.collect_content(["test.com"])
 
-                # Test collect_content
-                result = classifier.collect_content(["test.com"])
+            # Verify collector was called correctly
+            mock_collector_class.assert_called_once_with(
+                cache_dir=self.temp_dir, archive_date=None
+            )
+            mock_collector.collect.assert_called_once_with(
+                ["test.com"], collection_id=None, use_cache=True
+            )
 
-                # Verify collector was called correctly
-                mock_collector_class.assert_called_once_with(
-                    cache_dir=self.temp_dir, archive_date=None
-                )
-                mock_collector.collect.assert_called_once_with(
-                    ["test.com"], collection_id=None, use_cache=True
-                )
-
-                self.assertEqual(result["collection_id"], "test-789")
+            self.assertEqual(result["collection_id"], "test-789")
 
     @patch("piedomains.classify.text.TextClassifier.load_models")
     @patch("piedomains.extract.text.TextProcessor.process_html_to_text")

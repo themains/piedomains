@@ -212,9 +212,8 @@ class HostThrottle:
 
     Two separate limits, because they answer different questions. The semaphore bounds how
     much work we do at once; the per-host lock plus delay bounds how hard we lean on any
-    one server. ``max_parallel`` in this project bounds browser *contexts*, not
-    navigations -- one page is opened per URL and all of them are gathered at once -- so
-    without this a batch of 500 hits 500 pages simultaneously.
+    one server. ``max_parallel`` bounds the pages one batch has in flight; this
+    semaphore bounds navigations across every fetcher and batch in the process.
 
     Every public entry point builds a fresh event loop, and the fetcher keeps one throttle
     across batches. asyncio primitives bind to the first loop that waits on them, so the
