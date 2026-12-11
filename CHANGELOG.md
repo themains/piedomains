@@ -103,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `data/`.
 
 ### Removed
+
+- Modules nothing in the package called: `piedomain` (the legacy engine and its
+  validators), `commoncrawl`, `context_managers`, `http_client` and `utils`, with the
+  `warcio` dependency only `commoncrawl` used. Turning an input into a URL, a page and
+  a domain now lives in one module, `urls`, instead of five places.
 - Thirteen settings nothing read, and their environment variables: `block_media`,
   `model_cache_dir`, `image_size`, `batch_size`, `parallel_workers`, `html_extension`,
   `image_extension`, `webdriver_timeout`, `webdriver_window_size`, `log_level`,

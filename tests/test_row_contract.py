@@ -655,16 +655,6 @@ def test_a_relative_record_replays_from_the_loading_directory(
     assert classifier.classify_from_collection(collection)[0]["category"] == "news"
 
 
-def test_the_fetcher_reads_an_upper_case_scheme():
-    from piedomains.fetchers import with_scheme
-
-    assert with_scheme("HTTPS://paper.example/news") == "https://paper.example/news"
-    assert with_scheme("Http://a.example") == "http://a.example"
-    assert with_scheme("a.example") == "https://a.example"
-    other = "ftp://a.example"  # not http(s): treated as a bare host, like any input
-    assert with_scheme(other) == "https://" + other
-
-
 def test_copied_metadata_prefers_its_own_capture(web, tmp_path):
     """Another cache may hold a different capture of the same page."""
     import shutil

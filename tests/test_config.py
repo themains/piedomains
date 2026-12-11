@@ -29,8 +29,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.get("http_timeout"), 10)
         self.assertEqual(config.get("playwright_timeout"), 30000)
         self.assertEqual(config.get("playwright_headless"), True)
-        self.assertEqual(config.get("max_retries"), 3)
-        self.assertEqual(config.get("retry_delay"), 1)
         self.assertEqual(config.get("max_parallel"), 4)
 
     def test_config_properties(self):
@@ -38,8 +36,6 @@ class TestConfig(unittest.TestCase):
         config = Config()
 
         self.assertEqual(config.http_timeout, 10)
-        self.assertEqual(config.max_retries, 3)
-        self.assertEqual(config.retry_delay, 1)
 
     def test_config_override(self):
         """Test configuration override with dictionary."""
@@ -91,7 +87,6 @@ class TestConfig(unittest.TestCase):
         os.environ,
         {
             "PIEDOMAINS_HTTP_TIMEOUT": "25",
-            "PIEDOMAINS_MAX_RETRIES": "5",
             "PIEDOMAINS_ALLOW_HOSTS": "intranet.example, 10.0.0.5",
             "PIEDOMAINS_USER_AGENT": "Custom Agent",
         },
@@ -101,7 +96,6 @@ class TestConfig(unittest.TestCase):
         config = Config()
 
         self.assertEqual(config.get("http_timeout"), 25)
-        self.assertEqual(config.get("max_retries"), 5)
         self.assertEqual(config.get("user_agent"), "Custom Agent")
         self.assertEqual(config.get("allow_hosts"), ["intranet.example", "10.0.0.5"])
 

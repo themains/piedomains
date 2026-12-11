@@ -139,8 +139,6 @@ class Config:
         # Resource types the browser does not load.
         "block_resources": ["media", "video", "font", "websocket", "manifest"],
         # Retry settings
-        "max_retries": 3,
-        "retry_delay": 1,  # seconds
         # User agent for HTTP requests
         # Identify ourselves and give operators a way to ask us to stop. The previous
         # value impersonated Chrome on macOS, which is dishonest, contradicts this
@@ -222,8 +220,6 @@ class Config:
         """Load configuration from environment variables."""
         env_mappings = {
             "PIEDOMAINS_HTTP_TIMEOUT": ("http_timeout", int),
-            "PIEDOMAINS_MAX_RETRIES": ("max_retries", int),
-            "PIEDOMAINS_RETRY_DELAY": ("retry_delay", float),
             "PIEDOMAINS_USER_AGENT": ("user_agent", str),
             # Comma-separated. The type was the string "csv", which is not callable, so
             # setting this variable crashed.
@@ -296,16 +292,6 @@ class Config:
     def http_timeout(self) -> int:
         """HTTP request timeout in seconds."""
         return self._config["http_timeout"]
-
-    @property
-    def max_retries(self) -> int:
-        """Maximum number of retries for failed operations."""
-        return self._config["max_retries"]
-
-    @property
-    def retry_delay(self) -> float:
-        """Delay between retries in seconds."""
-        return self._config["retry_delay"]
 
     @property
     def user_agent(self) -> str:

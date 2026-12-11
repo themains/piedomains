@@ -16,7 +16,6 @@ import pytest
 
 from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
 from piedomains.piedomains_logging import configure_logging, get_logger
-from piedomains.utils import is_within_directory
 from tests.conftest import skip_if_no_browser, skip_in_ci
 
 # Configure test logging
@@ -112,43 +111,6 @@ class TestArchiveOrgIntegration:
         assert result.snapshot_timestamp.startswith("20")
 
 
-class TestSecurityIntegration:
-    """Test security features across components."""
-
-    def test_path_traversal_protection(self):
-        """Test path traversal protection in utils."""
-        # Safe paths
-        assert is_within_directory("/safe/dir", "/safe/dir/file.txt") is True
-        assert is_within_directory("/safe/dir", "/safe/dir/subdir/file.txt") is True
-
-        # Dangerous paths
-        assert is_within_directory("/safe/dir", "/etc/passwd") is False
-        assert (
-            is_within_directory("/safe/dir", "/safe/dir/../../../etc/passwd") is False
-        )
-
-    def test_safe_extract_validation(self, tmp_path):
-        """A real archive with a traversing member is refused before anything lands."""
-        import io
-        import tarfile
-
-        from piedomains.utils import SecurityError, safe_extract
-
-        archive = tmp_path / "evil.tar"
-        with tarfile.open(archive, "w") as tar:
-            member = tarfile.TarInfo("../../../etc/passwd")
-            member.size = 4
-            tar.addfile(member, io.BytesIO(b"root"))
-        target = tmp_path / "extract"
-        target.mkdir()
-
-        with tarfile.open(archive) as tar, pytest.raises(SecurityError) as exc_info:
-            safe_extract(tar, str(target))
-
-        assert "Path traversal detected" in str(exc_info.value)
-        assert list(target.iterdir()) == []
-
-
 class TestResourceManagement:
     """Test resource cleanup and management."""
 
@@ -173,25 +135,6 @@ class TestResourceManagement:
             # launched, so this no longer sees a Chromium string. That is the point --
             # cleanup is still exercised, and the outcome is now a taxonomy value.
             assert "dns_error" in error or "not resolve" in error.lower()
-
-    def test_temporary_file_cleanup(self):
-        """Test that temporary files are properly cleaned up."""
-        from piedomains.context_managers import temporary_directory
-
-        temp_path = None
-        with temporary_directory() as temp_dir:
-            temp_path = temp_dir
-            assert os.path.exists(temp_path)
-
-            # Create a test file
-            test_file = os.path.join(temp_path, "test.txt")
-            with open(test_file, "w") as f:
-                f.write("test content")
-
-            assert os.path.exists(test_file)
-
-        # Directory should be cleaned up after context
-        assert not os.path.exists(temp_path)
 
 
 class TestLoggingIntegration:

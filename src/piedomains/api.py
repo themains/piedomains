@@ -862,13 +862,6 @@ class DomainClassifier:
                 _json.dump({"results": rows, "report": report}, handle, indent=2)
         return rows
 
-    def _parse_domain_name(self, url_or_domain: str) -> str:
-        """Extract domain name from URL or domain string."""
-        # Import here to avoid circular imports
-        from .piedomain import Piedomain
-
-        return Piedomain.parse_url_to_domain(url_or_domain)
-
 
 # Every result row carries these keys, whatever path produced it. A row built from a
 # different source dict, or a key popped instead of set to None, otherwise surfaces as
