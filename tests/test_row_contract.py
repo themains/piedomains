@@ -596,3 +596,49 @@ def test_an_upper_case_scheme_is_a_scheme(web):
     pages = ["HTTPS://news.example"]
     row = _check(classifier.classify(pages), pages)[0]
     assert (row["domain"], row["category"]) == ("news.example", "news")
+
+
+def test_a_moved_cache_with_a_lost_file_fails_only_that_row(web, tmp_path):
+    import shutil
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    saved = DataCollector(cache_dir=str(tmp_path / "old")).collect(
+        ["news.example", "shop.example"], collection_id="saved"
+    )
+    shutil.move(tmp_path / "old", tmp_path / "new")
+    (tmp_path / "new" / saved["domains"][1]["image_path"]).unlink()
+    collection = DataCollector(cache_dir=str(tmp_path / "new")).load_collection("saved")
+    rows = classifier.classify_from_collection(collection, method="combined")
+    assert rows[0]["category"] == "news"
+    assert rows[1]["category"] == "shopping"  # its text survives
+
+
+def test_a_relative_record_replays_from_the_loading_directory(
+    web, tmp_path, monkeypatch
+):
+    """Collections saved by 0.16.0 recorded cache_dir as given, e.g. "captures"."""
+    import json
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    monkeypatch.chdir(tmp_path)
+    collector = DataCollector(cache_dir="captures")
+    collector.collect(["news.example"], collection_id="saved")
+    record = collector.metadata_dir / "collection_saved.json"
+    data = json.loads(record.read_text())
+    data["config"]["cache_dir"] = "captures"
+    record.write_text(json.dumps(data))
+    collection = collector.load_collection("saved")
+    assert classifier.classify_from_collection(collection)[0]["category"] == "news"
+
+
+def test_the_fetcher_reads_an_upper_case_scheme():
+    from piedomains.fetchers import with_scheme
+
+    assert with_scheme("HTTPS://paper.example/news") == "https://paper.example/news"
+    assert with_scheme("Http://a.example") == "http://a.example"
+    assert with_scheme("a.example") == "https://a.example"
+    assert with_scheme("ftp://a.example") == "https://ftp://a.example"

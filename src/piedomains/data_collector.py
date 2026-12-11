@@ -13,27 +13,10 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 from .config import get_config
-from .fetchers import FetchResult, get_fetcher
+from .fetchers import FetchResult, get_fetcher, with_scheme
 from .piedomains_logging import get_logger
 
 logger = get_logger()
-
-
-def _with_scheme(domain: str) -> str:
-    """The URL to fetch for a domain or URL input.
-
-    Schemes are case-insensitive: `HTTPS://a.com` is a URL, not a host named `HTTPS:`.
-
-    Args:
-        domain: A domain or URL, as the caller gave it.
-
-    Returns:
-        str: An http(s) URL with a lower-case scheme.
-    """
-    scheme, sep, rest = domain.partition("://")
-    if sep and scheme.lower() in ("http", "https"):
-        return f"{scheme.lower()}://{rest}"
-    return f"https://{domain}"
 
 
 def _page(text: str) -> str:
@@ -51,7 +34,7 @@ def _page(text: str) -> str:
         str: The page's identity.
     """
     try:
-        parts = urlsplit(_with_scheme(text))
+        parts = urlsplit(with_scheme(text))
         return urlunsplit(
             (
                 parts.scheme.lower(),
@@ -414,7 +397,7 @@ class DataCollector:
 
         _, image_file, _ = self._paths(domain)
         try:
-            result = self.fetcher.fetch_both(_with_scheme(domain), str(image_file))
+            result = self.fetcher.fetch_both(with_scheme(domain), str(image_file))
         except Exception as e:
             logger.error(f"Exception during data collection for {domain}: {e}")
             return self._failure_entry(domain, domain_name, str(e))
@@ -554,7 +537,7 @@ class DataCollector:
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
-                        [_with_scheme(first_input[p]) for p in pages],
+                        [with_scheme(first_input[p]) for p in pages],
                         [str(self._paths(first_input[p])[1]) for p in pages],
                     )
                 )
@@ -582,7 +565,9 @@ class DataCollector:
             collection_id: ID of the collection to load
 
         Returns:
-            Collection metadata dictionary
+            Collection metadata dictionary. Its ``text_path`` and ``image_path`` are
+            absolute, pointing at where each file is now: under this collector's
+            directory, or under the recorded one if only the metadata was copied.
 
         Raises:
             FileNotFoundError: If collection file doesn't exist
@@ -598,28 +583,35 @@ class DataCollector:
         return collection
 
     def _locate_files(self, collection: dict) -> None:
-        """Point a loaded collection's ``cache_dir`` at the directory holding its files.
+        """Make a loaded collection's file paths absolute, wherever the files now are.
 
-        Recorded paths are relative to the cache directory. That is still the recorded
-        one when only the metadata was copied, and this collector's when the whole
-        cache was moved. Whichever directory holds every referenced file wins; the
-        recorded one is kept when neither does.
+        Paths are recorded relative to the cache directory, which may have moved
+        (the whole cache copied elsewhere) or stayed put (only the metadata copied).
+        Each file is looked for under this collector's directory, then under the
+        recorded one, file by file, so one missing file fails only its own row.
+        A file found in neither place points at this collector's directory.
+        ``config.cache_dir`` names the one directory the files were found in, or this
+        collector's when they are split or missing.
 
         Args:
             collection: A loaded collection, updated in place.
         """
+        here = self.cache_dir.resolve()
         config = collection.setdefault("config", {})
-        files = [
-            entry[key]
-            for entry in collection.get("domains", [])
-            for key in ("text_path", "image_path")
-            if entry.get(key)
-        ]
         recorded = config.get("cache_dir")
-        for candidate in (recorded, str(self.cache_dir.resolve())):
-            if candidate and all((Path(candidate) / f).exists() for f in files):
-                config["cache_dir"] = candidate
-                return
+        roots = [here]
+        if recorded and Path(recorded).is_absolute():
+            roots.append(Path(recorded))
+        used = set()
+        for entry in collection.get("domains", []):
+            for key in ("text_path", "image_path"):
+                rel = entry.get(key)
+                if not rel or Path(rel).is_absolute():
+                    continue
+                root = next((r for r in roots if (r / rel).exists()), here)
+                used.add(root)
+                entry[key] = str(root / rel)
+        config["cache_dir"] = str(used.pop() if len(used) == 1 else here)
 
     def list_collections(self) -> list[dict]:
         """List all available collections.
