@@ -581,7 +581,11 @@ class DataCollector:
             raise FileNotFoundError(f"Collection {collection_id} not found")
 
         with open(metadata_file, encoding="utf-8") as f:
-            return json.load(f)
+            collection = json.load(f)
+        # The files are wherever this collector found the metadata, which is not
+        # where they were recorded if the cache directory has moved since.
+        collection.setdefault("config", {})["cache_dir"] = str(self.cache_dir.resolve())
+        return collection
 
     def list_collections(self) -> list[dict]:
         """List all available collections.

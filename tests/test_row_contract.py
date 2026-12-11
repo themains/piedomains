@@ -539,3 +539,20 @@ def test_host_case_does_not_change_the_cache_file(tmp_path):
     assert collector._paths("news.example/markets") == collector._paths(
         "https://NEWS.example/markets"
     )
+
+
+def test_a_moved_collection_still_replays(web, tmp_path):
+    import shutil
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    first = DataCollector(cache_dir=str(tmp_path / "old")).collect(
+        ["news.example"], collection_id="saved"
+    )
+    assert first["domains"][0]["fetch_success"]
+    shutil.move(tmp_path / "old", tmp_path / "new")
+    collection = DataCollector(cache_dir=str(tmp_path / "new")).load_collection("saved")
+    for method in ("text", "combined"):
+        rows = classifier.classify_from_collection(collection, method=method)
+        assert rows[0]["category"] == "news", method
