@@ -115,12 +115,14 @@ class DataCollector:
 
         logger.info(f"Starting data collection for {len(domains)} domains")
 
-        # Collect data from all domains
-        collected_domains = []
-
+        # One fetch per page per call, however many inputs name it ("a.com" and
+        # "https://a.com" are one page), then one entry per input, in input order.
+        by_page: dict[str, dict] = {}
         for domain in domains:
-            domain_data = self._collect_single_domain(domain, use_cache)
-            collected_domains.append(domain_data)
+            page = _with_scheme(domain)
+            if page not in by_page:
+                by_page[page] = self._collect_single_domain(domain, use_cache)
+        collected_domains = [{**by_page[_with_scheme(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -166,7 +168,10 @@ class DataCollector:
         """
         stem = self._parse_domain_name(url)
         parts = urlsplit(_with_scheme(url))
-        page = parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "")
+        # Only the root is the bare stem: `/catalog` and `/catalog/` can serve
+        # different pages and must not share files.
+        path = "" if parts.path in ("", "/") else parts.path
+        page = path + (f"?{parts.query}" if parts.query else "")
         if page:
             stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
         if self.archive_date:
@@ -209,9 +214,15 @@ class DataCollector:
             dict | None: The entry, or ``None`` on a cache miss.
         """
         html_file, image_file, record = self._paths(url)
-        if not (html_file.exists() and image_file.exists() and record.exists()):
+        if not (html_file.exists() and image_file.exists()):
             return None
-        saved = json.loads(record.read_text(encoding="utf-8"))
+        try:
+            saved = json.loads(record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # Missing, unreadable or truncated: a miss, not a crash.
+            return None
+        if not isinstance(saved, dict) or not saved.get("fetch_success"):
+            return None
         logger.info(f"Using cached data for {domain_name}")
         return {**saved, "url": url, "domain": domain_name, "cached": True}
 
@@ -269,14 +280,20 @@ class DataCollector:
             )
 
         html_file, image_file, record = self._paths(url)
-        # A refresh that yields less than the cached copy must not leave the old files
-        # behind, or the next cache hit resurrects them.
-        if result.html:
-            html_file.write_text(result.html, encoding="utf-8")
-        else:
-            html_file.unlink(missing_ok=True)
-        if screenshot is None:
-            image_file.unlink(missing_ok=True)
+        try:
+            # A refresh that yields less than the cached copy must not leave the old
+            # files behind.
+            if result.html:
+                html_file.write_text(result.html, encoding="utf-8")
+            else:
+                html_file.unlink(missing_ok=True)
+            if screenshot is None:
+                image_file.unlink(missing_ok=True)
+        except OSError as e:
+            logger.error(f"Could not save {url} to the cache: {e}")
+            return self._failure_entry(
+                url, domain_name, f"could not save to cache: {e}"
+            )
 
         entry = {
             "url": url,
@@ -305,8 +322,39 @@ class DataCollector:
             "meta_description": result.meta_description or None,
         }
         saved = {k: v for k, v in entry.items() if k not in ("url", "domain", "cached")}
-        record.write_text(json.dumps(saved), encoding="utf-8")
+        try:
+            partial = record.with_suffix(".json.partial")
+            partial.write_text(json.dumps(saved), encoding="utf-8")
+            partial.replace(record)
+        except OSError as e:
+            # The files are written and the entry is right; only the next cache hit
+            # is lost, and it becomes a fetch.
+            logger.warning(f"Could not save the fetch record for {url}: {e}")
         return entry
+
+    def _invalidate(self, url: str, domain_name: str) -> dict | None:
+        """Drop a page's fetch record before its files are replaced.
+
+        The fetcher writes the screenshot straight to its cache path. If the record
+        survived a refresh that then failed, the next cache hit described the new
+        screenshot with the old fetch: archived HTML, an old capture time, and a
+        live screenshot. With the record gone first, any failure is a cache miss.
+
+        Args:
+            url: The caller's input.
+            domain_name: Parsed domain name.
+
+        Returns:
+            dict | None: A failure entry if the record could not be removed.
+        """
+        try:
+            self._paths(url)[2].unlink(missing_ok=True)
+        except OSError as e:
+            logger.error(f"Could not update the cache for {url}: {e}")
+            return self._failure_entry(
+                url, domain_name, f"could not update the cache: {e}"
+            )
+        return None
 
     def _collect_single_domain(self, domain: str, use_cache: bool) -> dict:
         """Collect data for a single domain.
@@ -321,6 +369,8 @@ class DataCollector:
         domain_name = self._parse_domain_name(domain)
         if use_cache and (cached := self._cached_entry(domain, domain_name)):
             return cached
+        if failure := self._invalidate(domain, domain_name):
+            return failure
 
         _, image_file, _ = self._paths(domain)
         try:
@@ -365,11 +415,16 @@ class DataCollector:
 
         logger.info(f"Starting batch data collection for {len(domains)} domains")
 
-        # Process domains in batches for better resource management
+        # One fetch per page per call, across chunks too: chunk the distinct pages,
+        # then give every input its page's entry.
+        first: dict[str, str] = {}
+        for domain in domains:
+            first.setdefault(_with_scheme(domain), domain)
+        unique = list(first.values())
         all_results = []
 
-        for i in range(0, len(domains), batch_size):
-            batch = domains[i : i + batch_size]
+        for i in range(0, len(unique), batch_size):
+            batch = unique[i : i + batch_size]
             logger.info(
                 f"Processing batch {i // batch_size + 1}/{(len(domains) - 1) // batch_size + 1}"
             )
@@ -388,6 +443,9 @@ class DataCollector:
                             f"Batch processing failed: {e}",
                         )
                     )
+
+        by_page = {_with_scheme(e["url"]): e for e in all_results}
+        all_results = [{**by_page[_with_scheme(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -433,49 +491,46 @@ class DataCollector:
         """
         import asyncio
 
-        entries: dict[str, dict] = {}
-        to_fetch: list[str] = []
-        for domain in dict.fromkeys(domains):
-            cached = use_cache and self._cached_entry(
-                domain, self._parse_domain_name(domain)
-            )
-            if cached:
-                entries[domain] = cached
+        by_page: dict[str, dict] = {}
+        first_input: dict[str, str] = {}
+        for domain in domains:
+            page = _with_scheme(domain)
+            if page in by_page or page in first_input:
+                continue
+            name = self._parse_domain_name(domain)
+            if use_cache and (cached := self._cached_entry(domain, name)):
+                by_page[page] = cached
+            elif failure := self._invalidate(domain, name):
+                by_page[page] = failure
             else:
-                to_fetch.append(domain)
+                first_input[page] = domain
 
-        if to_fetch:
-            # The fetcher reports the URL it fetched; map it back to the caller's input
-            # so a bare domain comes back as the bare domain it was asked as.
-            by_fetched_url = {_with_scheme(d): d for d in to_fetch}
+        if first_input:
+            pages = list(first_input)
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
-                        list(by_fetched_url),
-                        [str(self._paths(d)[1]) for d in by_fetched_url.values()],
+                        pages, [str(self._paths(first_input[p])[1]) for p in pages]
                     )
                 )
             finally:
                 loop.close()
-            for result in fetch_results:
-                domain = by_fetched_url.get(result.url, result.url)
-                # The batch fetcher chooses where screenshots go and reports it.
+            # Results come back one per page, in order: pair them by position. The
+            # URL a result reports cannot say which of two spellings it answers.
+            for page, result in zip(pages, fetch_results, strict=True):
+                domain = first_input[page]
+                # The batch fetcher writes where it is told and reports it.
                 written = (
                     Path(result.screenshot_path) if result.screenshot_path else None
                 )
-                entries[domain] = self._entry_from_result(
+                by_page[page] = self._entry_from_result(
                     domain, self._parse_domain_name(domain), result, written
                 )
 
-        return [
-            entries.get(d)
-            or self._failure_entry(
-                d, self._parse_domain_name(d), "no result returned by the fetcher"
-            )
-            for d in domains
-        ]
+        # One entry per input occurrence, in input order, each its own dict.
+        return [{**by_page[_with_scheme(d)], "url": d} for d in domains]
 
     def load_collection(self, collection_id: str) -> dict:
         """Load previously saved collection metadata.

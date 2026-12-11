@@ -876,14 +876,15 @@ class PlaywrightFetcher(BaseFetcher):
             screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
 
         Returns:
-            list[FetchResult]: One result per URL.
+            list[FetchResult]: One result per URL, in input order.
         """
-        # Normalize and validate all URLs first
-        validated_urls = []
-        results = []
-        path_for: dict[str, str] = {}
+        # One slot per input, filled by position: refusals and fetches finish in
+        # different orders, and two spellings of one page share a URL, so neither the
+        # order of completion nor the URL can say which input a result belongs to.
+        slots: list[FetchResult | None] = [None] * len(urls)
+        to_fetch: list[tuple[int, str, str]] = []
 
-        for url, shot in zip(urls, screenshot_paths, strict=True):
+        for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
             # Normalize URL - add https:// if no protocol
             if not url.startswith(("http://", "https://")):
                 normalized_url = f"https://{url}"
@@ -892,13 +893,11 @@ class PlaywrightFetcher(BaseFetcher):
 
             bad = await self._address_check(normalized_url)
             if bad is not None:
-                results.append(
-                    FetchResult(
-                        url=normalized_url,
-                        success=False,
-                        error=f"refused address: {bad}",
-                        error_code=bad,
-                    )
+                slots[index] = FetchResult(
+                    url=normalized_url,
+                    success=False,
+                    error=f"refused address: {bad}",
+                    error_code=bad,
                 )
                 continue
 
@@ -907,38 +906,31 @@ class PlaywrightFetcher(BaseFetcher):
             is_safe, msg = self._validate_url_offline(normalized_url)
             if not is_safe:
                 logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                results.append(
-                    FetchResult(url=normalized_url, success=False, error=msg)
-                )
+                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
                 continue
 
             if not await self._robots_allow(normalized_url):
-                results.append(
-                    FetchResult(
-                        url=normalized_url,
-                        success=False,
-                        error="disallowed by robots.txt",
-                        error_code=ErrorCode.ROBOTS_BLOCKED.value,
-                    )
+                slots[index] = FetchResult(
+                    url=normalized_url,
+                    success=False,
+                    error="disallowed by robots.txt",
+                    error_code=ErrorCode.ROBOTS_BLOCKED.value,
                 )
                 continue
 
             is_safe, msg = self._validate_url_security(normalized_url)
             if not is_safe:
                 logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                results.append(
-                    FetchResult(url=normalized_url, success=False, error=msg)
-                )
+                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
                 continue
 
-            validated_urls.append(normalized_url)
-            path_for[normalized_url] = shot
+            to_fetch.append((index, normalized_url, shot))
 
-        if not validated_urls:
-            return results
+        if not to_fetch:
+            return [r for r in slots if r is not None]
 
         logger.info(
-            f"Starting batch fetch for {len(validated_urls)} URLs "
+            f"Starting batch fetch for {len(to_fetch)} URLs "
             f"with {self.max_parallel} parallel workers"
         )
 
@@ -952,7 +944,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Create parallel contexts
             contexts = []
-            for i in range(min(self.max_parallel, len(validated_urls))):
+            for i in range(min(self.max_parallel, len(to_fetch))):
                 context = await browser.new_context(
                     **self._proxy_kwargs(),
                     **self._context_kwargs(),
@@ -963,14 +955,10 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Process URLs in parallel
             tasks = []
-            fetched_paths = []
-            for i, url in enumerate(validated_urls):
+            for i, (_, url, screenshot_path) in enumerate(to_fetch):
                 context = contexts[i % len(contexts)]
                 page = await context.new_page()
                 await self._configure_page(page)
-
-                screenshot_path = path_for[url]
-                fetched_paths.append(screenshot_path)
 
                 # Create task
                 task = self._extract_from_page(page, url, screenshot_path)
@@ -985,7 +973,7 @@ class PlaywrightFetcher(BaseFetcher):
             fetched: list[FetchResult] = []
             for i, result in enumerate(batch_results):
                 if isinstance(result, BaseException):
-                    url = validated_urls[i]
+                    url = to_fetch[i][1]
                     logger.error(f"Task failed for {url}: {result}")
                     fetched.append(
                         FetchResult(url=url, success=False, error=str(result))
@@ -999,7 +987,10 @@ class PlaywrightFetcher(BaseFetcher):
                 await context.close()
             await browser.close()
 
-        results.extend(await self._recover_batch(fetched, fetched_paths))
+        recovered = await self._recover_batch(fetched, [shot for *_, shot in to_fetch])
+        for (index, _, _), result in zip(to_fetch, recovered, strict=True):
+            slots[index] = result
+        results = [r for r in slots if r is not None]
 
         logger.info(
             f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"

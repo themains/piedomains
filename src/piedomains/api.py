@@ -8,16 +8,23 @@ historical archive.org snapshots.
 
 from __future__ import annotations
 
-import copy
 import os
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 # LLM imports happen lazily when needed
 from .config import get_config
 from .labels import top_labels
-from .outcomes import ErrorCode, Stage, annotate, build_report, classify_exception
+from .outcomes import (
+    ErrorCode,
+    Stage,
+    Status,
+    annotate,
+    build_report,
+    classify_exception,
+)
 from .piedomains_logging import bind_context, get_logger
 
 logger = get_logger()
@@ -251,6 +258,7 @@ class DomainClassifier:
 
         Raises:
             ValueError: If ``domains`` is empty.
+            RuntimeError: If collection broke its one-entry-per-input contract.
         """
         if not domains:
             raise ValueError("domains list cannot be empty")
@@ -267,8 +275,10 @@ class DomainClassifier:
             results = self.classify_from_collection(
                 collection_data=collection_data, method=method, latest=latest
             )
-            results = _annotate_results(results, collection_data)
-            results = _reconcile_with_requested(results, domains, collection_data)
+            if [r["url"] for r in results] != list(domains):
+                raise RuntimeError(
+                    "collection does not hold one entry per input, in input order"
+                )
             report = build_report(
                 results,
                 run_id=run_id,
@@ -653,31 +663,65 @@ class DomainClassifier:
         if method not in ["text", "images", "combined", "llm"]:
             raise ValueError("method must be 'text', 'images', 'combined', or 'llm'")
 
+        # Row i answers entry i. Classifiers see only the pages that were fetched and
+        # return one row per page, in order, so rows are paired with entries by
+        # position. Matching by URL or domain paired two spellings, two fetches, or
+        # two pages of one site with each other's rows.
+        entries = list(collection_data.get("domains", []))
+        fetched = [e for e in entries if e.get("fetch_success")]
+        pages = {**collection_data, "domains": fetched}
         if method == "text":
             from .text import TextClassifier
 
-            classifier = TextClassifier(cache_dir=self.cache_dir)
-            return classifier.classify_from_data(collection_data, output_file, latest)
-
+            rows = TextClassifier(cache_dir=self.cache_dir).classify_from_data(
+                pages, None, latest
+            )
         elif method == "images":
             from .image import ImageClassifier
 
-            classifier = ImageClassifier(cache_dir=self.cache_dir)
-            return classifier.classify_from_data(collection_data, output_file, latest)
-
+            rows = ImageClassifier(cache_dir=self.cache_dir).classify_from_data(
+                pages, None, latest
+            )
         elif method == "combined":
-            return self._classify_combined(collection_data, output_file, latest)
-
+            rows = self._classify_combined(pages, latest)
         else:  # method == "llm"; other values rejected by the guard above
-            if self._llm_classifier is None:
+            llm = self._llm_classifier
+            if llm is None:
                 raise RuntimeError("LLM not configured. Call configure_llm() first.")
-            return self._llm_classifier.classify_from_data(
-                collection_data, output_file, mode="multimodal"
+            rows = [self._llm_row(llm, entry) for entry in fetched]
+        if len(rows) != len(fetched):
+            raise RuntimeError(
+                f"{method} classification returned {len(rows)} rows "
+                f"for {len(fetched)} fetched pages"
             )
 
-    def _classify_combined(
-        self, collection_data: dict, output_file: str | None, latest: bool
-    ) -> list[dict]:
+        classified = iter(rows)
+        results = [
+            _row_for(entry, next(classified) if entry.get("fetch_success") else None)
+            for entry in entries
+        ]
+        return self._maybe_write(results, output_file)
+
+    @staticmethod
+    def _llm_row(llm: Any, entry: dict) -> dict:
+        """Classify one page with the LLM.
+
+        One page per call, because the LLM classifier returns no row for a page it
+        skips, so a batch cannot be paired back to its pages.
+
+        Args:
+            llm: The configured LLM classifier.
+            entry: A fetched collection entry.
+
+        Returns:
+            dict: The LLM's row, or a failed row when it returned none.
+        """
+        rows = llm.classify_from_data({"domains": [entry]}, None, mode="multimodal")
+        if rows:
+            return rows[0]
+        return {"category": None, "error": "the LLM returned no result for this page"}
+
+    def _classify_combined(self, collection_data: dict, latest: bool) -> list[dict]:
         """Blend the text and screenshot models into one answer per domain.
 
         Both models' probabilities are calibrated by their own fitted temperature before
@@ -691,12 +735,11 @@ class DomainClassifier:
         this returns text-only and says so. It does not fall back to averaging.
 
         Args:
-            collection_data: The collection envelope.
-            output_file: Optional path to write JSON results to.
+            collection_data: The collection envelope, fetched pages only.
             latest: Whether to re-resolve the models.
 
         Returns:
-            list[dict]: One result row per collected domain.
+            list[dict]: One result row per page, in order.
         """
         from .fusion import fuse_probabilities, load_fusion_weights
         from .text import TextClassifier
@@ -722,7 +765,7 @@ class DomainClassifier:
                     "No fusion weights published for the screenshot model; "
                     "returning text-only. Run training/fuse.py to fit them."
                 )
-                return self._maybe_write(text_rows, output_file)
+                return text_rows
 
             image_classifier = ImageClassifier(cache_dir=self.cache_dir)
             image_rows = image_classifier.classify_from_data(
@@ -730,12 +773,12 @@ class DomainClassifier:
             )
         except Exception as e:
             logger.warning(f"Screenshot model unavailable ({e}); returning text-only")
-            return self._maybe_write(text_rows, output_file)
+            return text_rows
 
-        image_by_domain = {r.get("domain"): r for r in image_rows}
+        # Both classifiers return one row per page, in order: pair by position. Pairing
+        # by domain gave two pages of one site the same screenshot.
         fused: list[dict] = []
-        for row in text_rows:
-            image_row = image_by_domain.get(row.get("domain"), {})
+        for row, image_row in zip(text_rows, image_rows, strict=True):
             text_probs = row.get("raw_predictions")
             image_probs = image_row.get("raw_predictions")
 
@@ -775,7 +818,7 @@ class DomainClassifier:
             ]
             fused.append(merged)
 
-        return self._maybe_write(fused, output_file)
+        return fused
 
     @staticmethod
     def _maybe_write(rows: list[dict], output_file: str | None) -> list[dict]:
@@ -793,7 +836,8 @@ class DomainClassifier:
 
             os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
             with open(output_file, "w", encoding="utf-8") as handle:
-                _json.dump({"results": rows}, handle, indent=2)
+                report = build_report(rows, run_id=uuid.uuid4().hex[:12])
+                _json.dump({"results": rows, "report": report}, handle, indent=2)
         return rows
 
     def _parse_domain_name(self, url_or_domain: str) -> str:
@@ -851,145 +895,55 @@ def _complete_row(row: dict, entry: dict) -> dict:
     return row
 
 
-def _reconcile_with_requested(
-    results: list[dict], requested: list[str], collection_data: dict | None = None
-) -> list[dict]:
-    """Return one complete row per requested input, in the requested order.
-
-    Domains can drop out between collection and classification -- a fetch that
-    fails hard, a batch path that returns fewer rows than it was given. Without
-    this, such a domain is absent from both the results and the report. Rows are
-    matched to inputs by the input itself; a bare domain may also match by domain.
-    Matching every input by domain gave two pages of one site the same row and
-    dropped the other. A repeated input gets its own copy of the row.
+def _row_for(entry: dict, row: dict | None) -> dict:
+    """The result row for one collection entry, annotated from that entry alone.
 
     Args:
-        results: Rows produced by classification, already annotated.
-        requested: The domains or URLs the caller asked about, in input order.
-        collection_data: The collection envelope, so a synthesized row can carry
-            the real fetch verdict (e.g. ``bot_blocked``) instead of ``unknown``.
+        entry: The collection entry for one input.
+        row: The classifier's row for it, or ``None`` when its fetch failed.
 
     Returns:
-        list[dict]: One row per requested input, in the requested order, with
-        synthesized failure rows for any that never came back.
+        dict: A complete, annotated row for the entry's input.
     """
-    from .piedomain import Piedomain
-
-    entries: dict[str, dict] = {}
-    for entry in (collection_data or {}).get("domains", []):
-        for key in (entry.get("url"), entry.get("domain")):
-            if key:
-                entries.setdefault(str(key), entry)
-
-    by_url: dict[str, dict] = {}
-    by_domain: dict[str, dict] = {}
-    for row in results:
-        if row.get("url"):
-            by_url.setdefault(str(row["url"]), row)
-        if row.get("domain"):
-            by_domain.setdefault(str(row["domain"]), row)
-
-    reconciled: list[dict] = []
-    used: set[int] = set()
-    for name in requested:
-        domain = Piedomain.parse_url_to_domain(name)
-        entry = entries.get(name) or entries.get(domain) or {}
-        row = by_url.get(name)
-        if row is None and name == domain:
-            row = by_domain.get(domain)
-        if row is None:
-            row = annotate(
-                {
-                    "url": name,
-                    "domain": domain,
-                    "error": entry.get("error") or "no result returned by the pipeline",
-                    "status": "failed",
-                    "stage": Stage.FETCH.value,
-                    "error_code": entry.get("error_code") or ErrorCode.UNKNOWN.value,
-                }
-            )
-        elif id(row) in used:
-            row = copy.deepcopy(row)
-        used.add(id(row))
-        reconciled.append(_complete_row(row, entry))
-    # Anything the pipeline returned that we did not ask for is still reported. A
-    # second row for a repeated input was asked for, and is already represented.
-    asked = set(requested) | {Piedomain.parse_url_to_domain(n) for n in requested}
-    for row in results:
-        if id(row) not in used and not ({row.get("url"), row.get("domain")} & asked):
-            used.add(id(row))
-            reconciled.append(_complete_row(row, {}))
-    return reconciled
-
-
-def _annotate_results(
-    results: list[dict], collection_data: dict | None = None
-) -> list[dict]:
-    """Attach outcome fields to each result row.
-
-    Failures are attributed to the stage they actually occurred in: if the
-    collection step reported ``fetch_success: False`` for a domain, the row is
-    marked as a ``fetch`` failure with a code derived from the fetch error,
-    otherwise it is treated as an inference-stage failure.
-
-    Args:
-        results: Classification result rows.
-        collection_data: The collection envelope these rows came from, used to
-            recover fetch-stage errors.
-
-    Returns:
-        list[dict]: The same rows, annotated in place.
-    """
-    fetch_errors: dict[str, tuple[str, str | None]] = {}
-    provenance: dict[str, tuple[str, str | None]] = {}
-    if collection_data:
-        for entry in collection_data.get("domains", []):
-            key = entry.get("domain") or entry.get("url") or ""
-            if not entry.get("fetch_success"):
-                fetch_errors[key] = (
-                    entry.get("error") or "content fetch failed",
-                    entry.get("error_code"),
-                )
-            else:
-                provenance[key] = (
-                    entry.get("source") or "live",
-                    entry.get("snapshot_timestamp"),
-                )
-
-    for row in results:
-        key = row.get("domain") or row.get("url") or ""
-        if key in provenance:
-            row["source"], row["snapshot_timestamp"] = provenance[key]
-
-        if row.get("category") is not None and not row.get("error"):
-            annotate(row)
-            continue
-
-        if key in fetch_errors:
-            message, code = fetch_errors[key]
-            row.setdefault("error", message)
-            row["stage"] = Stage.FETCH.value
-            # Prefer the fetcher's own verdict (e.g. bot_blocked) over guessing
-            # from the message text.
-            row["error_code"] = code or classify_exception(RuntimeError(message)).value
-        elif row.get("error_code"):
-            # The classifier already named it (thin_content, empty_text); do not
-            # re-derive a worse answer from the message string.
+    if row is None:
+        message = entry.get("error") or "content fetch failed"
+        row = {
+            "category": None,
+            "error": message,
+            "stage": Stage.FETCH.value,
+            # Prefer the fetcher's own verdict (e.g. bot_blocked) over guessing from
+            # the message text.
+            "error_code": entry.get("error_code")
+            or classify_exception(RuntimeError(message)).value,
+        }
+    else:
+        row = dict(row)
+        row["source"] = entry.get("source") or "live"
+        row["snapshot_timestamp"] = entry.get("snapshot_timestamp")
+        if row.get("category") is None or row.get("error"):
             row["stage"] = row.get("stage") or Stage.INFER.value
-        else:
-            row["stage"] = row.get("stage") or Stage.INFER.value
-            message = str(row.get("error") or "")
-            if "no meaningful text" in message.lower():
-                row["error_code"] = ErrorCode.EMPTY_TEXT.value
-            elif "not found" in message.lower():
-                row["error_code"] = ErrorCode.MISSING_INPUT_PATH.value
-            elif message:
-                row["error_code"] = classify_exception(RuntimeError(message)).value
-            else:
-                row["error_code"] = ErrorCode.UNKNOWN.value
-        row["status"] = "failed"
-        annotate(row)
-    return results
+            if not row.get("error_code"):
+                # The classifier did not name it; read the message rather than
+                # report `unknown` when the message says what happened.
+                message = str(row.get("error") or "")
+                if "no meaningful text" in message.lower():
+                    row["error_code"] = ErrorCode.EMPTY_TEXT.value
+                elif "not found" in message.lower():
+                    row["error_code"] = ErrorCode.MISSING_INPUT_PATH.value
+                elif message:
+                    row["error_code"] = classify_exception(RuntimeError(message)).value
+                else:
+                    row["error_code"] = ErrorCode.UNKNOWN.value
+    row["url"] = entry.get("url")
+    row["domain"] = entry.get("domain")
+    ok = row.get("category") is not None and not row.get("error")
+    row["status"] = Status.OK.value if ok else Status.FAILED.value
+    if ok:
+        row["error_code"] = None
+    # Derived from the final code, never carried over from a classifier's guess.
+    row.pop("retryable", None)
+    annotate(row)
+    return _complete_row(row, entry)
 
 
 # Convenience functions for quick access
