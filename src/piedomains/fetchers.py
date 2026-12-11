@@ -32,7 +32,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
 
 from .blocking import detect_block, is_thin
 from .config import get_config
-from .content_validation import ContentValidator
+from .content_validation import response_refusal, url_refusal
 from .outcomes import ErrorCode
 from .piedomains_logging import get_logger
 from .urls import domain_of, host_key, page_url
@@ -88,9 +88,8 @@ class BaseFetcher:
     max_parallel: int
 
     def __init__(self):
-        """Initialize fetcher with content validator."""
+        """Initialize fetcher with the current settings."""
         self.config = get_config()
-        self.validator = ContentValidator(self.config)
 
     def _proxy_kwargs(self) -> dict:
         """Proxy settings for a browser context, if one is configured.
@@ -130,75 +129,6 @@ class BaseFetcher:
             # blocking and the address guard (netsafety.py lists this gap).
             "service_workers": "block",
         }
-
-    def _validate_url_security(
-        self,
-        url: str,
-        *,
-        force_fetch: bool = False,
-        allow_content_types: list[str] | None = None,
-        ignore_extensions: bool = False,
-    ) -> tuple[bool, str]:
-        """Validate URL security before fetching content.
-
-        Args:
-            url: URL to validate.
-            force_fetch: Skip content-safety validation.
-            allow_content_types: Override the allowed content types.
-            ignore_extensions: Skip file-extension validation.
-
-        Returns:
-            tuple: (is_safe, error_message_or_warnings)
-        """
-        try:
-            validation_result = self.validator.validate_url(
-                url,
-                force_fetch=force_fetch,
-                allow_content_types=allow_content_types,
-                ignore_extensions=ignore_extensions,
-            )
-
-            if not validation_result.is_safe:
-                logger.warning(
-                    f"Security validation failed for {url}: {validation_result.error_message}"
-                )
-                return False, validation_result.error_message
-
-            if validation_result.warnings:
-                warning_msg = "; ".join(validation_result.warnings)
-                logger.info(f"Security warnings for {url}: {warning_msg}")
-
-            if validation_result.sandbox_recommended:
-                sandbox_cmd = self.validator.get_sandbox_command(url)
-                logger.warning(
-                    f"Sandbox execution recommended for {url}: {sandbox_cmd}"
-                )
-
-            return True, (
-                "; ".join(validation_result.warnings)
-                if validation_result.warnings
-                else ""
-            )
-
-        except Exception as e:
-            error_msg = f"Security validation error: {e}"
-            logger.error(f"Validation error for {url}: {error_msg}")
-            return False, error_msg
-
-    def _validate_url_offline(self, url: str) -> tuple[bool, str]:
-        """Validate a URL without contacting the host.
-
-        Args:
-            url: URL to validate.
-
-        Returns:
-            tuple: ``(is_safe, error_message)``.
-        """
-        try:
-            result = self.validator.validate_url_offline(url)
-        except Exception as e:  # same posture as _validate_url_security
-            return False, f"Security validation error: {e}"
-        return result.is_safe, result.error_message
 
     async def fetch_single(
         self, url: str, screenshot_path: str | None = None
@@ -326,6 +256,7 @@ class BaseFetcher:
                 RobotsCache(
                     user_agent=config.get("user_agent", "piedomains"),
                     timeout=float(config.get("http_timeout", 10)),
+                    proxy=str(config.get("proxy_server", "") or "").strip(),
                 ),
                 HostThrottle(
                     delay=float(config.get("crawl_delay", 1.0)),
@@ -646,7 +577,22 @@ class PlaywrightFetcher(BaseFetcher):
             # 500 arrives simultaneously.
             await self._be_polite(url)
             async with self._politeness()[1].limit():
-                await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
+                response = await page.goto(
+                    url, wait_until="domcontentloaded", timeout=timeout
+                )
+            refused = response and response_refusal(response.headers, self.config)
+            if refused:
+                code, result.error = refused
+                result.error_code = code.value
+                logger.warning(
+                    f"{url}: {result.error}",
+                    extra={
+                        "domain": domain_of(url),
+                        "stage": "fetch",
+                        "error_code": code.value,
+                    },
+                )
+                return result
             settle = self.config.get("settle_ms", 1500)
             quiet = self.config.get("network_quiet_ms", 3000)
             await page.wait_for_timeout(settle)
@@ -789,16 +735,11 @@ class PlaywrightFetcher(BaseFetcher):
         """Fetch content from a single URL."""
         url = page_url(url)
 
-        # The order of these four is load-bearing, cheapest and most-refusing first.
-        #
-        # 1. the address check, which only resolves;
-        # 2. offline URL validation, which touches nothing;
-        # 3. robots.txt, the one request a disallowed host still expects to serve;
-        # 4. the content preflight, which is a real request to the URL itself.
-        #
-        # 4 used to run before 3, so a host whose robots file disallowed `/` was sent a
-        # HEAD -- and possibly a ranged GET -- and only then reported `robots_blocked`.
-        # Honoring robots after making the request it forbids is not honoring robots.
+        # Cheapest and most-refusing first, and nothing reaches the host before
+        # robots.txt has allowed it: the address check only resolves, the URL check
+        # touches nothing, and robots.txt is the one request a disallowed host still
+        # expects. What the page turns out to be is checked from the browser's own
+        # response (content_validation.response_refusal), not by asking first.
         bad = await self._address_check(url)
         if bad is not None:
             refused = FetchResult(
@@ -811,13 +752,13 @@ class PlaywrightFetcher(BaseFetcher):
                 return await self._archive_fallback(refused, screenshot_path)
             return refused
 
-        is_safe, msg = self._validate_url_offline(url)
-        if not is_safe:
+        why = url_refusal(url, self.config)
+        if why:
             return FetchResult(
                 url=url,
                 success=False,
-                error=msg,
-                error_code=ErrorCode.INVALID_DOMAIN.value,
+                error=why,
+                error_code=ErrorCode.CONTENT_TYPE_REJECTED.value,
             )
 
         if not await self._robots_allow(url):
@@ -826,15 +767,6 @@ class PlaywrightFetcher(BaseFetcher):
                 success=False,
                 error="disallowed by robots.txt",
                 error_code=ErrorCode.ROBOTS_BLOCKED.value,
-            )
-
-        is_safe, msg = self._validate_url_security(url)
-        if not is_safe:
-            return FetchResult(
-                url=url,
-                success=False,
-                error=msg,
-                error_code=ErrorCode.INVALID_DOMAIN.value,
             )
 
         async with async_playwright() as p:
@@ -902,12 +834,15 @@ class PlaywrightFetcher(BaseFetcher):
                     unresolved.append((index, refused, shot))
                 continue
 
-            # Same order as fetch_single, and for the same reason: robots decides before
-            # the preflight in _validate_url_security issues a request to the URL.
-            is_safe, msg = self._validate_url_offline(normalized_url)
-            if not is_safe:
-                logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
+            why = url_refusal(normalized_url, self.config)
+            if why:
+                logger.warning(f"Skipping {normalized_url}: {why}")
+                slots[index] = FetchResult(
+                    url=normalized_url,
+                    success=False,
+                    error=why,
+                    error_code=ErrorCode.CONTENT_TYPE_REJECTED.value,
+                )
                 continue
 
             if not await self._robots_allow(normalized_url):
@@ -917,12 +852,6 @@ class PlaywrightFetcher(BaseFetcher):
                     error="disallowed by robots.txt",
                     error_code=ErrorCode.ROBOTS_BLOCKED.value,
                 )
-                continue
-
-            is_safe, msg = self._validate_url_security(normalized_url)
-            if not is_safe:
-                logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
                 continue
 
             to_fetch.append((index, normalized_url, shot))

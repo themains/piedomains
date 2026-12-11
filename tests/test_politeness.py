@@ -234,13 +234,12 @@ class _RobotsServer(BaseHTTPRequestHandler):
 
 
 class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
-    """A disallowed URL must never be requested -- not even by the content preflight.
+    """A disallowed URL must never be requested.
 
-    The preflight in ``_validate_url_security`` used to run first, so a host whose robots
-    file disallowed ``/`` was sent a HEAD, and possibly a ranged GET, before the fetcher
-    reported ``robots_blocked``. Asking robots for permission after taking the thing it
-    guards is not compliance, and only a server that records its requests can tell the
-    difference -- the return value was already correct.
+    A content preflight once ran first, so a host whose robots file disallowed ``/`` was
+    sent a HEAD before the fetcher reported ``robots_blocked``. Asking robots for
+    permission after taking the thing it guards is not compliance, and only a server
+    that records its requests can tell the difference.
     """
 
     def setUp(self):
@@ -278,3 +277,37 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Proxy(BaseHTTPRequestHandler):
+    """A forward proxy that records what it is asked for and answers itself."""
+
+    asked: ClassVar[list[str]] = []
+
+    def do_GET(self):
+        type(self).asked.append(self.path)
+        body = b"User-agent: *\nDisallow: /private\n"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+class TestRobotsGoesThroughTheProxy(unittest.TestCase):
+    """robots.txt is a request to the target host, so it takes the browser's proxy."""
+
+    def test_robots_is_asked_of_the_proxy(self):
+        _Proxy.asked = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Proxy)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        cache = RobotsCache(
+            user_agent="piedomains-test",
+            proxy=f"http://127.0.0.1:{server.server_address[1]}",
+        )
+        self.assertFalse(run(cache.allowed("http://site.example/private/x")))
+        self.assertEqual(_Proxy.asked, ["http://site.example/robots.txt"])

@@ -12,7 +12,7 @@ from piedomains.urls import domain_of, host_key, page_url
         ("HTTPS://A.Example:443/P?Q#F", "https://a.example/P?Q#F"),
         ("Http://a.example", "http://a.example/"),
         ("a.example?lang=en", "https://a.example/?lang=en"),
-        ("bücher.de/Straße", "https://xn--bcher-kva.de/Straße"),
+        ("bücher.example/Straße", "https://xn--bcher-kva.example/Straße"),
         # a single-label host; split so the link checker does not try to fetch it
         ("printer:8080/x", "https://" + "printer:8080/x"),
         ("user:pw@a.example/x", "https://user:pw@a.example/x"),
@@ -41,7 +41,7 @@ def test_page_url(given, url):
         ("https://example.com:443/", "example.com"),
         ("Example.COM", "example.com"),
         ("paper.example?lang=en", "paper.example"),
-        ("bücher.de", "xn--bcher-kva.de"),
+        ("bücher.example", "xn--bcher-kva.example"),
         ("user:pw@a.example/x", "a.example"),
         ("http://[::1]:8080/", "[::1]:8080"),
         ("just-text-no-domain", "just-text-no-domain"),
@@ -66,7 +66,7 @@ def test_one_site_has_one_url_and_different_pages_differ():
 
 
 def test_host_key():
-    assert host_key("Bücher.DE") == "xn--bcher-kva.de"
+    assert host_key("Bücher.EXAMPLE") == "xn--bcher-kva.example"
     assert host_key("::1") == "[::1]"
     assert host_key("10.0.0.5") == "10.0.0.5"
     with pytest.raises(ValueError, match="not a valid host name"):
@@ -87,12 +87,12 @@ def test_an_allowed_host_matches_however_it_was_spelled():
     from piedomains.fetchers import PlaywrightFetcher
 
     original = get_config().get("allow_hosts")
-    configure(allow_hosts=["Bücher.de", "::1"])
+    configure(allow_hosts=["Bücher.example", "::1"])
     try:
         guard = PlaywrightFetcher()._address_guard()
     finally:
         configure(allow_hosts=original)
-    assert {"xn--bcher-kva.de", "::1"} <= guard.allow_hosts
+    assert {"xn--bcher-kva.example", "::1"} <= guard.allow_hosts
 
 
 def test_the_archive_is_asked_for_the_url_as_typed():
