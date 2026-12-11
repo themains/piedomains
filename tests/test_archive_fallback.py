@@ -273,7 +273,9 @@ class TestArchiveUnreachable(unittest.TestCase):
 
         for error in (
             WaybackException("503 Server Error: Service Unavailable for url: x"),
-            MementoPlaybackError("503 error while loading memento at https://x"),
+            MementoPlaybackError(
+                "503 error while loading memento at https://example.org/"
+            ),
         ):
             with (
                 self.subTest(error=type(error).__name__),
