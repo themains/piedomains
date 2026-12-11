@@ -244,7 +244,7 @@ def safe_extract(
     # rest. A hand-written version here once compared paths as strings, which let
     # "../extract-evil/x" through, and never looked at hard links.
     validated_members = []
-    for member in members or tar.getmembers():
+    for member in tar.getmembers() if members is None else members:
         # data_filter would strip the leading slash and extract inside `path`; an
         # archive naming absolute paths is refused outright, as it always was.
         if os.path.isabs(member.name):

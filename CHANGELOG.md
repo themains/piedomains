@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Taking a screenshot no longer changes the page whose text is then read. Playwright
+  hid the text caret by leaving `style=""` on every input, textarea and editable
+  element, so CSS keyed on that attribute could hide the text (a regression in 0.16.0,
+  which moved the screenshot before the text read).
+- archive.org exhausting its retries (`WaybackRetryError`) is a retryable
+  `connection_error`, not `no_archive_snapshot`. A live timeout whose archive lookup
+  also timed out became a permanent `cannot_classify`; it stays a retryable `timeout`.
+  Other unexpected archive errors report `unknown` rather than claiming no capture.
+- An archived capture of a bot-challenge page is not classified as the site; it reports
+  `no_archive_snapshot`. A challenge page that
+  0.16.0 cached from the archive is still reused from the cache, and recollecting
+  with `use_cache=False` does not replace it, because the refused capture is not
+  written. Collect archive runs from 0.16.0 again into a fresh `cache_dir`.
+- archive.org answering 5xx is a retryable `connection_error`, from both the capture
+  search and playback.
+- Error codes ignore URLs and request paths in the message: a DNS failure for a URL
+  ending in `/certificate_verify_failed` was reported as a permanent `tls_error`. An
+  HTTP status is read from the exception's response, or from its number
+  (`status 503`), not from a URL in the message, and Chromium's `net::ERR_*` code
+  wins over anything in the failing URL.
+- Python `ssl` errors for a protocol or cipher mismatch (`NO_SHARED_CIPHER`,
+  `TLSV1_ALERT_PROTOCOL_VERSION`, `UNSUPPORTED_PROTOCOL`) are `tls_error`, not a
+  retryable `connection_error`, matching Chromium's equivalent.
+- `safe_extract(..., members=[])` extracts nothing; it extracted every member.
 - Combined classification answers pages that have a screenshot but no usable text, with
   the screenshot model's prediction. The fusion step checked the screenshot model's 39
   classes against the full 44-class order and refused, so these pages got no answer: 28

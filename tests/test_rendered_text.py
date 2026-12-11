@@ -127,3 +127,32 @@ def test_failed_screenshot_fails_the_fetch_and_keeps_text_and_title(tmp_path):
     assert result.error_code == "timeout"
     assert "lawn mowers" in result.text.lower()
     assert result.title == "Garden shop"
+
+
+@skip_if_no_browser()
+def test_a_screenshot_leaves_the_page_as_it_was(tmp_path):
+    """Hiding the caret for a screenshot left `style=""` on every input, textarea and
+    editable element. The text is read after the screenshot, so a page whose CSS
+    reacts to that attribute showed the text reader a different page."""
+    from playwright.async_api import async_playwright
+
+    page_html = (
+        "<html><body><input autofocus><textarea></textarea><p>text</p></body></html>"
+    )
+
+    async def go():
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                await page.set_content(page_html)
+                before = await page.evaluate("document.documentElement.outerHTML")
+                await PlaywrightFetcher()._capture_screenshot(
+                    page, str(tmp_path / "s.png")
+                )
+                return before, await page.evaluate("document.documentElement.outerHTML")
+            finally:
+                await browser.close()
+
+    before, after = asyncio.run(go())
+    assert after == before
