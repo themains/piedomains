@@ -158,6 +158,7 @@ class TestClassifyException(unittest.TestCase):
                 self.response = type("Response", (), {"status_code": code})()
 
         for code, expected in {
+            101: ErrorCode.HTTP_ERROR,
             302: ErrorCode.HTTP_ERROR,
             304: ErrorCode.HTTP_ERROR,
             403: ErrorCode.HTTP_ERROR,

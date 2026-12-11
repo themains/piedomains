@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also timed out became a permanent `cannot_classify`; it stays a retryable `timeout`.
   Other unexpected archive errors report `unknown` rather than claiming no capture.
 - An archived capture of a bot-challenge page is not classified as the site; it reports
-  `no_archive_snapshot`, as the same page fetched live does. A challenge page that
+  `no_archive_snapshot`. A challenge page that
   0.16.0 cached from the archive is still reused from the cache, and recollecting
   with `use_cache=False` does not replace it, because the refused capture is not
   written. Collect archive runs from 0.16.0 again into a fresh `cache_dir`.

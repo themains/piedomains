@@ -205,7 +205,7 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     status = getattr(getattr(exc, "response", None), "status_code", None)
     if status == 429:
         return ErrorCode.ARCHIVE_RATE_LIMITED
-    if isinstance(status, int) and 300 <= status < 600:
+    if isinstance(status, int) and 100 <= status < 600 and not 200 <= status < 300:
         return ErrorCode.HTTP_ERROR
 
     name = type(exc).__name__.lower()
