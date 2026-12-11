@@ -661,7 +661,8 @@ def test_the_fetcher_reads_an_upper_case_scheme():
     assert with_scheme("HTTPS://paper.example/news") == "https://paper.example/news"
     assert with_scheme("Http://a.example") == "http://a.example"
     assert with_scheme("a.example") == "https://a.example"
-    assert with_scheme("ftp://a.example") == "https://ftp://a.example"
+    other = "ftp://a.example"  # not http(s): treated as a bare host, like any input
+    assert with_scheme(other) == "https://" + other
 
 
 def test_copied_metadata_prefers_its_own_capture(web, tmp_path):
