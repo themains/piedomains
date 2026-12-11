@@ -61,6 +61,9 @@ PAGES = {
         "ts": "20100101041727",
     },
     "boom.example": {"text": _words("boom")},  # the text model raises
+    # Two pages of one site, with different content.
+    "site.example/news": {"text": _words("news")},
+    "site.example/shop?page=2": {"text": _words("shopping")},
 }
 
 
@@ -93,14 +96,12 @@ class FakeFetcher:
         self.calls += 1
         return _fetch(url, Path(image_path))
 
-    async def fetch_batch(self, urls, cache_dir):
+    async def fetch_batch(self, urls, screenshot_paths):
         self.calls += len(urls)
-        out = []
-        for u in urls:
-            full = u if "://" in u else f"https://{u}"
-            name = full.split("://", 1)[-1]
-            out.append(_fetch(full, Path(cache_dir) / "images" / f"{name}.png"))
-        return out
+        return [
+            _fetch(u if "://" in u else f"https://{u}", Path(p))
+            for u, p in zip(urls, screenshot_paths, strict=True)
+        ]
 
 
 class _Encoded(dict):
@@ -177,7 +178,7 @@ def _check(run: dict, requested: list[str]) -> list[dict]:
     return rows
 
 
-ALL = list(PAGES)
+ALL = [name for name in PAGES if "/" not in name]
 
 
 @pytest.mark.parametrize(
@@ -262,4 +263,16 @@ def test_collection_timestamps_parse(web):
 def test_fake_web_is_not_empty():
     """The parametrized checks must have rows to check."""
     assert len(ALL) >= 6
-    assert asyncio.run(FakeFetcher().fetch_batch([], "x")) == []
+    assert asyncio.run(FakeFetcher().fetch_batch([], [])) == []
+
+
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_two_pages_of_one_site_are_classified_separately(web, batch):
+    classifier, _ = web
+    pages = ["https://site.example/news", "https://site.example/shop?page=2"]
+    requested = pages + (ALL * 2 if batch else [])  # over the batch size of 10
+    for _ in range(2):  # cold, then from the cache
+        rows = {r["url"]: r for r in _check(classifier.classify(requested), requested)}
+        assert rows[pages[0]]["category"] == "news"
+        assert rows[pages[1]]["category"] == "shopping"
+        assert rows[pages[0]]["text_path"] != rows[pages[1]]["text_path"]

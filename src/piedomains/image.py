@@ -25,7 +25,6 @@ from typing import Any
 
 from .checkpoints import read_labels, read_temperature
 from .constants import classes
-from .content_processor import ContentProcessor
 from .images import resize_for_model
 from .labels import project, top_labels
 from .piedomains_logging import get_logger
@@ -74,7 +73,6 @@ class ImageClassifier:
         """
         self.cache_dir = Path(cache_dir or "cache")
         self.archive_date = archive_date
-        self.processor_cache = ContentProcessor(str(self.cache_dir), archive_date)
         self._model: Any = None
         self._processor: Any = None
         self._device: str = "cpu"

@@ -377,14 +377,15 @@ class TestResourceManagement(unittest.TestCase):
         new_cache_dir = os.path.join(self.temp_dir, "new_cache")
         DomainClassifier(cache_dir=new_cache_dir)
 
-        # The directory should be created when processors are initialized
-        from piedomains.content_processor import ContentProcessor
+        from piedomains.data_collector import DataCollector
 
-        processor = ContentProcessor(new_cache_dir)
-
-        # Check that directories exist
-        self.assertTrue(os.path.exists(processor.html_dir))
-        self.assertTrue(os.path.exists(processor.image_dir))
+        collector = DataCollector(cache_dir=new_cache_dir)
+        for directory in (
+            collector.html_dir,
+            collector.images_dir,
+            collector.pages_dir,
+        ):
+            self.assertTrue(directory.is_dir())
 
     @patch("piedomains.data_collector.DataCollector.collect")
     @patch("piedomains.text.TextClassifier.classify_from_data")

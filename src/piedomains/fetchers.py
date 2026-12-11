@@ -226,13 +226,15 @@ class BaseFetcher:
         raise NotImplementedError
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
         """Fetch several URLs concurrently.
 
         Args:
             urls: URLs to fetch.
-            cache_dir: Directory screenshots are written under.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
+                The caller owns the cache layout; a fetcher that named files itself
+                keyed them by domain, so two pages of one site overwrote each other.
 
         Returns:
             list[FetchResult]: One result per URL, in input order.
@@ -850,14 +852,23 @@ class PlaywrightFetcher(BaseFetcher):
         return await self._archive_fallback(result, screenshot_path)
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
-        """Fetch multiple URLs in parallel."""
+        """Fetch multiple URLs in parallel.
+
+        Args:
+            urls: URLs or bare domains to fetch.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
+
+        Returns:
+            list[FetchResult]: One result per URL.
+        """
         # Normalize and validate all URLs first
         validated_urls = []
         results = []
+        path_for: dict[str, str] = {}
 
-        for url in urls:
+        for url, shot in zip(urls, screenshot_paths, strict=True):
             # Normalize URL - add https:// if no protocol
             if not url.startswith(("http://", "https://")):
                 normalized_url = f"https://{url}"
@@ -906,6 +917,7 @@ class PlaywrightFetcher(BaseFetcher):
                 continue
 
             validated_urls.append(normalized_url)
+            path_for[normalized_url] = shot
 
         if not validated_urls:
             return results
@@ -936,16 +948,14 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Process URLs in parallel
             tasks = []
-            screenshot_paths = []
+            fetched_paths = []
             for i, url in enumerate(validated_urls):
                 context = contexts[i % len(contexts)]
                 page = await context.new_page()
                 await self._configure_page(page)
 
-                # Generate screenshot path
-                domain = self._parse_domain_name(url)
-                screenshot_path = f"{cache_dir}/images/{domain}.png"
-                screenshot_paths.append(screenshot_path)
+                screenshot_path = path_for[url]
+                fetched_paths.append(screenshot_path)
 
                 # Create task
                 task = self._extract_from_page(page, url, screenshot_path)
@@ -974,7 +984,7 @@ class PlaywrightFetcher(BaseFetcher):
                 await context.close()
             await browser.close()
 
-        results.extend(await self._recover_batch(fetched, screenshot_paths))
+        results.extend(await self._recover_batch(fetched, fetched_paths))
 
         logger.info(
             f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
@@ -1361,30 +1371,27 @@ class ArchiveFetcher(BaseFetcher):
         return result
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
         """Fetch several archived pages, bounded by ``max_parallel``.
 
         Args:
             urls: URLs or bare domains to fetch.
-            cache_dir: Directory screenshots are written under.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
 
         Returns:
             list[FetchResult]: One result per URL, in input order.
         """
         semaphore = asyncio.Semaphore(self.max_parallel)
-        image_dir = Path(cache_dir) / "images"
 
-        async def one(url: str) -> FetchResult:
+        async def one(url: str, shot: str) -> FetchResult:
             async with semaphore:
-                domain = self._parse_domain_name(url)
-                # Suffix with the requested date so snapshots of the same domain
-                # at different dates do not overwrite one another. Must stay in
-                # step with DataCollector._cache_stem.
-                stem = f"{domain}@{self.target_date}"
-                return await self.fetch_single(url, str(image_dir / f"{stem}.png"))
+                return await self.fetch_single(url, shot)
 
-        results = await asyncio.gather(*(one(u) for u in urls), return_exceptions=True)
+        results = await asyncio.gather(
+            *(one(u, p) for u, p in zip(urls, screenshot_paths, strict=True)),
+            return_exceptions=True,
+        )
         final: list[FetchResult] = []
         for url, item in zip(urls, results, strict=True):
             if isinstance(item, BaseException):

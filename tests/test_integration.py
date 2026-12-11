@@ -10,13 +10,11 @@ mocking for CI environments.
 
 import os
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from piedomains import DomainClassifier
-from piedomains.content_processor import ContentProcessor
 from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
 from piedomains.piedomains_logging import configure_logging, get_logger
 from piedomains.utils import is_within_directory
@@ -41,36 +39,6 @@ class TestInfrastructureIntegration:
         assert isinstance(archive_fetcher, ArchiveFetcher)
         assert archive_fetcher.target_date == "20200101"
 
-    @patch("piedomains.fetchers.PlaywrightFetcher.fetch_both")
-    def test_content_processor_with_mocked_requests(self, mock_fetch):
-        """Test content processor with mocked HTTP requests."""
-        # Mock the fetch_both response to return a FetchResult
-        from piedomains.fetchers import FetchResult
-
-        mock_result = FetchResult(
-            url="example.com",
-            success=True,
-            html="<html><body><h1>Test Content</h1><p>Sample text for testing.</p></body></html>",
-            text="Test Content Sample text for testing.",
-            screenshot_path="/tmp/example.com.png",
-            error=None,
-        )
-        mock_fetch.return_value = mock_result
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test HTML extraction
-            html_content, errors = processor.extract_html_content(["example.com"])
-
-            assert "example.com" in html_content
-            assert "Test Content" in html_content["example.com"]
-            assert len(errors) == 0
-
-            # Verify caching works
-            cache_file = Path(temp_dir) / "html" / "example.com.html"
-            assert cache_file.exists()
-
     @skip_if_no_browser()
     @patch("piedomains.fetchers.PlaywrightFetcher.fetch_screenshot")
     def test_screenshot_with_mocked_playwright(self, mock_screenshot):
@@ -90,19 +58,6 @@ class TestInfrastructureIntegration:
             assert success is True
             assert error == ""
             mock_screenshot.assert_called_once_with("https://example.com", output_path)
-
-    def test_error_handling_integration(self):
-        """Test error handling across integrated components."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test with invalid domain
-            html_content, errors = processor.extract_html_content(
-                ["invalid-domain-12345.com"]
-            )
-
-            assert "invalid-domain-12345.com" in errors
-            assert len(html_content) == 0
 
 
 class TestArchiveOrgIntegration:

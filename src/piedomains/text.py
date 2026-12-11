@@ -10,7 +10,6 @@ from .blocking import is_thin
 from .checkpoints import eager_config, read_labels, read_temperature
 from .config import get_config
 from .constants import classes
-from .content_processor import ContentProcessor
 from .labels import project, top_labels
 from .outcomes import ErrorCode, Stage
 from .piedomains_logging import get_logger
@@ -73,7 +72,6 @@ class TextClassifier:
         """
         self.cache_dir = Path(cache_dir or "cache")
         self.archive_date = archive_date
-        self.processor = ContentProcessor(str(self.cache_dir), archive_date)
         self._model: Any = None
         self._tokenizer: Any = None
         self._device: str = "cpu"

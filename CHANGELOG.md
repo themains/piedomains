@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `classify_domains(method="combined")` and the CLI's `--method combined` use
   screenshots. They called the text-only path.
 - Batch collection returns bare-domain inputs as given, not as `https://` URLs.
+- Two pages of one site are fetched, cached and classified separately. The cache was
+  keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
+  and one prediction. A page other than the site root is now keyed by its path and
+  query too. `fetch_batch` takes the screenshot path for each URL from the caller
+  instead of naming files itself.
+
+### Removed
+
+- `ContentProcessor`, a second content cache keyed by domain. The text and image
+  classifiers built one and never used it.
 - Combined classification answers pages that have a screenshot but no usable text, with
   the screenshot model's prediction. The fusion step checked the screenshot model's 39
   classes against the full 44-class order and refused, so these pages got no answer: 28

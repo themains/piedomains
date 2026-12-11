@@ -5,10 +5,12 @@ This module provides clean separation between data fetching and classification,
 enabling reusability, transparency, and reproducibility.
 """
 
+import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .config import get_config
 from .fetchers import FetchResult, get_fetcher
@@ -146,32 +148,39 @@ class DataCollector:
         logger.info(f"Data collection complete: {metadata['summary']}")
         return metadata
 
-    def _cache_stem(self, domain_name: str) -> str:
-        """Build the cache filename stem for a domain.
+    def _cache_stem(self, url: str) -> str:
+        """Build the cache filename stem for an input.
 
-        The archive date is part of the key: without it a live fetch and a 2010
-        snapshot of the same domain overwrite each other silently.
+        A page other than the site root gets its own key, made from a hash of its path
+        and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
+        shared one set of files and one prediction. The archive date is part of the
+        key too, or a live fetch and a 2010 snapshot overwrite each other.
 
         Args:
-            domain_name: Parsed domain name.
+            url: A domain or URL, as the caller gave it.
 
         Returns:
-            str: Filename stem, unique per (domain, archive_date).
+            str: Filename stem, unique per (page, archive_date).
         """
+        stem = self._parse_domain_name(url)
+        parts = urlsplit(_with_scheme(url))
+        page = parts.path.rstrip("/") + (f"?{parts.query}" if parts.query else "")
+        if page:
+            stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
         if self.archive_date:
-            return f"{domain_name}@{self.archive_date}"
-        return domain_name
+            stem += f"@{self.archive_date}"
+        return stem
 
-    def _paths(self, domain_name: str) -> tuple[Path, Path, Path]:
-        """Cache files for a domain: HTML, screenshot, and the record of the fetch.
+    def _paths(self, url: str) -> tuple[Path, Path, Path]:
+        """Cache files for an input: HTML, screenshot, and the record of the fetch.
 
         Args:
-            domain_name: Parsed domain name.
+            url: A domain or URL, as the caller gave it.
 
         Returns:
             tuple[Path, Path, Path]: HTML file, screenshot file, fetch record.
         """
-        stem = self._cache_stem(domain_name)
+        stem = self._cache_stem(url)
         return (
             self.html_dir / f"{stem}.html",
             self.images_dir / f"{stem}.png",
@@ -193,7 +202,7 @@ class DataCollector:
         Returns:
             dict | None: The entry, or ``None`` on a cache miss.
         """
-        html_file, image_file, record = self._paths(domain_name)
+        html_file, image_file, record = self._paths(url)
         if not (html_file.exists() and image_file.exists() and record.exists()):
             return None
         saved = json.loads(record.read_text(encoding="utf-8"))
@@ -253,7 +262,7 @@ class DataCollector:
                 url, domain_name, result.error, result.error_code
             )
 
-        html_file, image_file, record = self._paths(domain_name)
+        html_file, image_file, record = self._paths(url)
         # A refresh that yields less than the cached copy must not leave the old files
         # behind, or the next cache hit resurrects them.
         if result.html:
@@ -307,7 +316,7 @@ class DataCollector:
         if use_cache and (cached := self._cached_entry(domain, domain_name)):
             return cached
 
-        _, image_file, _ = self._paths(domain_name)
+        _, image_file, _ = self._paths(domain)
         try:
             result = self.fetcher.fetch_both(_with_scheme(domain), str(image_file))
         except Exception as e:
@@ -437,7 +446,10 @@ class DataCollector:
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
-                    self.fetcher.fetch_batch(list(by_fetched_url), str(self.cache_dir))
+                    self.fetcher.fetch_batch(
+                        list(by_fetched_url),
+                        [str(self._paths(d)[1]) for d in by_fetched_url.values()],
+                    )
                 )
             finally:
                 loop.close()
