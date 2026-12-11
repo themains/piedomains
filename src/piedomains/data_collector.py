@@ -589,11 +589,13 @@ class DataCollector:
     def _locate_files(self, collection: dict) -> None:
         """Make a loaded collection's file paths absolute, wherever the files now are.
 
-        Paths are recorded relative to the cache directory, which may have moved
-        (the whole cache copied elsewhere) or stayed put (only the metadata copied).
-        Each file is looked for under this collector's directory, then under the
-        recorded one, file by file, so one missing file fails only its own row.
-        A file found in neither place points at this collector's directory.
+        Paths are recorded relative to the cache directory, which may have stayed put
+        (only the metadata copied) or moved (the whole cache copied elsewhere). Each
+        file is looked for under the recorded directory first, since that is the
+        capture the metadata describes (a relative record is read from the working
+        directory, as it was written), then under this collector's, file by file, so
+        one missing file fails only its own row. A file found in neither place
+        points at this collector's directory.
         ``config.cache_dir`` names the one directory the files were found in, or this
         collector's when they are split or missing.
 
@@ -603,9 +605,8 @@ class DataCollector:
         here = self.cache_dir.resolve()
         config = collection.setdefault("config", {})
         recorded = config.get("cache_dir")
-        roots = [here]
-        if recorded and Path(recorded).is_absolute():
-            roots.append(Path(recorded))
+        roots = [Path(recorded).resolve()] if recorded else []
+        roots.append(here)
         used = set()
         for entry in collection.get("domains", []):
             for key in ("text_path", "image_path"):
