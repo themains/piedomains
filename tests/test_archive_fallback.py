@@ -249,6 +249,58 @@ class TestTerminalVersusRetryable(unittest.TestCase):
         self.assertIn(ErrorCode(out.error_code), RETRYABLE)
 
 
+class TestArchiveUnreachable(unittest.TestCase):
+    """archive.org not answering is not archive.org saying it has nothing."""
+
+    def _unreachable(self):
+        from requests.exceptions import ReadTimeout
+        from wayback.exceptions import WaybackRetryError
+
+        return patch.object(
+            ArchiveFetcher,
+            "_fetch_html",
+            side_effect=WaybackRetryError(3, 10, ReadTimeout("archive read timed out")),
+        )
+
+    def test_exhausted_retries_are_a_retryable_connection_error(self):
+        with self._unreachable():
+            out = run(ArchiveFetcher("20260101").fetch_single("etsy.com"))
+        self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
+        self.assertIn(ErrorCode(out.error_code), RETRYABLE)
+
+    def test_a_live_timeout_stays_a_timeout(self):
+        """Before, this became a permanent cannot_classify."""
+        live = FetchResult(
+            url="https://etsy.com/",
+            success=False,
+            error="Page.goto: Timeout 30000ms exceeded",
+            error_code=ErrorCode.TIMEOUT.value,
+        )
+        with self._unreachable():
+            out = run(PlaywrightFetcher()._archive_fallback(live))
+        self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
+
+
+class TestArchivedChallengePage(unittest.TestCase):
+    """archive.org sometimes captured the bot wall instead of the site."""
+
+    def test_an_archived_challenge_is_not_content(self):
+        challenge = (
+            "<html><head><title>Just a moment...</title></head><body><p>"
+            + "Checking your browser before accessing the site, please wait. " * 5
+            + "</p><script>window._cf_chl_opt={cvId:'3'}</script></body></html>"
+        )
+        fetcher = ArchiveFetcher("20260726")
+        capture = record(datetime(2026, 7, 25, tzinfo=UTC))
+        with patch.object(
+            fetcher, "_fetch_html", return_value=(capture, challenge, "")
+        ):
+            out = run(fetcher.fetch_single("etsy.com"))
+        self.assertFalse(out.success)
+        self.assertEqual(out.error_code, ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
+        self.assertIn("cloudflare", out.error)
+
+
 class TestStalenessBound(unittest.TestCase):
     """How old a capture may be and still stand in for the live page."""
 

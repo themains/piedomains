@@ -18,6 +18,7 @@ Example:
 
 from __future__ import annotations
 
+import re
 import socket
 import ssl
 from datetime import UTC, datetime
@@ -119,7 +120,17 @@ _TLS_MARKERS: tuple[str, ...] = (
     "net::err_ssl_version_or_cipher_mismatch",
     "net::err_ssl_unrecognized_name_alert",
     "net::err_bad_ssl_client_auth_cert",
+    # The client and server share no protocol version or cipher. Python's ssl names
+    # these by OpenSSL reason; Chromium's equivalent is the version_or_cipher marker.
+    "no_shared_cipher",
+    "tlsv1_alert_protocol_version",
+    "unsupported_protocol",
+    "no_protocols_available",
 )
+
+#: URLs in an error message. A path that spells an error name
+#: (`/docs/certificate_verify_failed`) must not decide the code.
+_URL = re.compile(r"\b(?:https?|wss?)://\S+")
 
 #: TLS failures that are often transient (a reset or a middlebox mid-handshake),
 #: kept retryable rather than frozen into a permanent verdict.
@@ -185,7 +196,7 @@ def classify_exception(exc: BaseException) -> ErrorCode:
         return ErrorCode.MISSING_INPUT_PATH
 
     name = type(exc).__name__.lower()
-    text = f"{name} {exc}".lower()
+    text = _URL.sub(" ", f"{name} {exc}".lower())
 
     # Checked before the generic text rules: requests reports a certificate
     # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which

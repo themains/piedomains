@@ -114,6 +114,26 @@ class TestClassifyException(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(classify_exception(RuntimeError(message)), expected)
 
+    def test_the_url_in_a_message_is_not_read_as_the_error(self):
+        """A DNS failure for a URL whose path spells a TLS error is still DNS."""
+        message = (
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at "
+            "https://example.test/docs/certificate_verify_failed"
+        )
+        self.assertEqual(classify_exception(RuntimeError(message)), ErrorCode.DNS_ERROR)
+
+    def test_protocol_and_cipher_mismatches_are_tls_errors(self):
+        """The server and client share no protocol or cipher: retrying cannot help."""
+        for reason in (
+            "[SSL: NO_SHARED_CIPHER] no shared cipher (_ssl.c:1006)",
+            "[SSL: TLSV1_ALERT_PROTOCOL_VERSION] tlsv1 alert protocol version",
+            "[SSL: UNSUPPORTED_PROTOCOL] unsupported protocol (_ssl.c:1006)",
+        ):
+            with self.subTest(reason=reason):
+                code = classify_exception(ssl.SSLError(1, reason))
+                self.assertEqual(code, ErrorCode.TLS_ERROR)
+                self.assertNotIn(code, RETRYABLE)
+
     def test_tls_failures_are_not_retryable(self):
         self.assertNotIn(ErrorCode.TLS_ERROR, RETRYABLE)
 
