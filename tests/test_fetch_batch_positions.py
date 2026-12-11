@@ -73,10 +73,12 @@ def test_two_spellings_of_one_page_each_get_their_own_screenshot(tmp_path):
 
 
 def test_results_come_back_in_input_order_when_one_is_refused(tmp_path):
+    from piedomains.urls import page_url
+
     urls = ["https://ok.example", "https://refused.example", "https://also.example"]
     paths = [tmp_path / f"{i}.png" for i in range(3)]
-    results = _run(urls, paths, refused={"https://refused.example"})
-    assert [r.url for r in results] == urls
+    results = _run(urls, paths, refused={page_url("https://refused.example")})
+    assert [r.url for r in results] == [page_url(u) for u in urls]
     assert [r.success for r in results] == [True, False, True]
 
 

@@ -14,8 +14,6 @@ from unittest.mock import patch
 import pytest
 
 from piedomains.api import DomainClassifier
-from piedomains.context_managers import ResourceManager
-from piedomains.http_client import PooledHTTPClient, http_client
 from tests.conftest import skip_in_ci
 
 
@@ -31,29 +29,6 @@ class TestCriticalIntegration(unittest.TestCase):
         """Clean up temporary files."""
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
-
-    def test_http_client_connection_pooling(self):
-        """Test HTTP client connection pooling and session reuse."""
-        with http_client() as client:
-            self.assertIsInstance(client, PooledHTTPClient)
-
-            # Test session reuse
-            session1 = client.session
-            session2 = client.session
-            self.assertIs(session1, session2, "Session should be reused")
-
-            # Test session has proper configuration
-            adapter = session1.get_adapter("http://")
-            self.assertEqual(adapter.config["pool_connections"], 10)
-            self.assertEqual(adapter.config["pool_maxsize"], 20)
-
-    def test_resource_manager_cleanup(self):
-        """Test comprehensive resource cleanup."""
-        with ResourceManager() as rm:
-            # Test that context manager works
-            self.assertEqual(len(rm._drivers), 0)
-            self.assertEqual(len(rm._temp_files), 0)
-            self.assertEqual(len(rm._temp_dirs), 0)
 
     @patch("piedomains.api.DomainClassifier.collect_content")
     @patch("piedomains.text.TextClassifier.classify_from_data")

@@ -7,46 +7,18 @@ enabling reusability, transparency, and reproducibility.
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 from .config import get_config
-from .fetchers import FetchResult, get_fetcher, with_scheme
+from .fetchers import FetchResult, get_fetcher
 from .piedomains_logging import get_logger
+from .urls import domain_of, page_url
 
+_SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
 logger = get_logger()
-
-
-def _page(text: str) -> str:
-    """The page an input names, as one string: used to dedupe and to name cache files.
-
-    Scheme, path, query and fragment all count: `http` and `https`, `/catalog` and
-    `/catalog/`, and `/#/news` and `/#/shop` (client-side routes) can each be
-    different pages. Spellings of the same page agree: `a.com`, `https://a.com`
-    and `https://A.com/` are one page.
-
-    Args:
-        text: A domain or URL, as the caller gave it.
-
-    Returns:
-        str: The page's identity.
-    """
-    try:
-        parts = urlsplit(with_scheme(text))
-        return urlunsplit(
-            (
-                parts.scheme.lower(),
-                parts.netloc.lower(),
-                parts.path or "/",
-                parts.query,
-                parts.fragment,
-            )
-        )
-    except ValueError:
-        # Unparseable (a truncated IPv6 literal): its own page; the fetch reports it.
-        return text
 
 
 class DataCollector:
@@ -144,10 +116,10 @@ class DataCollector:
         # "https://a.com" are one page), then one entry per input, in input order.
         by_page: dict[str, dict] = {}
         for domain in domains:
-            page = _page(domain)
+            page = page_url(domain)
             if page not in by_page:
                 by_page[page] = self._collect_single_domain(domain, use_cache)
-        collected_domains = [{**by_page[_page(d)], "url": d} for d in domains]
+        collected_domains = [{**by_page[page_url(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -193,9 +165,12 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        # Hosts are case-insensitive; `NEWS.example` and `news.example` are one site.
-        stem = self._parse_domain_name(url).lower()
-        page = _page(url)
+        stem = domain_of(url)
+        page = page_url(url)
+        # An input that names no valid host comes back as typed, and may hold path
+        # separators (`./foo/bar`): it gets a name that is only a hash.
+        if not _SAFE_STEM.fullmatch(stem):
+            return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
         # The site root over https keeps the bare stem; any other page gets a hash of
         # its full identity, so pages that differ only by scheme, a trailing slash or
         # a fragment route never share files.
@@ -393,7 +368,7 @@ class DataCollector:
         Returns:
             Dictionary with domain collection results
         """
-        domain_name = self._parse_domain_name(domain)
+        domain_name = domain_of(domain)
         if use_cache and (cached := self._cached_entry(domain, domain_name)):
             return cached
         if failure := self._invalidate(domain, domain_name):
@@ -401,7 +376,7 @@ class DataCollector:
 
         _, image_file, _ = self._paths(domain)
         try:
-            result = self.fetcher.fetch_both(with_scheme(domain), str(image_file))
+            result = self.fetcher.fetch_both(page_url(domain), str(image_file))
         except Exception as e:
             logger.error(f"Exception during data collection for {domain}: {e}")
             return self._failure_entry(domain, domain_name, str(e))
@@ -446,7 +421,7 @@ class DataCollector:
         # then give every input its page's entry.
         first: dict[str, str] = {}
         for domain in domains:
-            first.setdefault(_page(domain), domain)
+            first.setdefault(page_url(domain), domain)
         unique = list(first.values())
         all_results = []
 
@@ -466,13 +441,13 @@ class DataCollector:
                     all_results.append(
                         self._failure_entry(
                             domain,
-                            self._parse_domain_name(domain),
+                            domain_of(domain),
                             f"Batch processing failed: {e}",
                         )
                     )
 
-        by_page = {_page(e["url"]): e for e in all_results}
-        all_results = [{**by_page[_page(d)], "url": d} for d in domains]
+        by_page = {page_url(e["url"]): e for e in all_results}
+        all_results = [{**by_page[page_url(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -523,10 +498,10 @@ class DataCollector:
         by_page: dict[str, dict] = {}
         first_input: dict[str, str] = {}
         for domain in domains:
-            page = _page(domain)
+            page = page_url(domain)
             if page in by_page or page in first_input:
                 continue
-            name = self._parse_domain_name(domain)
+            name = domain_of(domain)
             if use_cache and (cached := self._cached_entry(domain, name)):
                 by_page[page] = cached
             elif failure := self._invalidate(domain, name):
@@ -541,7 +516,7 @@ class DataCollector:
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
-                        [with_scheme(first_input[p]) for p in pages],
+                        [page_url(first_input[p]) for p in pages],
                         [str(self._paths(first_input[p])[1]) for p in pages],
                     )
                 )
@@ -556,11 +531,11 @@ class DataCollector:
                     Path(result.screenshot_path) if result.screenshot_path else None
                 )
                 by_page[page] = self._entry_from_result(
-                    domain, self._parse_domain_name(domain), result, written
+                    domain, domain_of(domain), result, written
                 )
 
         # One entry per input occurrence, in input order, each its own dict.
-        return [{**by_page[_page(d)], "url": d} for d in domains]
+        return [{**by_page[page_url(d)], "url": d} for d in domains]
 
     def load_collection(self, collection_id: str) -> dict:
         """Load previously saved collection metadata.
@@ -646,9 +621,3 @@ class DataCollector:
                 logger.warning(f"Failed to load collection {metadata_file}: {e}")
 
         return sorted(collections, key=lambda x: x["timestamp"], reverse=True)
-
-    def _parse_domain_name(self, url_or_domain: str) -> str:
-        """Extract clean domain name from URL or domain string."""
-        from .piedomain import Piedomain
-
-        return Piedomain.parse_url_to_domain(url_or_domain)

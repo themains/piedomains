@@ -120,8 +120,6 @@ def mock_fetcher():
 
     fetcher.fetch_single.return_value = mock_result
     fetcher.fetch_batch.return_value = [mock_result]
-    fetcher.fetch_html.return_value = (True, mock_result.html, None)
-    fetcher.fetch_screenshot.return_value = (True, None)
 
     return fetcher
 

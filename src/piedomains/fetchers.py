@@ -35,6 +35,7 @@ from .config import get_config
 from .content_validation import ContentValidator
 from .outcomes import ErrorCode
 from .piedomains_logging import get_logger
+from .urls import domain_of, host_key, page_url
 
 logger = get_logger()
 
@@ -53,23 +54,6 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
         ErrorCode.TLS_ERROR.value,
     }
 )
-
-
-def with_scheme(url: str) -> str:
-    """The URL to fetch for a domain or URL input.
-
-    Schemes are case-insensitive: `HTTPS://a.com` is a URL, not a host named `HTTPS:`.
-
-    Args:
-        url: A domain or URL, as the caller gave it.
-
-    Returns:
-        str: An http(s) URL with a lower-case scheme.
-    """
-    scheme, sep, rest = url.partition("://")
-    if sep and scheme.lower() in ("http", "https"):
-        return f"{scheme.lower()}://{rest}"
-    return f"https://{url}"
 
 
 @dataclass
@@ -216,20 +200,6 @@ class BaseFetcher:
             return False, f"Security validation error: {e}"
         return result.is_safe, result.error_message
 
-    def _parse_domain_name(self, url_or_domain: str) -> str:
-        """Extract clean domain name from URL or domain string.
-
-        Args:
-            url_or_domain: URL or domain name
-
-        Returns:
-            str: Clean domain name
-        """
-        # Import here to avoid circular imports
-        from .piedomain import Piedomain
-
-        return Piedomain.parse_url_to_domain(url_or_domain)
-
     async def fetch_single(
         self, url: str, screenshot_path: str | None = None
     ) -> FetchResult:
@@ -293,7 +263,7 @@ class BaseFetcher:
         if not self.config.get("archive_fallback", True):
             return result
 
-        domain = self._parse_domain_name(result.url)
+        domain = domain_of(result.url)
         max_age = self.config.get("archive_max_age_days", 365)
         fetcher = ArchiveFetcher(
             datetime.now(UTC).strftime("%Y%m%d"), max_parallel=1, max_age_days=max_age
@@ -378,8 +348,10 @@ class BaseFetcher:
 
             config = self.config
             self._address_guard_state = AddressGuard(
+                # Normalized like the hosts they are compared with, so `bücher.de`
+                # matches the punycode host a URL is fetched by.
                 allow_hosts=frozenset(
-                    h.strip().lower()
+                    host_key(h).strip("[]")
                     for h in config.get("allow_hosts", [])
                     if h.strip()
                 ),
@@ -464,7 +436,7 @@ class BaseFetcher:
         Returns:
             FetchResult: The fetch outcome.
         """
-        url = with_scheme(url)
+        url = page_url(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -639,7 +611,7 @@ class PlaywrightFetcher(BaseFetcher):
             logger.warning(
                 f"{url}: in-page text extraction failed ({e}); "
                 "extracting from the captured HTML",
-                extra={"domain": self._parse_domain_name(url), "stage": "fetch"},
+                extra={"domain": domain_of(url), "stage": "fetch"},
             )
             from .text_processor import TextProcessor
 
@@ -689,7 +661,7 @@ class PlaywrightFetcher(BaseFetcher):
             # finish; wait explicitly instead of going back to it.
             result.html = await self._content_after_navigation(page, timeout)
 
-            blocked = detect_block(result.html, domain=self._parse_domain_name(url))
+            blocked = detect_block(result.html, domain=domain_of(url))
             if blocked:
                 result.success = False
                 result.error = blocked.reason
@@ -697,7 +669,7 @@ class PlaywrightFetcher(BaseFetcher):
                 logger.warning(
                     f"{url}: {blocked.reason}",
                     extra={
-                        "domain": self._parse_domain_name(url),
+                        "domain": domain_of(url),
                         "stage": "fetch",
                         "error_code": "bot_blocked",
                         "vendor": blocked.vendor,
@@ -737,7 +709,7 @@ class PlaywrightFetcher(BaseFetcher):
                 logger.warning(
                     f"Screenshot failed for {url}, keeping the text: {e}",
                     extra={
-                        "domain": self._parse_domain_name(url),
+                        "domain": domain_of(url),
                         "stage": "fetch",
                         "error_code": classify_exception(e).value,
                     },
@@ -779,7 +751,7 @@ class PlaywrightFetcher(BaseFetcher):
                         else ""
                     ),
                     extra={
-                        "domain": self._parse_domain_name(url),
+                        "domain": domain_of(url),
                         "stage": "fetch",
                         "error_code": ErrorCode.THIN_CONTENT.value,
                     },
@@ -803,7 +775,7 @@ class PlaywrightFetcher(BaseFetcher):
             logger.error(
                 f"Failed to extract content from {url}: {e}",
                 extra={
-                    "domain": self._parse_domain_name(url),
+                    "domain": domain_of(url),
                     "stage": "fetch",
                     "error_code": result.error_code,
                 },
@@ -815,7 +787,7 @@ class PlaywrightFetcher(BaseFetcher):
         self, url: str, screenshot_path: str | None = None
     ) -> FetchResult:
         """Fetch content from a single URL."""
-        url = with_scheme(url)
+        url = page_url(url)
 
         # The order of these four is load-bearing, cheapest and most-refusing first.
         #
@@ -915,7 +887,7 @@ class PlaywrightFetcher(BaseFetcher):
         unresolved: list[tuple[int, FetchResult, str]] = []
 
         for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
-            normalized_url = with_scheme(url)
+            normalized_url = page_url(url)
 
             bad = await self._address_check(normalized_url)
             if bad is not None:
@@ -1082,43 +1054,6 @@ class PlaywrightFetcher(BaseFetcher):
         return fetched
 
     # Synchronous wrapper methods for compatibility
-    def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
-        """Sync wrapper for HTML fetching."""
-        url = with_scheme(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url))
-            return result.success, result.html, result.error
-        finally:
-            loop.close()
-
-    def fetch_content(self, url: str, **kwargs) -> FetchResult:
-        """Sync wrapper for content fetching (alias for fetch_single)."""
-        url = with_scheme(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url))
-            return result
-        finally:
-            loop.close()
-
-    def fetch_screenshot(
-        self, url: str, output_path: str, **kwargs
-    ) -> tuple[bool, str]:
-        """Sync wrapper for screenshot."""
-        url = with_scheme(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url, output_path))
-            return result.success, result.error
-        finally:
-            loop.close()
 
 
 # archive.org answering 5xx says it is struggling, not that it has no capture. The
@@ -1347,6 +1282,7 @@ class ArchiveFetcher(BaseFetcher):
         from .outcomes import ErrorCode
         from .text_processor import TextProcessor
 
+        url = page_url(url)
         result = FetchResult(url=url, success=False, source="archive")
         try:
             record, html, why = await asyncio.to_thread(self._fetch_html, url)
@@ -1394,7 +1330,7 @@ class ArchiveFetcher(BaseFetcher):
         # archive.org sometimes captured the bot wall rather than the site. The live
         # path checks for that; an archived copy of the same challenge was classified
         # as the site's content.
-        blocked = detect_block(html, domain=self._parse_domain_name(url))
+        blocked = detect_block(html, domain=domain_of(url))
         if blocked:
             result.success = False
             result.error = (
@@ -1489,19 +1425,6 @@ class ArchiveFetcher(BaseFetcher):
             else:
                 final.append(item)
         return final
-
-    def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
-        """Synchronously fetch archived HTML for one URL.
-
-        Args:
-            url: URL or bare domain to fetch.
-            **kwargs: Accepted for call-site compatibility; unused.
-
-        Returns:
-            tuple: ``(success, html, error)``.
-        """
-        result = self.fetch_both(url, "")
-        return result.success, result.html, result.error
 
 
 def get_fetcher(

@@ -52,14 +52,6 @@ piedomains.content\_validation module
    :show-inheritance:
    :undoc-members:
 
-piedomains.context\_managers module
------------------------------------
-
-.. automodule:: piedomains.context_managers
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 piedomains.data\_collector module
 ---------------------------------
 
@@ -76,14 +68,6 @@ piedomains.fetchers module
    :show-inheritance:
    :undoc-members:
 
-piedomains.http\_client module
-------------------------------
-
-.. automodule:: piedomains.http_client
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 piedomains.image module
 -----------------------
 
@@ -96,14 +80,6 @@ piedomains.llm\_classifier module
 ---------------------------------
 
 .. automodule:: piedomains.llm_classifier
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.piedomain module
----------------------------
-
-.. automodule:: piedomains.piedomain
    :members:
    :show-inheritance:
    :undoc-members:
@@ -128,14 +104,6 @@ piedomains.text module
 ----------------------
 
 .. automodule:: piedomains.text
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.utils module
------------------------
-
-.. automodule:: piedomains.utils
    :members:
    :show-inheritance:
    :undoc-members:

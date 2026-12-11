@@ -50,7 +50,7 @@ Flat modules under `src/piedomains/`. There is no `classifiers/` or
 | `text_processor.py` | The live HTML→text cleaner |
 | `outcomes.py` | `Stage`/`ErrorCode` taxonomy and run-report builder |
 | `llm_classifier.py`, `llm/` | litellm-based classification |
-| `piedomain.py` | **Legacy.** Only the static URL/domain validators are live |
+| `urls.py` | Input → URL and domain: scheme and host normalized (`idna`), the rest kept as typed |
 | `cli.py` | `classify_domains` console script |
 
 ### Return shape
