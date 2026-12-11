@@ -24,6 +24,8 @@ import os
 import sys
 from pathlib import Path
 
+_CONSOLE = "piedomains-console"
+
 # Default log formats
 DEFAULT_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 DETAILED_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(module)s:%(funcName)s:%(lineno)d - %(message)s"
@@ -223,8 +225,10 @@ def configure_logging(
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
 
-    # Console handler
-    console_handler = logging.StreamHandler(sys.stdout)
+    # Console handler. Logs go to stderr: stdout carries results, and the CLI's
+    # `--output json` was unparseable with log lines in front of it.
+    console_handler = logging.StreamHandler(sys.stderr)
+    console_handler.set_name(_CONSOLE)
     console_handler.setLevel(level)
     console_handler.setFormatter(console_formatter)
     console_handler.addFilter(_ContextFilter())
@@ -274,7 +278,7 @@ def set_level(level: str | int) -> None:
 
     logger = logging.getLogger("piedomains")
     for handler in logger.handlers:
-        if isinstance(handler, logging.StreamHandler) and handler.stream == sys.stdout:
+        if handler.get_name() == _CONSOLE:
             handler.setLevel(level)
             break
 
@@ -294,7 +298,7 @@ def get_effective_level() -> str:
     """
     logger = logging.getLogger("piedomains")
     for handler in logger.handlers:
-        if isinstance(handler, logging.StreamHandler) and handler.stream == sys.stdout:
+        if handler.get_name() == _CONSOLE:
             return logging.getLevelName(handler.level)
 
     return "INFO"  # Default fallback
