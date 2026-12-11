@@ -502,3 +502,38 @@ def test_a_hand_built_entry_named_by_domain_keeps_its_name(web, tmp_path):
         {**collection, "domains": [entry]}, method="text"
     )
     assert (rows[0]["url"], rows[0]["category"]) == ("news.example", "news")
+
+
+def test_a_collection_replays_from_another_working_directory(
+    web, tmp_path, monkeypatch
+):
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    monkeypatch.chdir(tmp_path / "a")
+    collection = DataCollector(cache_dir="captures").collect(["news.example"])
+    monkeypatch.chdir(tmp_path / "b")
+    for method in ("text", "combined"):
+        rows = classifier.classify_from_collection(collection, method=method)
+        assert rows[0]["category"] == "news", method
+
+
+def test_nothing_fetched_needs_no_model(web):
+    classifier, _ = web
+    with patch(
+        "piedomains.image.ImageClassifier.load_models",
+        side_effect=RuntimeError("checkpoint unavailable"),
+    ):
+        rows = _check(classifier.classify_by_images(["dead.example"]), ["dead.example"])
+    assert rows[0]["error_code"] == "dns_error"
+
+
+def test_host_case_does_not_change_the_cache_file(tmp_path):
+    from piedomains import DataCollector
+
+    collector = DataCollector(cache_dir=str(tmp_path))
+    assert collector._paths("news.example/markets") == collector._paths(
+        "https://NEWS.example/markets"
+    )

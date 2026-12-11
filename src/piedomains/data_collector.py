@@ -157,7 +157,9 @@ class DataCollector:
             "collection_id": collection_id,
             "timestamp": collection_start.isoformat(),
             "config": {
-                "cache_dir": str(self.cache_dir),
+                # Absolute: the paths below are relative to it, and a collection may be
+                # replayed from another working directory.
+                "cache_dir": str(self.cache_dir.resolve()),
                 "archive_date": self.archive_date,
                 "fetcher_type": "archive" if self.archive_date else "live",
                 "max_parallel": self.max_parallel,
@@ -194,12 +196,13 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        stem = self._parse_domain_name(url)
+        # Hosts are case-insensitive; `NEWS.example` and `news.example` are one site.
+        stem = self._parse_domain_name(url).lower()
         page = _page(url)
         # The site root over https keeps the bare stem; any other page gets a hash of
         # its full identity, so pages that differ only by scheme, a trailing slash or
         # a fragment route never share files.
-        if page != f"https://{stem.lower()}/":
+        if page != f"https://{stem}/":
             stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
         if self.archive_date:
             stem += f"@{self.archive_date}"
@@ -475,7 +478,9 @@ class DataCollector:
             "collection_id": collection_id,
             "timestamp": collection_start.isoformat(),
             "config": {
-                "cache_dir": str(self.cache_dir),
+                # Absolute: the paths below are relative to it, and a collection may be
+                # replayed from another working directory.
+                "cache_dir": str(self.cache_dir.resolve()),
                 "archive_date": self.archive_date,
                 "fetcher_type": "archive" if self.archive_date else "live",
                 "max_parallel": self.max_parallel,
