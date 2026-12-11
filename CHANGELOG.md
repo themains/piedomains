@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `classify_from_collection` reads a collection's files from the directory it was
+  collected into. The README's collect-then-classify example found no files,
+  because `DataCollector` saved to `data/` and the classifier looked in `cache/`.
 - `PIEDOMAINS_ALLOW_HOSTS` crashed `Config()` when set; it now takes a comma-separated
   list.
 - `PIEDOMAINS_LOG_LEVEL` sets the console log level. It was mapped to a setting
@@ -41,8 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A page named more than once in one call is fetched once, on every path; before,
   the single-page path fetched each occurrence and the batch path fetched once per
   chunk of 10.
-- `site.example/catalog` and `site.example/catalog/` are separate pages in the cache.
-  `paper.example?lang=en` parses to the domain `paper.example`.
+- Pages that differ by scheme, trailing slash or fragment route (`http://` and
+  `https://`, `/catalog` and `/catalog/`, `/#/news` and `/#/shop`) are separate pages,
+  in the cache and in a call; spellings of the site root are one page.
+  `paper.example?lang=en` parses to the domain `paper.example`, and an unparseable
+  input fails on its own instead of aborting the call.
 - `PlaywrightFetcher.fetch_batch` returns results in input order, as documented, and
   writes each input's screenshot to that input's path.
 - `classify_from_collection` returns one complete, annotated row per collected input,
@@ -59,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of naming files itself.
 - Console logs go to stderr. On stdout they came before the CLI's results, so
   `--output json` did not parse.
+
+### Changed
+
+- `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
+  `data/`.
 
 ### Removed
 - Thirteen settings nothing read, and their environment variables: `block_media`,

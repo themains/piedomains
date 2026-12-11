@@ -69,6 +69,12 @@ PAGES = {
     # A trailing slash names a different page.
     "site.example/catalog": {"text": _words("news")},
     "site.example/catalog/": {"text": _words("shopping")},
+    # Client-side routes: one HTML document, different pages.
+    "spa.example/#/news": {"text": _words("news")},
+    "spa.example/#/shop": {"text": _words("shopping")},
+    # The same host over http and https can serve different sites.
+    "plain.example": {"text": _words("news")},
+    "http://plain.example": {"text": _words("shopping")},
     # Two screenshot-only pages of one site that look different.
     "gallery.example/a": {"text": "hello there", "looks": "news"},
     "gallery.example/b": {"text": "hello there", "looks": "shopping"},
@@ -79,7 +85,8 @@ def _fetch(url: str, image_file: Path) -> FetchResult:
     name = url.split("://", 1)[-1]
     if name.endswith("/") and name.count("/") == 1:
         name = name[:-1]
-    spec = PAGES[name]
+    spec = PAGES.get(url.rstrip("/")) if url.startswith("http://") else None
+    spec = spec or PAGES[name]
     if "fail" in spec:
         return FetchResult(
             url=url, success=False, error="name not resolved", error_code=spec["fail"]
@@ -438,3 +445,62 @@ def test_a_refresh_with_less_content_drops_the_old_html(web, tmp_path):
         PAGES["news.example"] = full
     assert row["error_code"] == "thin_content"
     assert not list((tmp_path / "html").glob("news.example*")), "stale HTML kept"
+
+
+def test_a_collection_replays_from_wherever_it_was_saved(web, tmp_path):
+    """The README's collect-then-classify example, with the two in different places.
+
+    Paths in a collection are relative to the collector's cache_dir; replay resolved
+    them against the classifier's, and the two defaults differed (data/ and cache/),
+    so the documented example found no files.
+    """
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    collection = DataCollector(cache_dir=str(tmp_path / "elsewhere")).collect_batch(ALL)
+    rows = classifier.classify_from_collection(collection, method="text")
+    assert rows[ALL.index("news.example")]["category"] == "news"
+    combined = classifier.classify_from_collection(collection, method="combined")
+    assert combined[ALL.index("news.example")]["category"] == "news"
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        ["spa.example/#/news", "spa.example/#/shop"],
+        ["plain.example", "http://plain.example"],
+    ],
+)
+def test_pages_that_differ_by_fragment_or_scheme_stay_apart(web, pages):
+    classifier, _ = web
+    together = _check(classifier.classify(pages), pages)
+    assert [r["category"] for r in together] == ["news", "shopping"]
+    cached = _check(classifier.classify(pages), pages)
+    assert [r["category"] for r in cached] == ["news", "shopping"]
+
+
+def test_spellings_of_the_root_are_one_fetch(web):
+    classifier, fetcher = web
+    pages = ["news.example", "https://news.example/", "https://NEWS.example"]
+    calls = fetcher.calls
+    rows = _check(classifier.classify(pages, use_cache=False), pages)
+    assert fetcher.calls - calls == 1
+    assert {r["category"] for r in rows} == {"news"}
+
+
+def test_an_unparseable_input_fails_alone(web):
+    classifier, _ = web
+    with patch.dict(PAGES, {"[::1": {"fail": "invalid_url"}}):
+        pages = ["[::1", "news.example"]
+        rows = _check(classifier.classify(pages), pages)
+    assert [r["status"] for r in rows] == ["failed", "ok"]
+
+
+def test_a_hand_built_entry_named_by_domain_keeps_its_name(web, tmp_path):
+    classifier, _ = web
+    collection = classifier.collect_content(["news.example"])
+    entry = {k: v for k, v in collection["domains"][0].items() if k != "url"}
+    rows = classifier.classify_from_collection(
+        {**collection, "domains": [entry]}, method="text"
+    )
+    assert (rows[0]["url"], rows[0]["category"]) == ("news.example", "news")
