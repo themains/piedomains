@@ -31,8 +31,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.get("playwright_headless"), True)
         self.assertEqual(config.get("max_retries"), 3)
         self.assertEqual(config.get("retry_delay"), 1)
-        self.assertEqual(config.get("batch_size"), 50)
-        self.assertEqual(config.get("parallel_workers"), 4)
         self.assertEqual(config.get("max_parallel"), 4)
 
     def test_config_properties(self):
@@ -42,12 +40,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.http_timeout, 10)
         self.assertEqual(config.max_retries, 3)
         self.assertEqual(config.retry_delay, 1)
-        self.assertEqual(config.batch_size, 50)
-        self.assertEqual(config.parallel_workers, 4)
-        # Test property access that still exists
-        self.assertEqual(
-            config.webdriver_timeout, 30
-        )  # This should exist as legacy property
 
     def test_config_override(self):
         """Test configuration override with dictionary."""
@@ -100,7 +92,7 @@ class TestConfig(unittest.TestCase):
         {
             "PIEDOMAINS_HTTP_TIMEOUT": "25",
             "PIEDOMAINS_MAX_RETRIES": "5",
-            "PIEDOMAINS_BATCH_SIZE": "75",
+            "PIEDOMAINS_ALLOW_HOSTS": "intranet.example, 10.0.0.5",
             "PIEDOMAINS_USER_AGENT": "Custom Agent",
         },
     )
@@ -110,8 +102,8 @@ class TestConfig(unittest.TestCase):
 
         self.assertEqual(config.get("http_timeout"), 25)
         self.assertEqual(config.get("max_retries"), 5)
-        self.assertEqual(config.get("batch_size"), 75)
         self.assertEqual(config.get("user_agent"), "Custom Agent")
+        self.assertEqual(config.get("allow_hosts"), ["intranet.example", "10.0.0.5"])
 
     @patch.dict(os.environ, {"PIEDOMAINS_HTTP_TIMEOUT": "invalid_number"})
     def test_invalid_environment_variable(self):
@@ -141,23 +133,6 @@ class TestConfig(unittest.TestCase):
         configure(test_configure="configure_value", http_timeout=99)
         self.assertEqual(get_config().get("test_configure"), "configure_value")
         self.assertEqual(get_config().get("http_timeout"), 99)
-
-    def test_image_size_property(self):
-        """Test image size property returns tuple."""
-        config = Config()
-        image_size = config.image_size
-
-        self.assertIsInstance(image_size, tuple)
-        self.assertEqual(len(image_size), 2)
-        self.assertEqual(image_size, (254, 254))
-
-    def test_webdriver_window_size_property(self):
-        """Test webdriver window size property."""
-        config = Config()
-        window_size = config.webdriver_window_size
-
-        self.assertIsInstance(window_size, str)
-        self.assertEqual(window_size, "1280,1024")
 
     def test_user_agent_property(self):
         """The crawler identifies itself and offers a way to be contacted.
@@ -226,3 +201,40 @@ class TestScreenshotScale(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEverySettingIsRead(unittest.TestCase):
+    """A setting nothing reads is a promise the package does not keep."""
+
+    def test_every_default_setting_is_read_somewhere(self):
+        import re as _re
+        from pathlib import Path
+
+        import piedomains
+
+        src = Path(piedomains.__file__).parent
+        code = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in src.rglob("*.py")
+            if p.name != "config.py"
+        )
+        unread = [
+            key
+            for key in Config()._config
+            if not _re.search(rf"[\"']{key}[\"']|\.{key}\b", code)
+        ]
+        self.assertEqual(unread, [])
+
+
+def test_each_fetcher_uses_its_own_parallelism_setting(tmp_path):
+    """The collector filled in the live max_parallel, so archive_max_parallel was ignored."""
+    from piedomains.data_collector import DataCollector
+
+    live = DataCollector(cache_dir=str(tmp_path))
+    archive = DataCollector(cache_dir=str(tmp_path), archive_date="20200101")
+    explicit = DataCollector(
+        cache_dir=str(tmp_path), archive_date="20200101", max_parallel=7
+    )
+    assert live.fetcher.max_parallel == get_config().get("max_parallel")
+    assert archive.fetcher.max_parallel == get_config().get("archive_max_parallel")
+    assert explicit.fetcher.max_parallel == 7

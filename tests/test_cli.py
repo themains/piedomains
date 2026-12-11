@@ -185,4 +185,21 @@ def test_stdout_carries_only_results(output):
         assert json.loads(done.stdout)["results"][0]["category"] == "news"
     else:
         assert done.stdout == "news.example\tok\tnews\t0.900\t\n"
-    assert "a log line the run emits" in done.stderr
+    assert "and a warning" in done.stderr
+
+
+def test_log_level_environment_variable_is_honored():
+    """PIEDOMAINS_LOG_LEVEL was mapped to a setting nothing read."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PIEDOMAINS_LOG_LEVEL": "ERROR"}
+    done = subprocess.run(  # noqa: S603 -- fixed argv: this interpreter, a literal script
+        [sys.executable, "-c", _RUN_CLI, "news.example"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "and a warning" not in done.stderr

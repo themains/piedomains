@@ -89,6 +89,8 @@ def _fetch(url: str, image_file: Path) -> FetchResult:
 
 
 class FakeFetcher:
+    max_parallel = 1
+
     def __init__(self):
         self.calls = 0
 

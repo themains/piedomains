@@ -81,6 +81,9 @@ class FetchResult:
 class BaseFetcher:
     """Base class for content fetchers with security validation."""
 
+    #: Concurrent fetches; each subclass resolves it from its own setting.
+    max_parallel: int
+
     def __init__(self):
         """Initialize fetcher with content validator."""
         self.config = get_config()
@@ -456,7 +459,7 @@ class BaseFetcher:
 class PlaywrightFetcher(BaseFetcher):
     """Unified Playwright fetcher for all content extraction."""
 
-    def __init__(self, max_parallel: int = 4):
+    def __init__(self, max_parallel: int | None = None):
         """Initialize Playwright fetcher.
 
         Args:
@@ -1424,14 +1427,15 @@ class ArchiveFetcher(BaseFetcher):
 
 
 def get_fetcher(
-    archive_date: str | datetime | None = None, max_parallel: int = 4
+    archive_date: str | datetime | None = None, max_parallel: int | None = None
 ) -> BaseFetcher:
     """Factory function to get appropriate fetcher.
 
     Args:
         archive_date: If provided, returns ArchiveFetcher for this date.
                      If None, returns PlaywrightFetcher for current content.
-        max_parallel: Maximum number of parallel browser contexts
+        max_parallel: Concurrent fetches. ``None`` uses the fetcher's own setting,
+            ``max_parallel`` live or ``archive_max_parallel`` for archive.org.
 
     Returns:
         BaseFetcher: Appropriate fetcher instance

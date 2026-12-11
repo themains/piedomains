@@ -8,7 +8,6 @@ used across the test suite.
 
 import os
 import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -235,21 +234,6 @@ def setup_test_environment():
             os.environ.pop(key, None)
         else:
             os.environ[key] = original_value
-
-
-@pytest.fixture
-def skip_if_no_models():
-    """Skip test if ML models are not available."""
-
-    def _skip_if_no_models():
-        from piedomains.config import get_config
-
-        config = get_config()
-        model_dir = Path(config.get("model_cache_dir", "model"))
-        if not (model_dir / "shallalist").exists():
-            pytest.skip("ML models not available")
-
-    return _skip_if_no_models
 
 
 @pytest.fixture

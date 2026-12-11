@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `PIEDOMAINS_ALLOW_HOSTS` crashed `Config()` when set; it now takes a comma-separated
+  list.
+- `PIEDOMAINS_LOG_LEVEL` sets the console log level. It was mapped to a setting
+  nothing read.
+- Archive fetches use `archive_max_parallel` (default 2). The collector passed the live
+  `max_parallel` (default 4) to every fetcher.
 
 - Every result row has every documented key, on every path. Fetch failures and
   screenshot results lacked `text_path`, `reason`, `raw_predictions` and others, so
@@ -37,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--output json` did not parse.
 
 ### Removed
+- Thirteen settings nothing read, and their environment variables: `block_media`,
+  `model_cache_dir`, `image_size`, `batch_size`, `parallel_workers`, `html_extension`,
+  `image_extension`, `webdriver_timeout`, `webdriver_window_size`, `log_level`,
+  `log_format`, `max_content_length`, `sandbox_mode_required`. Setting them did nothing;
+  a test now fails if a default setting is never read.
+- `Config.page_load_timeout` and `Config.screenshot_wait_time`, which raised `KeyError`,
+  and the other properties for deleted settings.
 
 - `ContentProcessor`, a second content cache keyed by domain. The text and image
   classifiers built one and never used it.

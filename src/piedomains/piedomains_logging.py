@@ -188,6 +188,12 @@ def configure_logging(
     if _configured and not force_reconfigure:
         return
 
+    # PIEDOMAINS_LOG_LEVEL sets the console level when the caller did not, as
+    # PIEDOMAINS_LOG_FORMAT does for the format below.
+    env_level = os.environ.get("PIEDOMAINS_LOG_LEVEL", "").strip()
+    if env_level and level == "INFO":
+        level = env_level
+
     # Convert string levels to logging constants
     if isinstance(level, str):
         level = getattr(logging, level.upper(), logging.INFO)
