@@ -53,7 +53,13 @@ class TestArchiveBatch(unittest.TestCase):
         asyncio.set_event_loop(loop)
         try:
             results = loop.run_until_complete(
-                fetcher.fetch_batch(test_urls, self.temp_dir)
+                fetcher.fetch_batch(
+                    test_urls,
+                    [
+                        os.path.join(self.temp_dir, f"{i}.png")
+                        for i in range(len(test_urls))
+                    ],
+                )
             )
         finally:
             loop.close()

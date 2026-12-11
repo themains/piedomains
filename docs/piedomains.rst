@@ -44,14 +44,6 @@ piedomains.constants module
    :show-inheritance:
    :undoc-members:
 
-piedomains.content\_processor module
-------------------------------------
-
-.. automodule:: piedomains.content_processor
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 piedomains.content\_validation module
 -------------------------------------
 

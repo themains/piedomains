@@ -10,13 +10,10 @@ mocking for CI environments.
 
 import os
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from piedomains import DomainClassifier
-from piedomains.content_processor import ContentProcessor
 from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
 from piedomains.piedomains_logging import configure_logging, get_logger
 from piedomains.utils import is_within_directory
@@ -41,36 +38,6 @@ class TestInfrastructureIntegration:
         assert isinstance(archive_fetcher, ArchiveFetcher)
         assert archive_fetcher.target_date == "20200101"
 
-    @patch("piedomains.fetchers.PlaywrightFetcher.fetch_both")
-    def test_content_processor_with_mocked_requests(self, mock_fetch):
-        """Test content processor with mocked HTTP requests."""
-        # Mock the fetch_both response to return a FetchResult
-        from piedomains.fetchers import FetchResult
-
-        mock_result = FetchResult(
-            url="example.com",
-            success=True,
-            html="<html><body><h1>Test Content</h1><p>Sample text for testing.</p></body></html>",
-            text="Test Content Sample text for testing.",
-            screenshot_path="/tmp/example.com.png",
-            error=None,
-        )
-        mock_fetch.return_value = mock_result
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test HTML extraction
-            html_content, errors = processor.extract_html_content(["example.com"])
-
-            assert "example.com" in html_content
-            assert "Test Content" in html_content["example.com"]
-            assert len(errors) == 0
-
-            # Verify caching works
-            cache_file = Path(temp_dir) / "html" / "example.com.html"
-            assert cache_file.exists()
-
     @skip_if_no_browser()
     @patch("piedomains.fetchers.PlaywrightFetcher.fetch_screenshot")
     def test_screenshot_with_mocked_playwright(self, mock_screenshot):
@@ -90,19 +57,6 @@ class TestInfrastructureIntegration:
             assert success is True
             assert error == ""
             mock_screenshot.assert_called_once_with("https://example.com", output_path)
-
-    def test_error_handling_integration(self):
-        """Test error handling across integrated components."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test with invalid domain
-            html_content, errors = processor.extract_html_content(
-                ["invalid-domain-12345.com"]
-            )
-
-            assert "invalid-domain-12345.com" in errors
-            assert len(html_content) == 0
 
 
 class TestArchiveOrgIntegration:
@@ -280,62 +234,3 @@ class TestLoggingIntegration:
         # Chromium happened to produce. This assertion used to pin
         # "ERR_NAME_NOT_RESOLVED", which was a browser message, not a contract.
         assert "dns_error" in error or "not resolve" in error.lower()
-
-
-@pytest.mark.integration
-class TestEndToEndWorkflows:
-    """Test complete end-to-end workflows."""
-
-    @patch("piedomains.data_collector.DataCollector.collect")
-    def test_classification_workflow_mocked(self, mock_collect):
-        """Test complete classification workflow with mocked dependencies."""
-        mock_collect.return_value = {
-            "collection_id": "test",
-            "domains": [
-                {
-                    "domain": "example.com",
-                    "text_path": "html/example.com.html",
-                    "image_path": None,
-                }
-            ],
-        }
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            classifier = DomainClassifier(cache_dir=temp_dir)
-
-            # Test that the infrastructure works even if models aren't available
-            # This verifies the content fetching and processing pipeline
-            # Mock the classify_from_collection method to avoid model loading
-            with patch.object(classifier, "classify_from_collection") as mock_classify:
-                mock_classify.return_value = [
-                    {
-                        "domain": "example.com",
-                        "category": "news",
-                        "confidence": 0.95,
-                        "text_path": "html/example.com.html",
-                        "image_path": None,
-                        "error": None,
-                        "model_used": "text/shallalist_ml",
-                        "date_time_collected": "2025-12-17T12:00:00Z",
-                        "reason": None,
-                        "raw_predictions": {},
-                    }
-                ]
-
-                # Test the content collection works
-                result = classifier.classify(["example.com"])["results"]
-
-                assert result is not None
-                assert len(result) == 1
-                assert result[0]["category"] == "news"
-                mock_collect.assert_called_once()
-
-
-if __name__ == "__main__":
-    # Run specific test categories
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "--integration-only":
-        pytest.main([__file__ + "::TestEndToEndWorkflows", "-v"])
-    else:
-        pytest.main([__file__, "-v"])

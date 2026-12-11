@@ -25,7 +25,6 @@ from typing import Any
 
 from .checkpoints import read_labels, read_temperature
 from .constants import classes
-from .content_processor import ContentProcessor
 from .images import resize_for_model
 from .labels import project, top_labels
 from .piedomains_logging import get_logger
@@ -74,7 +73,6 @@ class ImageClassifier:
         """
         self.cache_dir = Path(cache_dir or "cache")
         self.archive_date = archive_date
-        self.processor_cache = ContentProcessor(str(self.cache_dir), archive_date)
         self._model: Any = None
         self._processor: Any = None
         self._device: str = "cpu"
@@ -213,7 +211,15 @@ class ImageClassifier:
             result["stage"] = Stage.PROCESS.value
             return result
 
-        scores = self.predict_proba(image_path)
+        try:
+            scores = self.predict_proba(image_path)
+        except Exception as e:
+            # One page's failure is that row's error, not the run's: raised from here,
+            # it made the combined path drop the screenshot model for every domain.
+            logger.error(f"Screenshot classification failed for {domain}: {e}")
+            result["error"] = f"Classification error: {e}"
+            result["stage"] = Stage.INFER.value
+            return result
         if scores is None:
             result["error"] = f"Screenshot could not be read: {image_path}"
             result["error_code"] = ErrorCode.MISSING_SCREENSHOT.value

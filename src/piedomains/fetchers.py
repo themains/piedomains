@@ -55,6 +55,23 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
 )
 
 
+def with_scheme(url: str) -> str:
+    """The URL to fetch for a domain or URL input.
+
+    Schemes are case-insensitive: `HTTPS://a.com` is a URL, not a host named `HTTPS:`.
+
+    Args:
+        url: A domain or URL, as the caller gave it.
+
+    Returns:
+        str: An http(s) URL with a lower-case scheme.
+    """
+    scheme, sep, rest = url.partition("://")
+    if sep and scheme.lower() in ("http", "https"):
+        return f"{scheme.lower()}://{rest}"
+    return f"https://{url}"
+
+
 @dataclass
 class FetchResult:
     """Result from a single fetch operation."""
@@ -228,13 +245,15 @@ class BaseFetcher:
         raise NotImplementedError
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
         """Fetch several URLs concurrently.
 
         Args:
             urls: URLs to fetch.
-            cache_dir: Directory screenshots are written under.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
+                The caller owns the cache layout; a fetcher that named files itself
+                keyed them by domain, so two pages of one site overwrote each other.
 
         Returns:
             list[FetchResult]: One result per URL, in input order.
@@ -442,8 +461,7 @@ class BaseFetcher:
         Returns:
             FetchResult: The fetch outcome.
         """
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -782,9 +800,7 @@ class PlaywrightFetcher(BaseFetcher):
         self, url: str, screenshot_path: str | None = None
     ) -> FetchResult:
         """Fetch content from a single URL."""
-        # Normalize URL - add https:// if no protocol
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         # The order of these four is load-bearing, cheapest and most-refusing first.
         #
@@ -858,29 +874,33 @@ class PlaywrightFetcher(BaseFetcher):
         return await self._archive_fallback(result, screenshot_path)
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
-        """Fetch multiple URLs in parallel."""
-        # Normalize and validate all URLs first
-        validated_urls = []
-        results = []
+        """Fetch multiple URLs in parallel.
 
-        for url in urls:
-            # Normalize URL - add https:// if no protocol
-            if not url.startswith(("http://", "https://")):
-                normalized_url = f"https://{url}"
-            else:
-                normalized_url = url
+        Args:
+            urls: URLs or bare domains to fetch.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
+
+        Returns:
+            list[FetchResult]: One result per URL, in input order.
+        """
+        # One slot per input, filled by position: refusals and fetches finish in
+        # different orders, and two spellings of one page share a URL, so neither the
+        # order of completion nor the URL can say which input a result belongs to.
+        slots: list[FetchResult | None] = [None] * len(urls)
+        to_fetch: list[tuple[int, str, str]] = []
+
+        for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
+            normalized_url = with_scheme(url)
 
             bad = await self._address_check(normalized_url)
             if bad is not None:
-                results.append(
-                    FetchResult(
-                        url=normalized_url,
-                        success=False,
-                        error=f"refused address: {bad}",
-                        error_code=bad,
-                    )
+                slots[index] = FetchResult(
+                    url=normalized_url,
+                    success=False,
+                    error=f"refused address: {bad}",
+                    error_code=bad,
                 )
                 continue
 
@@ -889,37 +909,31 @@ class PlaywrightFetcher(BaseFetcher):
             is_safe, msg = self._validate_url_offline(normalized_url)
             if not is_safe:
                 logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                results.append(
-                    FetchResult(url=normalized_url, success=False, error=msg)
-                )
+                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
                 continue
 
             if not await self._robots_allow(normalized_url):
-                results.append(
-                    FetchResult(
-                        url=normalized_url,
-                        success=False,
-                        error="disallowed by robots.txt",
-                        error_code=ErrorCode.ROBOTS_BLOCKED.value,
-                    )
+                slots[index] = FetchResult(
+                    url=normalized_url,
+                    success=False,
+                    error="disallowed by robots.txt",
+                    error_code=ErrorCode.ROBOTS_BLOCKED.value,
                 )
                 continue
 
             is_safe, msg = self._validate_url_security(normalized_url)
             if not is_safe:
                 logger.warning(f"Skipping unsafe URL {normalized_url}: {msg}")
-                results.append(
-                    FetchResult(url=normalized_url, success=False, error=msg)
-                )
+                slots[index] = FetchResult(url=normalized_url, success=False, error=msg)
                 continue
 
-            validated_urls.append(normalized_url)
+            to_fetch.append((index, normalized_url, shot))
 
-        if not validated_urls:
-            return results
+        if not to_fetch:
+            return [r for r in slots if r is not None]
 
         logger.info(
-            f"Starting batch fetch for {len(validated_urls)} URLs "
+            f"Starting batch fetch for {len(to_fetch)} URLs "
             f"with {self.max_parallel} parallel workers"
         )
 
@@ -933,7 +947,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Create parallel contexts
             contexts = []
-            for i in range(min(self.max_parallel, len(validated_urls))):
+            for i in range(min(self.max_parallel, len(to_fetch))):
                 context = await browser.new_context(
                     **self._proxy_kwargs(),
                     **self._context_kwargs(),
@@ -944,16 +958,10 @@ class PlaywrightFetcher(BaseFetcher):
 
             # Process URLs in parallel
             tasks = []
-            screenshot_paths = []
-            for i, url in enumerate(validated_urls):
+            for i, (_, url, screenshot_path) in enumerate(to_fetch):
                 context = contexts[i % len(contexts)]
                 page = await context.new_page()
                 await self._configure_page(page)
-
-                # Generate screenshot path
-                domain = self._parse_domain_name(url)
-                screenshot_path = f"{cache_dir}/images/{domain}.png"
-                screenshot_paths.append(screenshot_path)
 
                 # Create task
                 task = self._extract_from_page(page, url, screenshot_path)
@@ -968,7 +976,7 @@ class PlaywrightFetcher(BaseFetcher):
             fetched: list[FetchResult] = []
             for i, result in enumerate(batch_results):
                 if isinstance(result, BaseException):
-                    url = validated_urls[i]
+                    url = to_fetch[i][1]
                     logger.error(f"Task failed for {url}: {result}")
                     fetched.append(
                         FetchResult(url=url, success=False, error=str(result))
@@ -982,7 +990,10 @@ class PlaywrightFetcher(BaseFetcher):
                 await context.close()
             await browser.close()
 
-        results.extend(await self._recover_batch(fetched, screenshot_paths))
+        recovered = await self._recover_batch(fetched, [shot for *_, shot in to_fetch])
+        for (index, _, _), result in zip(to_fetch, recovered, strict=True):
+            slots[index] = result
+        results = [r for r in slots if r is not None]
 
         logger.info(
             f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
@@ -1029,9 +1040,7 @@ class PlaywrightFetcher(BaseFetcher):
     # Synchronous wrapper methods for compatibility
     def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
         """Sync wrapper for HTML fetching."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1043,9 +1052,7 @@ class PlaywrightFetcher(BaseFetcher):
 
     def fetch_content(self, url: str, **kwargs) -> FetchResult:
         """Sync wrapper for content fetching (alias for fetch_single)."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1059,9 +1066,7 @@ class PlaywrightFetcher(BaseFetcher):
         self, url: str, output_path: str, **kwargs
     ) -> tuple[bool, str]:
         """Sync wrapper for screenshot."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1403,30 +1408,27 @@ class ArchiveFetcher(BaseFetcher):
         return result
 
     async def fetch_batch(
-        self, urls: list[str], cache_dir: str = "cache"
+        self, urls: list[str], screenshot_paths: list[str]
     ) -> list[FetchResult]:
         """Fetch several archived pages, bounded by ``max_parallel``.
 
         Args:
             urls: URLs or bare domains to fetch.
-            cache_dir: Directory screenshots are written under.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
 
         Returns:
             list[FetchResult]: One result per URL, in input order.
         """
         semaphore = asyncio.Semaphore(self.max_parallel)
-        image_dir = Path(cache_dir) / "images"
 
-        async def one(url: str) -> FetchResult:
+        async def one(url: str, shot: str) -> FetchResult:
             async with semaphore:
-                domain = self._parse_domain_name(url)
-                # Suffix with the requested date so snapshots of the same domain
-                # at different dates do not overwrite one another. Must stay in
-                # step with DataCollector._cache_stem.
-                stem = f"{domain}@{self.target_date}"
-                return await self.fetch_single(url, str(image_dir / f"{stem}.png"))
+                return await self.fetch_single(url, shot)
 
-        results = await asyncio.gather(*(one(u) for u in urls), return_exceptions=True)
+        results = await asyncio.gather(
+            *(one(u, p) for u, p in zip(urls, screenshot_paths, strict=True)),
+            return_exceptions=True,
+        )
         final: list[FetchResult] = []
         for url, item in zip(urls, results, strict=True):
             if isinstance(item, BaseException):

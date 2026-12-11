@@ -7,7 +7,7 @@ and inference helpers are superseded by ``fetchers``, ``text`` and ``image``.
 import os
 import re
 import string
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -67,16 +67,17 @@ class Piedomain:
         if not url or not isinstance(url, str):
             return url
 
-        # If it's already just a domain (no protocol), return as-is
-        if not url.startswith(("http://", "https://")):
-            # Check if it looks like a URL with path but no protocol
-            if "/" in url and "." in url.split("/")[0]:
-                return url.split("/")[0]
+        # Parse every spelling the same way. Splitting a scheme-less input on "/" only
+        # gave `paper.example?lang=en` a domain of `paper.example?lang=en`, while its
+        # https spelling gave `paper.example`.
+        try:
+            if url.lower().startswith(("http://", "https://")):
+                return urlsplit(url).netloc
+            return urlsplit(f"https://{url}").netloc or url
+        except ValueError:
+            # A truncated IPv6 literal: report it as given; its fetch fails on its own
+            # rather than aborting its neighbors.
             return url
-
-        # Parse full URL to extract domain
-        parsed = urlparse(url)
-        return parsed.netloc
 
     @staticmethod
     def validate_url_or_domain(url_or_domain: str) -> bool:

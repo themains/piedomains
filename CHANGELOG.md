@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `classify_from_collection` reads a collection's files from the directory it was
+  collected into. The README's collect-then-classify example found no files,
+  because `DataCollector` saved to `data/` and the classifier looked in `cache/`.
 
 - Taking a screenshot no longer changes the page whose text is then read. Playwright
   hid the text caret by leaving `style=""` on every input, textarea and editable
@@ -33,6 +36,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TLSV1_ALERT_PROTOCOL_VERSION`, `UNSUPPORTED_PROTOCOL`) are `tls_error`, not a
   retryable `connection_error`, matching Chromium's equivalent.
 - `safe_extract(..., members=[])` extracts nothing; it extracted every member.
+- Every result row has every documented key, on every path. Fetch failures and
+  screenshot results lacked `text_path`, `reason`, `raw_predictions` and others, so
+  reading them raised `KeyError`. Rows also carry `source` and `snapshot_timestamp`.
+- One row per input, in input order. A repeated input gets its own row; before, `[a, a,
+  b]` came back as `[a, b, a]`.
+- A cache hit keeps where and when the content was fetched. It reported archived
+  content as live and stamped the time of the cache read. Each cache entry now saves a
+  record of its fetch under `pages/`; entries cached by earlier versions have none and
+  are fetched again.
+- A refresh that returns less than the cached copy (a screenshot but no HTML) no longer
+  leaves the old HTML to be served by the next cache hit.
+- Timestamps parse as ISO 8601. They ended in `+00:00Z`, which `datetime.fromisoformat`
+  rejects.
+- A text-model error is recorded on its row. The row said `failed` with `error=None`
+  and was not counted as failed. A screenshot-model error on one page fails that row
+  instead of switching the screenshot model off for the whole run.
+- `classify_domains(method="combined")` and the CLI's `--method combined` use
+  screenshots. They called the text-only path.
+- Each input's row now comes from that input's own fetch. Rows, collection entries
+  and screenshots were matched by URL or domain, so two spellings of one page
+  (`a.com`, `https://a.com`), a repeated input, or two pages of one site could get each
+  other's answer, error code or screenshot. They are paired by position now, and a
+  classifier or collection that drops an input raises instead of being papered over.
+- A page named more than once in one call is fetched once, on every path; before,
+  the single-page path fetched each occurrence and the batch path fetched once per
+  chunk of 10.
+- Pages that differ by scheme, trailing slash or fragment route (`http://` and
+  `https://`, `/catalog` and `/catalog/`, `/#/news` and `/#/shop`) are separate pages,
+  in the cache and in a call; spellings of the site root are one page.
+  `paper.example?lang=en` parses to the domain `paper.example`, `HTTPS://a.com` is a
+  URL rather than a host named `HTTPS:`, and an unparseable input fails on its own
+  instead of aborting the call.
+- `PlaywrightFetcher.fetch_batch` returns results in input order, as documented, and
+  writes each input's screenshot to that input's path.
+- `classify_from_collection` returns one complete, annotated row per collected input,
+  like `classify()`; its `output_file` holds the rows and a run report. The report's
+  `missing` lists inputs as given, so two pages of one site are told apart.
+- A cache write that fails (a read-only file, a full disk) fails that page instead of
+  ending the run. A refresh drops the old fetch record before replacing any file, so
+  the cache never describes a new screenshot with an old fetch. A corrupt record is a
+  cache miss, not a crash.
+- Two pages of one site are fetched, cached and classified separately. The cache was
+  keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
+  and one prediction. A page other than the site root is now keyed by its path and
+  query too. `fetch_batch` takes the screenshot path for each URL from the caller
+  instead of naming files itself.
+
+### Changed
+
+- `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
+  `data/`.
+
+### Removed
+
+- `ContentProcessor`, a second content cache keyed by domain. The text and image
+  classifiers built one and never used it.
 - Combined classification answers pages that have a screenshot but no usable text, with
   the screenshot model's prediction. The fusion step checked the screenshot model's 39
   classes against the full 44-class order and refused, so these pages got no answer: 28

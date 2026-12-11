@@ -16,6 +16,25 @@ import pytest
 from piedomains.api import DomainClassifier, classify_domains
 
 
+def _fetched_collection(domains, *args, **kwargs):
+    """A collection in which every page was fetched, without fetching anything."""
+    return {
+        "collection_id": "fake",
+        "config": {},
+        "domains": [
+            {
+                "url": d,
+                "domain": d,
+                "fetch_success": True,
+                "text_path": f"html/{d}.html",
+                "image_path": f"images/{d}.png",
+                "source": "live",
+            }
+            for d in domains
+        ],
+    }
+
+
 class TestNewAPIIntegration(unittest.TestCase):
     """Test the new DomainClassifier API with integration scenarios."""
 
@@ -24,6 +43,13 @@ class TestNewAPIIntegration(unittest.TestCase):
         self.temp_dir = tempfile.mkdtemp()
         self.classifier = DomainClassifier(cache_dir=self.temp_dir)
         self.test_domains = ["example.com", "test.org"]
+        # These tests mock the classifiers; without this they also fetched the pages
+        # for real, and failed wherever no browser is installed (CI).
+        collect = patch.object(
+            DomainClassifier, "collect_content", side_effect=_fetched_collection
+        )
+        collect.start()
+        self.addCleanup(collect.stop)
 
     def tearDown(self):
         """Clean up temporary files."""
@@ -187,7 +213,9 @@ class TestNewAPIIntegration(unittest.TestCase):
         normalized_date = classifier._normalize_archive_date(None)
         self.assertIsNone(normalized_date)
 
-    @patch("piedomains.data_collector.DataCollector.collect_batch")
+    # Patched at the classifier's entry point: two inputs take the single-page path,
+    # so patching collect_batch left this test fetching example.com over the network.
+    @patch("piedomains.api.DomainClassifier.collect_content")
     @patch("piedomains.text.TextClassifier.classify_from_data")
     @patch("piedomains.image.ImageClassifier.classify_from_data")
     def test_batch_processing(
@@ -201,11 +229,15 @@ class TestNewAPIIntegration(unittest.TestCase):
             "domains": [
                 {
                     "domain": "example.com",
+                    "url": "example.com",
+                    "fetch_success": True,
                     "text_path": "html/example.com.html",
                     "image_path": "images/example.com.png",
                 },
                 {
                     "domain": "test.org",
+                    "url": "test.org",
+                    "fetch_success": True,
                     "text_path": "html/test.org.html",
                     "image_path": "images/test.org.png",
                 },
@@ -321,12 +353,6 @@ class TestAPIErrorHandling(unittest.TestCase):
                 "confidence": 0.85,
                 "error": None,
             },
-            {
-                "domain": "failed.com",
-                "category": None,
-                "confidence": 0.0,
-                "error": "Network timeout",
-            },
         ]
         mock_text_classify.return_value = mock_text_result
 
@@ -337,19 +363,18 @@ class TestAPIErrorHandling(unittest.TestCase):
                 "confidence": 0.80,
                 "error": None,
             },
-            {
-                "domain": "failed.com",
-                "category": None,
-                "confidence": 0.0,
-                "error": "Network timeout",
-            },
         ]
         mock_image_classify.return_value = mock_image_result
 
         collection = {
             "domains": [
-                {"domain": "example.com"},
-                {"domain": "failed.com"},
+                {"domain": "example.com", "url": "example.com", "fetch_success": True},
+                {
+                    "domain": "failed.com",
+                    "url": "failed.com",
+                    "fetch_success": False,
+                    "error": "Network timeout",
+                },
             ]
         }
         with (
@@ -362,6 +387,8 @@ class TestAPIErrorHandling(unittest.TestCase):
         self.assertEqual(len(result), 2)
         self.assertIsNone(result[0]["error"])  # Success case
         self.assertIsNotNone(result[1]["error"])  # Failure case
+        self.assertEqual(result[1]["error_code"], "timeout")
+        self.assertEqual(result[1]["stage"], "fetch")
 
 
 class TestCombinedImageOnly(unittest.TestCase):
@@ -394,7 +421,11 @@ class TestCombinedImageOnly(unittest.TestCase):
                 "error": None,
             }
         ]
-        collection = {"domains": [{"domain": "thin.example", "fetch_success": True}]}
+        collection = {
+            "domains": [
+                {"domain": "thin.example", "url": "thin.example", "fetch_success": True}
+            ]
+        }
         classifier = DomainClassifier(cache_dir=tempfile.mkdtemp())
         with (
             patch.object(classifier, "collect_content", return_value=collection),
@@ -444,7 +475,10 @@ class TestAPIPerformance(unittest.TestCase):
         # Mock data collection
         mock_collect.return_value = {
             "collection_id": "perf_test",
-            "domains": [{"domain": f"test{i}.com"} for i in range(100)],
+            "domains": [
+                {"domain": f"test{i}.com", "url": f"test{i}.com", "fetch_success": True}
+                for i in range(100)
+            ],
         }
 
         # Mock fast classification
