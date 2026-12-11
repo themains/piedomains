@@ -69,6 +69,7 @@ dependencies = [
     # the floor against 0/188, while cutting deadspin.com's gambling-ad tokens from
     # 264 to 7.
     "trafilatura>=2.0",
+    "warcio>=1.8.2",
 ]
 version = "0.16.0"
 
