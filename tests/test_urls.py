@@ -75,8 +75,10 @@ def test_host_key():
 def test_an_input_with_no_valid_host_cannot_name_a_cache_path(tmp_path):
     from piedomains import DataCollector
 
-    stem = DataCollector(cache_dir=str(tmp_path))._cache_stem("./foo/bar")
-    assert "/" not in stem and stem.startswith("invalid_")
+    collector = DataCollector(cache_dir=str(tmp_path))
+    for given in ["./foo/bar", "..", ".", "../etc"]:
+        stem = collector._cache_stem(given)
+        assert stem.startswith("invalid_"), (given, stem)
 
 
 def test_an_allowed_host_matches_however_it_was_spelled():

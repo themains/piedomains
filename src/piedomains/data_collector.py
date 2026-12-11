@@ -17,7 +17,7 @@ from .fetchers import FetchResult, get_fetcher
 from .piedomains_logging import get_logger
 from .urls import domain_of, page_url
 
-_SAFE_STEM = re.compile(r"[a-z0-9.\-_:\[\]]+")
+_SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
 logger = get_logger()
 
 
