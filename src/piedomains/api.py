@@ -656,24 +656,34 @@ class DomainClassifier:
         if method == "text":
             from .text import TextClassifier
 
-            classifier = TextClassifier(cache_dir=self.cache_dir)
-            return classifier.classify_from_data(collection_data, output_file, latest)
-
+            rows = TextClassifier(cache_dir=self.cache_dir).classify_from_data(
+                collection_data, None, latest
+            )
         elif method == "images":
             from .image import ImageClassifier
 
-            classifier = ImageClassifier(cache_dir=self.cache_dir)
-            return classifier.classify_from_data(collection_data, output_file, latest)
-
+            rows = ImageClassifier(cache_dir=self.cache_dir).classify_from_data(
+                collection_data, None, latest
+            )
         elif method == "combined":
-            return self._classify_combined(collection_data, output_file, latest)
-
+            rows = self._classify_combined(collection_data, None, latest)
         else:  # method == "llm"; other values rejected by the guard above
             if self._llm_classifier is None:
                 raise RuntimeError("LLM not configured. Call configure_llm() first.")
-            return self._llm_classifier.classify_from_data(
-                collection_data, output_file, mode="multimodal"
+            rows = self._llm_classifier.classify_from_data(
+                collection_data, None, mode="multimodal"
             )
+
+        # The same row contract as classify(): one complete, annotated row per
+        # collected input. Replaying a collection returned only the rows a
+        # classifier chose to emit, without outcome fields.
+        inputs = [
+            d.get("url") or d.get("domain") or ""
+            for d in collection_data.get("domains", [])
+        ]
+        rows = _annotate_results(rows, collection_data)
+        rows = _reconcile_with_requested(rows, inputs, collection_data)
+        return self._maybe_write(rows, output_file)
 
     def _classify_combined(
         self, collection_data: dict, output_file: str | None, latest: bool
@@ -793,7 +803,8 @@ class DomainClassifier:
 
             os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
             with open(output_file, "w", encoding="utf-8") as handle:
-                _json.dump({"results": rows}, handle, indent=2)
+                report = build_report(rows, run_id=uuid.uuid4().hex[:12])
+                _json.dump({"results": rows, "report": report}, handle, indent=2)
         return rows
 
     def _parse_domain_name(self, url_or_domain: str) -> str:
@@ -875,41 +886,74 @@ def _reconcile_with_requested(
     """
     from .piedomain import Piedomain
 
-    entries: dict[str, dict] = {}
-    for entry in (collection_data or {}).get("domains", []):
-        for key in (entry.get("url"), entry.get("domain")):
-            if key:
-                entries.setdefault(str(key), entry)
+    # Already one annotated row per input, in order (classify_from_collection
+    # reconciles before _run does): matching again could pair a repeated input's
+    # rows with the wrong fetch.
+    if [r.get("url") for r in results] == list(requested) and all(
+        r.get("status") for r in results
+    ):
+        return [_complete_row(r, {}) for r in results]
 
-    by_url: dict[str, dict] = {}
-    by_domain: dict[str, dict] = {}
+    # Candidates per key, in order. A repeated input takes the next unused row and
+    # entry for it, so `[a, a]` fetched twice reports each fetch, not the first twice.
+    entries_by: dict[str, list[dict]] = {}
+    for entry in (collection_data or {}).get("domains", []):
+        for key in dict.fromkeys((entry.get("url"), entry.get("domain"))):
+            if key:
+                entries_by.setdefault(str(key), []).append(entry)
+    rows_by_url: dict[str, list[dict]] = {}
+    rows_by_domain: dict[str, list[dict]] = {}
     for row in results:
         if row.get("url"):
-            by_url.setdefault(str(row["url"]), row)
+            rows_by_url.setdefault(str(row["url"]), []).append(row)
         if row.get("domain"):
-            by_domain.setdefault(str(row["domain"]), row)
+            rows_by_domain.setdefault(str(row["domain"]), []).append(row)
+
+    used: set[int] = set()
+    used_entries: set[int] = set()
+
+    def take(candidates: list[dict], taken: set[int]) -> dict | None:
+        for item in candidates:
+            if id(item) not in taken:
+                taken.add(id(item))
+                return item
+        # More occurrences than rows: the input was answered once; repeat it.
+        return copy.deepcopy(candidates[-1]) if candidates else None
 
     reconciled: list[dict] = []
-    used: set[int] = set()
     for name in requested:
         domain = Piedomain.parse_url_to_domain(name)
-        entry = entries.get(name) or entries.get(domain) or {}
-        row = by_url.get(name)
-        if row is None and name == domain:
-            row = by_domain.get(domain)
+        entry = (
+            take(entries_by.get(name, []), used_entries)
+            or take(entries_by.get(domain, []) if name == domain else [], used_entries)
+            or {}
+        )
+        # Classifiers skip failed fetches, so a failed entry has no row to take: its
+        # row is the fetch failure, even when another occurrence of the input succeeded.
+        row = None
+        if entry.get("fetch_success", True):
+            row = take(rows_by_url.get(name, []), used)
+            if row is None and name == domain:
+                row = take(rows_by_domain.get(domain, []), used)
         if row is None:
+            message = entry.get("error") or "no result returned by the pipeline"
+            # The fetcher's own code when it named one; otherwise read the message,
+            # as _annotate_results does, rather than reporting `unknown`.
+            code = entry.get("error_code") or (
+                classify_exception(RuntimeError(message)).value
+                if entry.get("error")
+                else ErrorCode.UNKNOWN.value
+            )
             row = annotate(
                 {
                     "url": name,
                     "domain": domain,
-                    "error": entry.get("error") or "no result returned by the pipeline",
+                    "error": message,
                     "status": "failed",
                     "stage": Stage.FETCH.value,
-                    "error_code": entry.get("error_code") or ErrorCode.UNKNOWN.value,
+                    "error_code": code,
                 }
             )
-        elif id(row) in used:
-            row = copy.deepcopy(row)
         used.add(id(row))
         reconciled.append(_complete_row(row, entry))
     # Anything the pipeline returned that we did not ask for is still reported. A

@@ -263,14 +263,23 @@ class DataCollector:
             )
 
         html_file, image_file, record = self._paths(url)
-        # A refresh that yields less than the cached copy must not leave the old files
-        # behind, or the next cache hit resurrects them.
-        if result.html:
-            html_file.write_text(result.html, encoding="utf-8")
-        else:
-            html_file.unlink(missing_ok=True)
-        if screenshot is None:
-            image_file.unlink(missing_ok=True)
+        try:
+            # Drop the old record first: if anything below fails, the next call sees
+            # a cache miss rather than new files described by the old record.
+            record.unlink(missing_ok=True)
+            # A refresh that yields less than the cached copy must not leave the old
+            # files behind.
+            if result.html:
+                html_file.write_text(result.html, encoding="utf-8")
+            else:
+                html_file.unlink(missing_ok=True)
+            if screenshot is None:
+                image_file.unlink(missing_ok=True)
+        except OSError as e:
+            logger.error(f"Could not save {url} to the cache: {e}")
+            return self._failure_entry(
+                url, domain_name, f"could not save to cache: {e}"
+            )
 
         entry = {
             "url": url,
@@ -299,7 +308,14 @@ class DataCollector:
             "meta_description": result.meta_description or None,
         }
         saved = {k: v for k, v in entry.items() if k not in ("url", "domain", "cached")}
-        record.write_text(json.dumps(saved), encoding="utf-8")
+        try:
+            partial = record.with_suffix(".json.partial")
+            partial.write_text(json.dumps(saved), encoding="utf-8")
+            partial.replace(record)
+        except OSError as e:
+            # The files are written and the entry is right; only the next cache hit
+            # is lost, and it becomes a fetch.
+            logger.warning(f"Could not save the fetch record for {url}: {e}")
         return entry
 
     def _collect_single_domain(self, domain: str, use_cache: bool) -> dict:
@@ -428,7 +444,9 @@ class DataCollector:
         import asyncio
 
         entries: dict[str, dict] = {}
-        to_fetch: list[str] = []
+        # One fetch per page, however many inputs name it: "a.com" and
+        # "https://a.com" are the same page and both get its entry.
+        inputs_for: dict[str, list[str]] = {}
         for domain in dict.fromkeys(domains):
             cached = use_cache and self._cached_entry(
                 domain, self._parse_domain_name(domain)
@@ -436,36 +454,42 @@ class DataCollector:
             if cached:
                 entries[domain] = cached
             else:
-                to_fetch.append(domain)
+                inputs_for.setdefault(_with_scheme(domain), []).append(domain)
 
-        if to_fetch:
-            # The fetcher reports the URL it fetched; map it back to the caller's input
-            # so a bare domain comes back as the bare domain it was asked as.
-            by_fetched_url = {_with_scheme(d): d for d in to_fetch}
+        if inputs_for:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
-                        list(by_fetched_url),
-                        [str(self._paths(d)[1]) for d in by_fetched_url.values()],
+                        list(inputs_for),
+                        [
+                            str(self._paths(names[0])[1])
+                            for names in inputs_for.values()
+                        ],
                     )
                 )
             finally:
                 loop.close()
             for result in fetch_results:
-                domain = by_fetched_url.get(result.url, result.url)
-                # The batch fetcher chooses where screenshots go and reports it.
+                # The fetcher reports the URL it fetched; map it back to the inputs
+                # that asked for it, so a bare domain comes back as given.
+                names = inputs_for.get(result.url, [result.url])
+                # The batch fetcher writes where it is told and reports it.
                 written = (
                     Path(result.screenshot_path) if result.screenshot_path else None
                 )
-                entries[domain] = self._entry_from_result(
-                    domain, self._parse_domain_name(domain), result, written
+                entry = self._entry_from_result(
+                    names[0], self._parse_domain_name(names[0]), result, written
                 )
+                for name in names:
+                    entries[name] = {**entry, "url": name}
 
+        # One entry per input occurrence, each its own dict.
         return [
-            entries.get(d)
-            or self._failure_entry(
+            dict(entries[d])
+            if d in entries
+            else self._failure_entry(
                 d, self._parse_domain_name(d), "no result returned by the fetcher"
             )
             for d in domains

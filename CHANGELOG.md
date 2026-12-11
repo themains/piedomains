@@ -27,7 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of switching the screenshot model off for the whole run.
 - `classify_domains(method="combined")` and the CLI's `--method combined` use
   screenshots. They called the text-only path.
-- Batch collection returns bare-domain inputs as given, not as `https://` URLs.
+- Batch collection returns each input as given. Bare domains came back as `https://`
+  URLs, and two spellings of one page (`a.com`, `https://a.com`) lost one of them.
+- `classify_from_collection` returns one complete, annotated row per collected input,
+  like `classify()`; its `output_file` holds the rows and a run report. The report's
+  `missing` lists inputs as given, so two pages of one site are told apart.
+- A cache write that fails (a read-only file, a full disk) fails that page instead of
+  ending the run, and never leaves new files described by an old fetch record.
 - Two pages of one site are fetched, cached and classified separately. The cache was
   keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
   and one prediction. A page other than the site root is now keyed by its path and

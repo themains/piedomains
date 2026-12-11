@@ -8,6 +8,8 @@ of them. Only the network and the models are faked.
 """
 
 import asyncio
+import json
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -170,11 +172,18 @@ def _check(run: dict, requested: list[str]) -> list[dict]:
             assert row["category"] is None
             assert row["error"] and row["error_code"], row
             assert row["categories"] == []
+        if row["status"] == "ok":
+            assert row["date_time_collected"], (
+                "a classified page says when it was fetched"
+            )
         if row["date_time_collected"] is not None:
             datetime.fromisoformat(row["date_time_collected"])
+    failed = [r for r in rows if r["status"] == "failed"]
     assert report["total"] == len(rows)
-    assert report["classified"] == sum(r["status"] == "ok" for r in rows)
-    assert report["failed"] == sum(r["status"] == "failed" for r in rows)
+    assert report["classified"] == len(rows) - len(failed)
+    assert report["failed"] == len(failed)
+    assert report["by_reason"] == dict(Counter(r["error_code"] for r in failed))
+    assert report["missing"] == [r["url"] for r in failed]
     return rows
 
 
@@ -276,3 +285,67 @@ def test_two_pages_of_one_site_are_classified_separately(web, batch):
         assert rows[pages[0]]["category"] == "news"
         assert rows[pages[1]]["category"] == "shopping"
         assert rows[pages[0]]["text_path"] != rows[pages[1]]["text_path"]
+
+
+def test_one_bad_screenshot_does_not_switch_the_image_model_off(web):
+    classifier, _ = web
+    rows = {
+        r["url"]: r for r in _check(classifier.classify(ALL, use_screenshots=True), ALL)
+    }
+    assert rows["boom.example"]["status"] == "failed"
+    assert "image" in rows["news.example"]["modalities"]
+
+
+def test_a_repeated_input_reports_each_fetch(web):
+    classifier, _ = web
+    real = PAGES["news.example"]
+    outcomes = iter([{"fail": "timeout"}, real])
+    original = _fetch
+
+    def flaky(url, image_file):
+        if "news.example" in url:
+            PAGES["news.example"] = next(outcomes)
+        try:
+            return original(url, image_file)
+        finally:
+            PAGES["news.example"] = real
+
+    requested = ["news.example", "news.example"]
+    with patch(f"{__name__}._fetch", flaky):
+        rows = _check(classifier.classify(requested, use_cache=False), requested)
+    assert [r["status"] for r in rows] == ["failed", "ok"]
+
+
+def test_two_spellings_of_one_page_both_get_its_answer(web):
+    classifier, _ = web
+    requested = ["news.example", "https://news.example", *ALL * 2]  # batch path
+    rows = _check(classifier.classify(requested), requested)
+    assert rows[0]["category"] == rows[1]["category"] == "news"
+
+
+def test_a_cache_write_failure_fails_that_page_only(web, tmp_path):
+    classifier, _ = web
+    _check(classifier.classify(ALL), ALL)
+    html = tmp_path / "html" / "news.example.html"
+    html.chmod(0o444)
+    try:
+        rows = {
+            r["url"]: r for r in _check(classifier.classify(ALL, use_cache=False), ALL)
+        }
+    finally:
+        html.chmod(0o644)
+    assert rows["news.example"]["status"] == "failed"
+    assert "cache" in rows["news.example"]["error"]
+    assert rows["shop.example"]["status"] == "ok"
+
+
+def test_replaying_a_collection_returns_complete_rows(web, tmp_path):
+    classifier, _ = web
+    collection = classifier.collect_content(ALL)
+    out = tmp_path / "out.json"
+    rows = classifier.classify_from_collection(
+        collection, method="text", output_file=str(out)
+    )
+    saved = json.loads(out.read_text())
+    _check({"results": rows, "report": saved["report"]}, ALL)
+    assert saved["results"] == rows
