@@ -16,6 +16,25 @@ import pytest
 from piedomains.api import DomainClassifier, classify_domains
 
 
+def _fetched_collection(domains, *args, **kwargs):
+    """A collection in which every page was fetched, without fetching anything."""
+    return {
+        "collection_id": "fake",
+        "config": {},
+        "domains": [
+            {
+                "url": d,
+                "domain": d,
+                "fetch_success": True,
+                "text_path": f"html/{d}.html",
+                "image_path": f"images/{d}.png",
+                "source": "live",
+            }
+            for d in domains
+        ],
+    }
+
+
 class TestNewAPIIntegration(unittest.TestCase):
     """Test the new DomainClassifier API with integration scenarios."""
 
@@ -24,6 +43,13 @@ class TestNewAPIIntegration(unittest.TestCase):
         self.temp_dir = tempfile.mkdtemp()
         self.classifier = DomainClassifier(cache_dir=self.temp_dir)
         self.test_domains = ["example.com", "test.org"]
+        # These tests mock the classifiers; without this they also fetched the pages
+        # for real, and failed wherever no browser is installed (CI).
+        collect = patch.object(
+            DomainClassifier, "collect_content", side_effect=_fetched_collection
+        )
+        collect.start()
+        self.addCleanup(collect.stop)
 
     def tearDown(self):
         """Clean up temporary files."""
