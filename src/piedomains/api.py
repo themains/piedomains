@@ -672,7 +672,15 @@ class DomainClassifier:
         pages = {**collection_data, "domains": fetched}
         # Paths in a collection are relative to the directory it was collected into,
         # which need not be this classifier's.
-        cache_dir = collection_data.get("config", {}).get("cache_dir") or self.cache_dir
+        recorded = collection_data.get("config", {}).get("cache_dir")
+        # A relative recorded directory (collections saved before it was made absolute)
+        # says nothing about where it was relative to; use this classifier's.
+        cache_dir = (
+            recorded if recorded and os.path.isabs(recorded) else str(self.cache_dir)
+        )
+        if not fetched:
+            # Nothing to classify; loading a model here only adds a way to fail.
+            return self._maybe_write([_row_for(e, None) for e in entries], output_file)
         if method == "text":
             from .text import TextClassifier
 
@@ -691,7 +699,11 @@ class DomainClassifier:
             llm = self._llm_classifier
             if llm is None:
                 raise RuntimeError("LLM not configured. Call configure_llm() first.")
-            rows = [self._llm_row(llm, collection_data, entry) for entry in fetched]
+            envelope = {
+                **collection_data,
+                "config": {**collection_data.get("config", {}), "cache_dir": cache_dir},
+            }
+            rows = [self._llm_row(llm, envelope, entry) for entry in fetched]
         if len(rows) != len(fetched):
             raise RuntimeError(
                 f"{method} classification returned {len(rows)} rows "
