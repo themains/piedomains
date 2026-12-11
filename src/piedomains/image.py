@@ -213,7 +213,15 @@ class ImageClassifier:
             result["stage"] = Stage.PROCESS.value
             return result
 
-        scores = self.predict_proba(image_path)
+        try:
+            scores = self.predict_proba(image_path)
+        except Exception as e:
+            # One page's failure is that row's error, not the run's: raised from here,
+            # it made the combined path drop the screenshot model for every domain.
+            logger.error(f"Screenshot classification failed for {domain}: {e}")
+            result["error"] = f"Classification error: {e}"
+            result["stage"] = Stage.INFER.value
+            return result
         if scores is None:
             result["error"] = f"Screenshot could not be read: {image_path}"
             result["error_code"] = ErrorCode.MISSING_SCREENSHOT.value

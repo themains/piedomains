@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Every result row has every documented key, on every path. Fetch failures and
+  screenshot results lacked `text_path`, `reason`, `raw_predictions` and others, so
+  reading them raised `KeyError`. Rows also carry `source` and `snapshot_timestamp`.
+- One row per input, in input order. A repeated input gets its own row; before, `[a, a,
+  b]` came back as `[a, b, a]`.
+- A cache hit keeps where and when the content was fetched. It reported archived
+  content as live and stamped the time of the cache read. Each cache entry now saves a
+  record of its fetch under `pages/`; entries cached by earlier versions have none and
+  are fetched again.
+- A refresh that returns less than the cached copy (a screenshot but no HTML) no longer
+  leaves the old HTML to be served by the next cache hit.
+- Timestamps parse as ISO 8601. They ended in `+00:00Z`, which `datetime.fromisoformat`
+  rejects.
+- A text-model error is recorded on its row. The row said `failed` with `error=None`
+  and was not counted as failed. A screenshot-model error on one page fails that row
+  instead of switching the screenshot model off for the whole run.
+- `classify_domains(method="combined")` and the CLI's `--method combined` use
+  screenshots. They called the text-only path.
+- Batch collection returns bare-domain inputs as given, not as `https://` URLs.
 - Combined classification answers pages that have a screenshot but no usable text, with
   the screenshot model's prediction. The fusion step checked the screenshot model's 39
   classes against the full 44-class order and refused, so these pages got no answer: 28

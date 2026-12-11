@@ -1,0 +1,265 @@
+"""Every classify path returns rows with the same documented shape and consistent outcomes.
+
+Each test elsewhere checks a few fields on one path, which is how a row with a
+prediction came to say "failed", rows lost keys the docs promise, and a cache hit
+relabeled archived content as live. These tests run the public entry points over one
+small fake web -- every route a row can take -- and assert the same invariants on all
+of them. Only the network and the models are faked.
+"""
+
+import asyncio
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from piedomains import DomainClassifier, classify_domains
+from piedomains.fetchers import FetchResult
+from piedomains.fusion import FusionWeights
+from piedomains.labels import project
+
+# Every row carries these keys, whatever produced it.
+ROW_KEYS = {
+    "url",
+    "domain",
+    "text_path",
+    "image_path",
+    "date_time_collected",
+    "source",
+    "snapshot_timestamp",
+    "model_used",
+    "category",
+    "confidence",
+    "categories",
+    "reason",
+    "error",
+    "raw_predictions",
+    "status",
+    "stage",
+    "error_code",
+    "retryable",
+}
+
+CHECKPOINT_LABELS = ["adult", "news", "shopping"]
+LABELS, _ = project(CHECKPOINT_LABELS)
+
+
+def _words(marker: str) -> str:
+    return " ".join([marker] * 60)
+
+
+# url -> what the fake web serves for it
+PAGES = {
+    "news.example": {"text": _words("news")},
+    "shop.example": {"text": _words("shopping")},
+    "thin.example": {"text": "hello there"},  # screenshot, too little text
+    "dead.example": {"fail": "dns_error"},
+    "old.example": {
+        "text": _words("news"),
+        "source": "archive",
+        "ts": "20100101041727",
+    },
+    "boom.example": {"text": _words("boom")},  # the text model raises
+}
+
+
+def _fetch(url: str, image_file: Path) -> FetchResult:
+    name = url.split("://", 1)[-1].rstrip("/")
+    spec = PAGES[name]
+    if "fail" in spec:
+        return FetchResult(
+            url=url, success=False, error="name not resolved", error_code=spec["fail"]
+        )
+    image_file.parent.mkdir(parents=True, exist_ok=True)
+    image_file.write_bytes(b"png")
+    return FetchResult(
+        url=url,
+        success=True,
+        html=f"<html><body><p>{spec['text']}</p></body></html>",
+        screenshot_path=str(image_file),
+        source=spec.get("source", "live"),
+        snapshot_timestamp=spec.get("ts", ""),
+        error="" if len(spec["text"].split()) > 30 else "thin",
+        error_code="" if len(spec["text"].split()) > 30 else "thin_content",
+    )
+
+
+class FakeFetcher:
+    def __init__(self):
+        self.calls = 0
+
+    def fetch_both(self, url, image_path):
+        self.calls += 1
+        return _fetch(url, Path(image_path))
+
+    async def fetch_batch(self, urls, cache_dir):
+        self.calls += len(urls)
+        out = []
+        for u in urls:
+            full = u if "://" in u else f"https://{u}"
+            name = full.split("://", 1)[-1]
+            out.append(_fetch(full, Path(cache_dir) / "images" / f"{name}.png"))
+        return out
+
+
+class _Encoded(dict):
+    def to(self, _device):
+        return self
+
+
+def _text_model_load(self, latest=False):
+    import torch
+
+    def tokenizer(text, **_):
+        if "boom" in text:
+            raise RuntimeError("model forward failed")
+        return _Encoded(text=text)
+
+    def model(text):
+        scores = [5.0 if label in text else 0.0 for label in CHECKPOINT_LABELS]
+
+        class Out:
+            logits = torch.tensor([scores])
+
+        return Out
+
+    self._tokenizer, self._model = tokenizer, model
+    self._labels, self._temperature = CHECKPOINT_LABELS, 1.0
+    self._max_length, self._device = 512, "cpu"
+
+
+def _image_scores(self, image_path):
+    if "boom" in str(image_path):
+        raise RuntimeError("image model forward failed")
+    return {"news": 0.6, "adult": 0.4}  # the screenshot model covers a subset
+
+
+@pytest.fixture
+def web(tmp_path):
+    fetcher = FakeFetcher()
+    with (
+        patch("piedomains.data_collector.get_fetcher", return_value=fetcher),
+        patch("piedomains.text.TextClassifier.load_models", _text_model_load),
+        patch(
+            "piedomains.image.ImageClassifier.load_models",
+            lambda self, latest=False: None,
+        ),
+        patch("piedomains.image.ImageClassifier.predict_proba", _image_scores),
+        patch("piedomains.image.ImageClassifier._backbone_name", lambda self: "fake"),
+        patch(
+            "piedomains.fusion.load_fusion_weights",
+            return_value=FusionWeights(text=(0.5,), labels=tuple(LABELS)),
+        ),
+    ):
+        yield DomainClassifier(cache_dir=str(tmp_path)), fetcher
+
+
+def _check(run: dict, requested: list[str]) -> list[dict]:
+    rows, report = run["results"], run["report"]
+    assert [r["url"] for r in rows] == requested, "one row per input, in order"
+    for row in rows:
+        assert set(row) >= ROW_KEYS, f"{row['url']} lacks {ROW_KEYS - set(row)}"
+        assert row["status"] in {"ok", "failed"}
+        if row["status"] == "ok":
+            assert row["category"] is not None and row["error"] is None
+            assert row["error_code"] is None
+            assert row["categories"], "a classified row lists its categories"
+        else:
+            assert row["category"] is None
+            assert row["error"] and row["error_code"], row
+            assert row["categories"] == []
+        if row["date_time_collected"] is not None:
+            datetime.fromisoformat(row["date_time_collected"])
+    assert report["total"] == len(rows)
+    assert report["classified"] == sum(r["status"] == "ok" for r in rows)
+    assert report["failed"] == sum(r["status"] == "failed" for r in rows)
+    return rows
+
+
+ALL = list(PAGES)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c, d: c.classify(d),
+        lambda c, d: c.classify(d, use_screenshots=True),
+        lambda c, d: c.classify_by_text(d),
+        lambda c, d: c.classify_by_images(d),
+    ],
+    ids=["text", "combined", "classify_by_text", "classify_by_images"],
+)
+@pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+def test_every_path_keeps_the_row_contract(web, call, batch):
+    classifier, _ = web
+    domains = ALL * 2 if batch else ALL  # more than the batch size takes the batch path
+    first = _check(call(classifier, domains), domains)
+    again = _check(call(classifier, domains), domains)  # now from the cache
+    for a, b in zip(first, again, strict=True):
+        assert (a["category"], a["status"], a["source"], a["snapshot_timestamp"]) == (
+            b["category"],
+            b["status"],
+            b["source"],
+            b["snapshot_timestamp"],
+        ), f"cache hit changed {a['url']}"
+
+
+def test_rows_say_what_happened(web):
+    classifier, _ = web
+    rows = {r["url"]: r for r in _check(classifier.classify(ALL), ALL)}
+    assert rows["news.example"]["category"] == "news"
+    assert rows["dead.example"]["error_code"] == "dns_error"
+    assert rows["thin.example"]["error_code"] == "thin_content"
+    assert rows["boom.example"]["status"] == "failed"
+    assert "model forward failed" in rows["boom.example"]["error"]
+    assert rows["old.example"]["source"] == "archive"
+    assert rows["old.example"]["snapshot_timestamp"] == "20100101041727"
+
+
+def test_a_cache_hit_keeps_the_original_provenance(web):
+    classifier, fetcher = web
+    first = classifier.classify(["old.example"])["results"][0]
+    calls = fetcher.calls
+    again = classifier.classify(["old.example"])["results"][0]
+    assert fetcher.calls == calls, "second call should come from the cache"
+    for key in ("source", "snapshot_timestamp", "date_time_collected"):
+        assert again[key] == first[key], key
+
+
+def test_screenshot_only_page_is_classified_by_combined(web):
+    classifier, _ = web
+    row = _check(
+        classifier.classify(["thin.example"], use_screenshots=True), ["thin.example"]
+    )[0]
+    assert row["status"] == "ok" and row["category"] == "news"
+    assert row["text_path"] is None or row["text_path"]
+
+
+def test_duplicate_inputs_get_one_row_each_in_order(web):
+    classifier, _ = web
+    requested = ["news.example", "news.example", "shop.example"]
+    rows = _check(classifier.classify(requested), requested)
+    assert [r["category"] for r in rows] == ["news", "news", "shopping"]
+
+
+def test_classify_domains_combined_uses_screenshots(web, tmp_path):
+    rows = classify_domains(
+        ["thin.example"], method="combined", cache_dir=str(tmp_path)
+    )
+    row = _check(rows, ["thin.example"])[0]
+    assert row["status"] == "ok", "combined should answer from the screenshot"
+
+
+def test_collection_timestamps_parse(web):
+    classifier, _ = web
+    collection = classifier.collect_content(ALL)
+    datetime.fromisoformat(collection["timestamp"])
+    for entry in collection["domains"]:
+        datetime.fromisoformat(entry["date_time_collected"])
+
+
+def test_fake_web_is_not_empty():
+    """The parametrized checks must have rows to check."""
+    assert len(ALL) >= 6
+    assert asyncio.run(FakeFetcher().fetch_batch([], "x")) == []

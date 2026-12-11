@@ -423,52 +423,43 @@ class TextClassifier:
         Returns:
             dict: ``text_label``, ``text_prob``, the full ``text_domain_probs``
             distribution, and ``text_categories`` -- every label above the
-            configured threshold. All ``None``/empty on failure.
+            configured threshold. Model errors propagate: the caller records them
+            on the row, where returning empties here left a failed row with no error.
         """
-        try:
-            import torch  # pyright: ignore[reportMissingImports]
+        import torch  # pyright: ignore[reportMissingImports]
 
-            encoded = self._tokenizer(
-                text,
-                truncation=True,
-                max_length=self._max_length,
-                padding=True,
-                return_tensors="pt",
-            ).to(self._device)
+        encoded = self._tokenizer(
+            text,
+            truncation=True,
+            max_length=self._max_length,
+            padding=True,
+            return_tensors="pt",
+        ).to(self._device)
 
-            with torch.no_grad():
-                logits = self._model(**encoded).logits[0]
-            probabilities = torch.softmax(logits / self._temperature, dim=-1)
+        with torch.no_grad():
+            logits = self._model(**encoded).logits[0]
+        probabilities = torch.softmax(logits / self._temperature, dim=-1)
 
-            # Project the checkpoint's own labels onto the documented space. Merged
-            # classes sum -- renaming dict keys instead would keep whichever source came
-            # last and silently discard the other's mass. Excluded classes are dropped and
-            # the remainder renormalised, so this is still a distribution.
-            names, groups = project(self._labels)
-            summed = [sum(float(probabilities[i]) for i in group) for group in groups]
-            total = sum(summed) or 1.0
-            scores = {
-                name: value / total for name, value in zip(names, summed, strict=True)
-            }
-            best = max(scores, key=lambda k: scores[k])
-            logger.debug(f"Text prediction: {best} ({scores[best]:.3f})")
+        # Project the checkpoint's own labels onto the documented space. Merged
+        # classes sum -- renaming dict keys instead would keep whichever source came
+        # last and silently discard the other's mass. Excluded classes are dropped and
+        # the remainder renormalised, so this is still a distribution.
+        names, groups = project(self._labels)
+        summed = [sum(float(probabilities[i]) for i in group) for group in groups]
+        total = sum(summed) or 1.0
+        scores = {
+            name: value / total for name, value in zip(names, summed, strict=True)
+        }
+        best = max(scores, key=lambda k: scores[k])
+        logger.debug(f"Text prediction: {best} ({scores[best]:.3f})")
 
-            # Built from the same distribution as `text_domain_probs`, so the reported
-            # labels and the raw probabilities cannot disagree.
-            ranked = top_labels(scores, get_config().get("multilabel_threshold", 0.10))
+        # Built from the same distribution as `text_domain_probs`, so the reported
+        # labels and the raw probabilities cannot disagree.
+        ranked = top_labels(scores, get_config().get("multilabel_threshold", 0.10))
 
-            return {
-                "text_label": best,
-                "text_prob": scores[best],
-                "text_domain_probs": scores,
-                "text_categories": ranked,
-            }
-
-        except Exception as e:
-            logger.error(f"Text prediction failed: {e}")
-            return {
-                "text_label": None,
-                "text_prob": None,
-                "text_domain_probs": None,
-                "text_categories": [],
-            }
+        return {
+            "text_label": best,
+            "text_prob": scores[best],
+            "text_domain_probs": scores,
+            "text_categories": ranked,
+        }

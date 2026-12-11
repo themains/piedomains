@@ -11,10 +11,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import get_config
-from .fetchers import get_fetcher
+from .fetchers import FetchResult, get_fetcher
 from .piedomains_logging import get_logger
 
 logger = get_logger()
+
+
+def _with_scheme(domain: str) -> str:
+    """The URL to fetch for a domain or URL input."""
+    return domain if domain.startswith(("http://", "https://")) else f"https://{domain}"
 
 
 class DataCollector:
@@ -53,8 +58,14 @@ class DataCollector:
         self.html_dir = self.cache_dir / "html"
         self.images_dir = self.cache_dir / "images"
         self.metadata_dir = self.cache_dir / "metadata"
+        self.pages_dir = self.cache_dir / "pages"
 
-        for dir_path in [self.html_dir, self.images_dir, self.metadata_dir]:
+        for dir_path in [
+            self.html_dir,
+            self.images_dir,
+            self.metadata_dir,
+            self.pages_dir,
+        ]:
             dir_path.mkdir(parents=True, exist_ok=True)
 
         # Initialize fetcher
@@ -110,7 +121,7 @@ class DataCollector:
         # Create collection metadata
         metadata = {
             "collection_id": collection_id,
-            "timestamp": collection_start.isoformat() + "Z",
+            "timestamp": collection_start.isoformat(),
             "config": {
                 "cache_dir": str(self.cache_dir),
                 "archive_date": self.archive_date,
@@ -151,6 +162,137 @@ class DataCollector:
             return f"{domain_name}@{self.archive_date}"
         return domain_name
 
+    def _paths(self, domain_name: str) -> tuple[Path, Path, Path]:
+        """Cache files for a domain: HTML, screenshot, and the record of the fetch.
+
+        Args:
+            domain_name: Parsed domain name.
+
+        Returns:
+            tuple[Path, Path, Path]: HTML file, screenshot file, fetch record.
+        """
+        stem = self._cache_stem(domain_name)
+        return (
+            self.html_dir / f"{stem}.html",
+            self.images_dir / f"{stem}.png",
+            self.pages_dir / f"{stem}.json",
+        )
+
+    def _cached_entry(self, url: str, domain_name: str) -> dict | None:
+        """The saved entry for a domain, if its files and fetch record are all present.
+
+        The record keeps what the files alone cannot say: whether the content came
+        from the live site or archive.org, the capture used, and when it was
+        collected. Without it a cache hit reported archived content as live, timed
+        at the moment of the cache read.
+
+        Args:
+            url: The caller's input for this domain.
+            domain_name: Parsed domain name.
+
+        Returns:
+            dict | None: The entry, or ``None`` on a cache miss.
+        """
+        html_file, image_file, record = self._paths(domain_name)
+        if not (html_file.exists() and image_file.exists() and record.exists()):
+            return None
+        saved = json.loads(record.read_text(encoding="utf-8"))
+        logger.info(f"Using cached data for {domain_name}")
+        return {**saved, "url": url, "domain": domain_name, "cached": True}
+
+    @staticmethod
+    def _failure_entry(
+        url: str, domain_name: str, error: str, error_code: str | None = None
+    ) -> dict:
+        """An entry for a domain whose content could not be collected.
+
+        Args:
+            url: The caller's input for this domain.
+            domain_name: Parsed domain name.
+            error: What went wrong.
+            error_code: The fetcher's own code for it, when it has one.
+
+        Returns:
+            dict: The entry, with every field present.
+        """
+        return {
+            "url": url,
+            "domain": domain_name,
+            "text_path": None,
+            "image_path": None,
+            "source": None,
+            "snapshot_timestamp": None,
+            "date_time_collected": datetime.now(UTC).isoformat(),
+            "fetch_success": False,
+            "cached": False,
+            "error": error,
+            # The fetcher's own classification. Without it a detected bot wall
+            # arrives as `unknown`.
+            "error_code": error_code or None,
+            "title": None,
+            "meta_description": None,
+        }
+
+    def _entry_from_result(
+        self, url: str, domain_name: str, result: FetchResult, screenshot: Path | None
+    ) -> dict:
+        """Save a fetch result to the cache and describe it.
+
+        Args:
+            url: The caller's input for this domain.
+            domain_name: Parsed domain name.
+            result: What the fetcher returned.
+            screenshot: Where the screenshot was written, or ``None`` if none was.
+
+        Returns:
+            dict: The entry, with every field present.
+        """
+        if not result.success:
+            logger.warning(f"Failed to fetch data for {url}: {result.error}")
+            return self._failure_entry(
+                url, domain_name, result.error, result.error_code
+            )
+
+        html_file, image_file, record = self._paths(domain_name)
+        # A refresh that yields less than the cached copy must not leave the old files
+        # behind, or the next cache hit resurrects them.
+        if result.html:
+            html_file.write_text(result.html, encoding="utf-8")
+        else:
+            html_file.unlink(missing_ok=True)
+        if screenshot is None:
+            image_file.unlink(missing_ok=True)
+
+        entry = {
+            "url": url,
+            "domain": domain_name,
+            # Advertise each modality only if it was written. A page that renders but
+            # yields almost no text succeeds with a screenshot and no HTML.
+            "text_path": (
+                str(html_file.relative_to(self.cache_dir)) if result.html else None
+            ),
+            "image_path": (
+                str(screenshot.relative_to(self.cache_dir)) if screenshot else None
+            ),
+            # "live" or "archive": a bot-walled page recovered from archive.org is not
+            # the site as it stands today, and the caller has to be able to see that.
+            "source": result.source,
+            "snapshot_timestamp": result.snapshot_timestamp or None,
+            "date_time_collected": datetime.now(UTC).isoformat(),
+            "fetch_success": True,
+            "cached": False,
+            # A fetch can succeed for one modality and not the other. The reason says
+            # the text failed because the page rendered 11 words, not that a file
+            # went missing.
+            "error": result.error or None,
+            "error_code": result.error_code or None,
+            "title": result.title or None,
+            "meta_description": result.meta_description or None,
+        }
+        saved = {k: v for k, v in entry.items() if k not in ("url", "domain", "cached")}
+        record.write_text(json.dumps(saved), encoding="utf-8")
+        return entry
+
     def _collect_single_domain(self, domain: str, use_cache: bool) -> dict:
         """Collect data for a single domain.
 
@@ -162,112 +304,19 @@ class DataCollector:
             Dictionary with domain collection results
         """
         domain_name = self._parse_domain_name(domain)
-        collection_time = datetime.now(UTC)
+        if use_cache and (cached := self._cached_entry(domain, domain_name)):
+            return cached
 
-        # Define file paths
-        stem = self._cache_stem(domain_name)
-        html_file = self.html_dir / f"{stem}.html"
-        image_file = self.images_dir / f"{stem}.png"
-
-        # Check cache first if enabled
-        if use_cache and html_file.exists() and image_file.exists():
-            logger.info(f"Using cached data for {domain_name}")
-            return {
-                "url": domain,
-                "domain": domain_name,
-                "text_path": str(html_file.relative_to(self.cache_dir)),
-                "image_path": str(image_file.relative_to(self.cache_dir)),
-                "date_time_collected": collection_time.isoformat() + "Z",
-                "fetch_success": True,
-                "cached": True,
-                "error": None,
-            }
-
-        # Fetch new data
+        _, image_file, _ = self._paths(domain_name)
         try:
-            # Ensure domain has protocol for fetcher
-            if not domain.startswith(("http://", "https://")):
-                fetch_url = f"https://{domain}"
-            else:
-                fetch_url = domain
-
-            result = self.fetcher.fetch_both(fetch_url, str(image_file))
-
-            if result.success:
-                # Save HTML content
-                if result.html:
-                    with open(html_file, "w", encoding="utf-8") as f:
-                        f.write(result.html)
-
-                return {
-                    "url": domain,
-                    "domain": domain_name,
-                    # Same rule as the screenshot below: advertise the HTML only
-                    # if it was written. A page that renders but yields almost no
-                    # text succeeds with a screenshot and no HTML, and pointing
-                    # at the file anyway would report the text failure as a
-                    # missing path rather than as thin content.
-                    "text_path": (
-                        str(html_file.relative_to(self.cache_dir))
-                        if result.html
-                        else None
-                    ),
-                    # Only advertise a screenshot the fetcher actually captured.
-                    # `screenshot_path` is empty when the capture failed, and
-                    # reporting the intended path regardless makes downstream
-                    # image classification fail on a missing file.
-                    "image_path": (
-                        str(image_file.relative_to(self.cache_dir))
-                        if result.screenshot_path
-                        else None
-                    ),
-                    "snapshot_timestamp": getattr(result, "snapshot_timestamp", "")
-                    or None,
-                    # "live" or "archive" — a bot-walled page recovered from
-                    # archive.org is not the site as it stands today, and the
-                    # caller has to be able to see that.
-                    "source": getattr(result, "source", "live"),
-                    "date_time_collected": collection_time.isoformat() + "Z",
-                    "fetch_success": True,
-                    "cached": False,
-                    # A fetch can succeed for one modality and not the other, so
-                    # carry the reason through rather than reporting None. It is
-                    # what tells a caller their text row failed because the page
-                    # rendered 11 words, not because a file went missing.
-                    "error": result.error or None,
-                    "error_code": result.error_code or None,
-                    "title": result.title or None,
-                    "meta_description": result.meta_description or None,
-                }
-            else:
-                logger.warning(f"Failed to fetch data for {domain}: {result.error}")
-                return {
-                    "url": domain,
-                    "domain": domain_name,
-                    "text_path": None,
-                    "image_path": None,
-                    "date_time_collected": collection_time.isoformat() + "Z",
-                    "fetch_success": False,
-                    "cached": False,
-                    "error": result.error,
-                    # Carry the fetcher's own classification through. Without
-                    # this a detected bot wall arrives as `unknown`, which
-                    # defeats the point of detecting it.
-                    "error_code": result.error_code or None,
-                }
-
+            result = self.fetcher.fetch_both(_with_scheme(domain), str(image_file))
         except Exception as e:
             logger.error(f"Exception during data collection for {domain}: {e}")
-            return {
-                "url": domain,
-                "domain": domain_name,
-                "text_path": None,
-                "image_path": None,
-                "date_time_collected": collection_time.isoformat() + "Z",
-                "fetch_success": False,
-                "cached": False,
-                "error": str(e),
-            }
+            return self._failure_entry(domain, domain_name, str(e))
+        # The fetcher writes where it is told; it reports an empty path when the
+        # capture failed.
+        written = image_file if result.screenshot_path else None
+        return self._entry_from_result(domain, domain_name, result, written)
 
     def collect_batch(
         self,
@@ -317,24 +366,18 @@ class DataCollector:
                 logger.error(f"Batch {i // batch_size + 1} failed: {e}")
                 # Create error entries for failed batch
                 for domain in batch:
-                    domain_name = self._parse_domain_name(domain)
                     all_results.append(
-                        {
-                            "url": domain,
-                            "domain": domain_name,
-                            "text_path": None,
-                            "image_path": None,
-                            "date_time_collected": datetime.now(UTC).isoformat(),
-                            "fetch_success": False,
-                            "cached": False,
-                            "error": f"Batch processing failed: {e}",
-                        }
+                        self._failure_entry(
+                            domain,
+                            self._parse_domain_name(domain),
+                            f"Batch processing failed: {e}",
+                        )
                     )
 
         # Create collection metadata
         metadata = {
             "collection_id": collection_id,
-            "timestamp": collection_start.isoformat() + "Z",
+            "timestamp": collection_start.isoformat(),
             "config": {
                 "cache_dir": str(self.cache_dir),
                 "archive_date": self.archive_date,
@@ -371,111 +414,50 @@ class DataCollector:
             use_cache: Whether to use cached data
 
         Returns:
-            List of domain collection results
+            List of domain collection results, one per input, in input order.
         """
         import asyncio
 
-        # Separate domains that need fetching vs. cached
-        to_fetch = []
-        cached_results = []
-
-        for domain in domains:
-            domain_name = self._parse_domain_name(domain)
-            stem = self._cache_stem(domain_name)
-            html_file = self.html_dir / f"{stem}.html"
-            image_file = self.images_dir / f"{stem}.png"
-
-            if use_cache and html_file.exists() and image_file.exists():
-                cached_results.append(
-                    {
-                        "url": domain,
-                        "domain": domain_name,
-                        "text_path": str(html_file.relative_to(self.cache_dir)),
-                        "image_path": str(image_file.relative_to(self.cache_dir)),
-                        "date_time_collected": datetime.now(UTC).isoformat(),
-                        "fetch_success": True,
-                        "cached": True,
-                        "error": None,
-                    }
-                )
+        entries: dict[str, dict] = {}
+        to_fetch: list[str] = []
+        for domain in dict.fromkeys(domains):
+            cached = use_cache and self._cached_entry(
+                domain, self._parse_domain_name(domain)
+            )
+            if cached:
+                entries[domain] = cached
             else:
                 to_fetch.append(domain)
 
-        # Parallel fetch for uncached domains
         if to_fetch:
+            # The fetcher reports the URL it fetched; map it back to the caller's input
+            # so a bare domain comes back as the bare domain it was asked as.
+            by_fetched_url = {_with_scheme(d): d for d in to_fetch}
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
-                    self.fetcher.fetch_batch(to_fetch, str(self.cache_dir))
+                    self.fetcher.fetch_batch(list(by_fetched_url), str(self.cache_dir))
                 )
-
-                # Process fetch results
-                fetched_results = []
-                for result in fetch_results:
-                    domain_name = self._parse_domain_name(result.url)
-                    stem = self._cache_stem(domain_name)
-                    collection_time = datetime.now(UTC)
-
-                    if result.success:
-                        # Save HTML content
-                        html_file = self.html_dir / f"{stem}.html"
-                        if result.html:
-                            with open(html_file, "w", encoding="utf-8") as f:
-                                f.write(result.html)
-
-                        fetched_results.append(
-                            {
-                                "url": result.url,
-                                "domain": domain_name,
-                                # Advertise each modality only if it was written;
-                                # see the single-domain path for why.
-                                "text_path": str(html_file.relative_to(self.cache_dir))
-                                if result.html
-                                else None,
-                                "image_path": str(
-                                    Path(result.screenshot_path).relative_to(
-                                        self.cache_dir
-                                    )
-                                )
-                                if result.screenshot_path
-                                else None,
-                                "snapshot_timestamp": result.snapshot_timestamp or None,
-                                "source": result.source,
-                                "date_time_collected": collection_time.isoformat()
-                                + "Z",
-                                "fetch_success": True,
-                                "cached": False,
-                                "error": result.error or None,
-                                "error_code": result.error_code or None,
-                                "title": result.title or None,
-                                "meta_description": result.meta_description or None,
-                            }
-                        )
-                    else:
-                        fetched_results.append(
-                            {
-                                "url": result.url,
-                                "domain": domain_name,
-                                "text_path": None,
-                                "image_path": None,
-                                "date_time_collected": collection_time.isoformat()
-                                + "Z",
-                                "fetch_success": False,
-                                "cached": False,
-                                "error": result.error,
-                                # Same as the single-domain path: without this a
-                                # detected bot wall arrives as `unknown`.
-                                "error_code": result.error_code or None,
-                            }
-                        )
-
-                return cached_results + fetched_results
-
             finally:
                 loop.close()
-        else:
-            return cached_results
+            for result in fetch_results:
+                domain = by_fetched_url.get(result.url, result.url)
+                # The batch fetcher chooses where screenshots go and reports it.
+                written = (
+                    Path(result.screenshot_path) if result.screenshot_path else None
+                )
+                entries[domain] = self._entry_from_result(
+                    domain, self._parse_domain_name(domain), result, written
+                )
+
+        return [
+            entries.get(d)
+            or self._failure_entry(
+                d, self._parse_domain_name(d), "no result returned by the fetcher"
+            )
+            for d in domains
+        ]
 
     def load_collection(self, collection_id: str) -> dict:
         """Load previously saved collection metadata.

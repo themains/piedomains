@@ -8,6 +8,7 @@ historical archive.org snapshots.
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import uuid
@@ -82,12 +83,15 @@ class DomainClassifier:
                         "domain": str,      # Parsed domain name
                         "text_path": str,   # HTML file, relative to cache_dir
                         "image_path": str,  # Screenshot, relative to cache_dir
-                        "date_time_collected": str,  # ISO 8601 timestamp
+                        "source": str,      # "live" or "archive"; null on failure
+                        "snapshot_timestamp": str,  # Archive capture used, or null
+                        "date_time_collected": str,  # ISO 8601, when it was fetched
                         "fetch_success": bool,  # Whether collection succeeded
                         "cached": bool,     # Whether data came from cache
-                        "error": str,       # Error if fetch_success is false
-                        "title": str,       # Page title (optional)
-                        "meta_description": str  # Meta description (optional)
+                        "error": str,       # Why a fetch or one modality failed
+                        "error_code": str,  # Stable code for that error, or null
+                        "title": str,       # Page title, or null
+                        "meta_description": str  # Meta description, or null
                     }
                 ],
                 "summary": {
@@ -105,7 +109,9 @@ class DomainClassifier:
                     "domain": str,          # Parsed domain name
                     "text_path": str,       # Path to HTML file
                     "image_path": str,      # Path to screenshot
-                    "date_time_collected": str,  # ISO 8601 timestamp
+                    "date_time_collected": str,  # ISO 8601, when it was fetched
+                    "source": str,          # "live" or "archive"
+                    "snapshot_timestamp": str,  # Archive capture used, or null
                     "model_used": str,      # e.g. "text/shallalist_ml"
                     "category": str,        # Highest-scoring category
                     "confidence": float,    # Its probability (0.0-1.0)
@@ -118,14 +124,15 @@ class DomainClassifier:
                     "reason": str,          # LLM reasoning (null for ML models)
                     "error": str,           # Error if classification failed
                     "raw_predictions": dict,  # Full probability distribution
-
-                    # Combined classification specific fields:
-                    "text_category": str,   # Text-only prediction
-                    "text_confidence": float,   # Text confidence
-                    "image_category": str,  # Image-only prediction
-                    "image_confidence": float   # Image confidence
+                    "status": str,          # "ok" or "failed"
+                    "stage": str,           # Where it failed: fetch/process/infer
+                    "error_code": str,      # Stable failure code, null when ok
+                    "retryable": bool       # Whether retrying could help
                 }
             ]
+
+        Every row has every key above, null where it does not apply, and there is
+        one row per input, in input order.
 
         Supported Categories:
             The 44 categories in :data:`piedomains.constants.classes`:
@@ -797,77 +804,121 @@ class DomainClassifier:
         return Piedomain.parse_url_to_domain(url_or_domain)
 
 
+# Every result row carries these keys, whatever path produced it. A row built from a
+# different source dict, or a key popped instead of set to None, otherwise surfaces as
+# a KeyError in the caller.
+_ROW_DEFAULTS: dict[str, object] = {
+    "url": None,
+    "domain": None,
+    "text_path": None,
+    "image_path": None,
+    "date_time_collected": None,
+    "source": None,
+    "snapshot_timestamp": None,
+    "model_used": None,
+    "category": None,
+    "confidence": None,
+    "reason": None,
+    "error": None,
+    "raw_predictions": None,
+}
+# Collection fields a classifier may not have copied onto its row.
+_FROM_COLLECTION = (
+    "text_path",
+    "image_path",
+    "date_time_collected",
+    "source",
+    "snapshot_timestamp",
+)
+
+
+def _complete_row(row: dict, entry: dict) -> dict:
+    """Fill every documented key, taking collection fields from the collection entry.
+
+    Args:
+        row: A result row, mutated in place.
+        entry: The collection entry for the same input, or ``{}``.
+
+    Returns:
+        dict: The same row.
+    """
+    for key in _FROM_COLLECTION:
+        if row.get(key) is None and entry.get(key) is not None:
+            row[key] = entry[key]
+    for key, default in _ROW_DEFAULTS.items():
+        row.setdefault(key, default)
+    row.setdefault("categories", [])
+    return row
+
+
 def _reconcile_with_requested(
     results: list[dict], requested: list[str], collection_data: dict | None = None
 ) -> list[dict]:
-    """Ensure every requested domain has a row, even if the pipeline lost it.
+    """Return one complete row per requested input, in the requested order.
 
     Domains can drop out between collection and classification -- a fetch that
     fails hard, a batch path that returns fewer rows than it was given. Without
-    this, such a domain is absent from both the results and the report, so
-    "what is missing?" cannot be answered: the report only ever counted the rows
-    it was handed.
+    this, such a domain is absent from both the results and the report. Rows are
+    matched to inputs by the input itself; a bare domain may also match by domain.
+    Matching every input by domain gave two pages of one site the same row and
+    dropped the other. A repeated input gets its own copy of the row.
 
     Args:
         results: Rows produced by classification, already annotated.
-        requested: The domains the caller asked about, in input order.
+        requested: The domains or URLs the caller asked about, in input order.
         collection_data: The collection envelope, so a synthesized row can carry
             the real fetch verdict (e.g. ``bot_blocked``) instead of ``unknown``.
 
     Returns:
-        list[dict]: One row per requested domain, in the requested order,
-        with synthesized failure rows for any that never came back.
+        list[dict]: One row per requested input, in the requested order, with
+        synthesized failure rows for any that never came back.
     """
     from .piedomain import Piedomain
 
-    fetch_verdict: dict[str, tuple[str, str | None]] = {}
+    entries: dict[str, dict] = {}
     for entry in (collection_data or {}).get("domains", []):
-        if not entry.get("fetch_success"):
-            name = entry.get("domain") or entry.get("url") or ""
-            fetch_verdict[name] = (
-                entry.get("error") or "no result returned by the pipeline",
-                entry.get("error_code"),
-            )
-
-    by_key: dict[str, dict] = {}
-    for row in results:
-        for key in (row.get("domain"), row.get("url")):
+        for key in (entry.get("url"), entry.get("domain")):
             if key:
-                by_key.setdefault(str(key), row)
+                entries.setdefault(str(key), entry)
+
+    by_url: dict[str, dict] = {}
+    by_domain: dict[str, dict] = {}
+    for row in results:
+        if row.get("url"):
+            by_url.setdefault(str(row["url"]), row)
+        if row.get("domain"):
+            by_domain.setdefault(str(row["domain"]), row)
 
     reconciled: list[dict] = []
-    seen: set[int] = set()
+    used: set[int] = set()
     for name in requested:
-        row = by_key.get(name) or by_key.get(Piedomain.parse_url_to_domain(name))
-        if row is not None:
-            if id(row) not in seen:
-                seen.add(id(row))
-                reconciled.append(row)
-            continue
         domain = Piedomain.parse_url_to_domain(name)
-        message, code = fetch_verdict.get(
-            domain,
-            fetch_verdict.get(name, ("no result returned by the pipeline", None)),
-        )
-        reconciled.append(
-            annotate(
+        entry = entries.get(name) or entries.get(domain) or {}
+        row = by_url.get(name)
+        if row is None and name == domain:
+            row = by_domain.get(domain)
+        if row is None:
+            row = annotate(
                 {
                     "url": name,
                     "domain": domain,
-                    "category": None,
-                    "confidence": None,
-                    "error": message,
+                    "error": entry.get("error") or "no result returned by the pipeline",
                     "status": "failed",
                     "stage": Stage.FETCH.value,
-                    "error_code": code or ErrorCode.UNKNOWN.value,
+                    "error_code": entry.get("error_code") or ErrorCode.UNKNOWN.value,
                 }
             )
-        )
-    # Anything the pipeline returned that we did not ask for is still reported.
+        elif id(row) in used:
+            row = copy.deepcopy(row)
+        used.add(id(row))
+        reconciled.append(_complete_row(row, entry))
+    # Anything the pipeline returned that we did not ask for is still reported. A
+    # second row for a repeated input was asked for, and is already represented.
+    asked = set(requested) | {Piedomain.parse_url_to_domain(n) for n in requested}
     for row in results:
-        if id(row) not in seen:
-            reconciled.append(row)
-            seen.add(id(row))
+        if id(row) not in used and not ({row.get("url"), row.get("domain")} & asked):
+            used.add(id(row))
+            reconciled.append(_complete_row(row, {}))
     return reconciled
 
 
@@ -952,7 +1003,7 @@ def _classify_domains_impl(
     classifier = DomainClassifier(cache_dir)
 
     if method == "combined":
-        return classifier.classify(domains, archive_date)
+        return classifier.classify(domains, archive_date, use_screenshots=True)
     elif method == "text":
         return classifier.classify_by_text(domains, archive_date)
     elif method == "images":
