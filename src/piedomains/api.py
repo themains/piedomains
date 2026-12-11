@@ -750,7 +750,8 @@ class DomainClassifier:
                 # The answer is the screenshot's. Keep the text row's fields (text_path
                 # and the rest of the row contract) but not its failure verdict
                 # (thin_content), which would mark a page with a prediction as failed.
-                for key in ("error", "error_code", "status", "stage", "retryable"):
+                merged["error"] = None
+                for key in ("error_code", "status", "stage", "retryable"):
                     merged.pop(key, None)
             merged["category"] = best
             merged["confidence"] = blended[best]

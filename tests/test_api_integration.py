@@ -416,7 +416,7 @@ class TestCombinedImageOnly(unittest.TestCase):
         row = run["results"][0]
         self.assertEqual(row["category"], "shopping")
         self.assertEqual(row["status"], "ok")
-        self.assertFalse(row.get("error"))
+        self.assertIsNone(row["error"])
         self.assertIsNone(row["error_code"])
         self.assertEqual(run["report"]["classified"], 1)
         # The row keeps the contract classify() promises on every row.
