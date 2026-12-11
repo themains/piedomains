@@ -83,11 +83,16 @@ class RobotsCache:
         user_agent: The full user-agent string we send.
         timeout: Seconds to wait for robots.txt itself.
         ttl: Seconds a parsed result stays good.
+        proxy: The egress proxy the browser uses (``proxy_server``), so robots.txt
+            goes through the same checks as the page. aiohttp takes an ``http://`` or
+            ``https://`` proxy; with any other kind the request fails before
+            connecting, and the fetch goes ahead as if there were no robots.txt.
     """
 
     user_agent: str
     timeout: float = 10.0
     ttl: float = ROBOTS_TTL_SECONDS
+    proxy: str = ""
     _cache: dict[str, _Entry] = field(default_factory=dict)
 
     async def _download(self, origin: str) -> tuple[str | None, bool]:
@@ -111,7 +116,11 @@ class RobotsCache:
                 # robots.txt is not worth a second place for a hostile host to send us.
                 # RFC 9309 permits following up to five hops; treating a 3xx as "no
                 # robots file" is the safer reading and costs almost nothing in practice.
-                session.get(f"{origin}/robots.txt", allow_redirects=False) as response,
+                session.get(
+                    f"{origin}/robots.txt",
+                    allow_redirects=False,
+                    proxy=self.proxy or None,
+                ) as response,
             ):
                 if response.status >= 500:
                     return None, False

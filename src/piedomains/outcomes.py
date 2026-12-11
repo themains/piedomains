@@ -217,6 +217,10 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     for marker, code in _CHROMIUM_NET_ERRORS.items():
         if marker in text:
             return code
+    # Every browser context refuses downloads, and Chromium then aborts the
+    # navigation with this message: the URL served a file, not a page.
+    if "download is starting" in text:
+        return ErrorCode.CONTENT_TYPE_REJECTED
 
     # Checked before the generic text rules: requests reports a certificate
     # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which

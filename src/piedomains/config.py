@@ -148,9 +148,8 @@ class Config:
         # "0.13" here would be wrong the moment anything else ships, and a crawler whose
         # UA misstates its version is worse than one that omits it.
         "user_agent": _default_user_agent(),
-        # Content validation and security settings
-        "enable_content_validation": True,  # Enable content-type and security checks
-        "content_safety_mode": "moderate",  # strict, moderate, permissive (default: moderate for better UX)
+        # Refuse URLs and responses that are not web pages (content_validation.py).
+        "enable_content_validation": True,
         # Allowed content types (MIME types)
         "allowed_content_types": [
             "text/html",
@@ -193,12 +192,8 @@ class Config:
             r".*\/attachment\/.*",  # Forced download attachments
             r".*[?&](download|attachment)=.*",  # Download parameters
         ],
-        # Content-Length thresholds by content type
-        "content_length_limits": {
-            "text/html": 5 * 1024 * 1024,  # 5MB for HTML
-            "application/pdf": 50 * 1024 * 1024,  # 50MB for PDF
-            "default": 10 * 1024 * 1024,  # 10MB default
-        },
+        # A page whose Content-Length says it is larger is refused (content_too_large).
+        "max_page_bytes": 5 * 1024 * 1024,
     }
 
     def __init__(self, config_dict: dict[str, Any] | None = None):
@@ -238,7 +233,6 @@ class Config:
                 "enable_content_validation",
                 lambda x: x.lower() in ("true", "1", "yes"),
             ),
-            "PIEDOMAINS_CONTENT_SAFETY_MODE": ("content_safety_mode", str),
         }
 
         for env_var, (config_key, type_func) in env_mappings.items():
@@ -296,11 +290,6 @@ class Config:
         return self._config["enable_content_validation"]
 
     @property
-    def content_safety_mode(self) -> str:
-        """Content safety mode: strict, moderate, or permissive."""
-        return self._config["content_safety_mode"]
-
-    @property
     def allowed_content_types(self) -> list:
         """List of allowed MIME types."""
         return self._config["allowed_content_types"]
@@ -314,11 +303,6 @@ class Config:
     def suspicious_url_patterns(self) -> list:
         """List of regex patterns for suspicious URLs."""
         return self._config["suspicious_url_patterns"]
-
-    @property
-    def content_length_limits(self) -> dict:
-        """Content length limits by content type."""
-        return self._config["content_length_limits"]
 
 
 # Global configuration instance

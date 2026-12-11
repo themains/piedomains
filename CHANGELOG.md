@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A URL is requested once, by the browser. A separate HEAD (or ranged GET) went
+  first, outside the configured proxy, and blocked other fetches while it waited. What
+  the page is now comes from the browser's own response: a type other than HTML, XML or
+  plain text is `content_type_rejected`, as is a forced download (which the browser
+  already refused to save; it was `unknown`), and a `Content-Length` over
+  `max_page_bytes` (5 MB) is `content_too_large`, as is a loaded page that turns out larger
+  (a missing or false `Content-Length` no longer gets past the limit). Before, a JSON or image URL was
+  fetched and classified. A URL whose path names a download (`setup.exe`) is
+  `content_type_rejected` too; it was `invalid_domain`.
+- robots.txt is requested through `proxy_server` when one is set, like the page.
 - A host name that does not resolve is tried on archive.org, like other failures the
   archive can answer. The address check returned `dns_error` before the fallback ran,
   on both the single and the batch path.
@@ -104,6 +114,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The `content_safety_mode` setting (`PIEDOMAINS_CONTENT_SAFETY_MODE`) and
+  `content_length_limits`, replaced by `max_page_bytes`. `ContentValidator` and its
+  sandbox suggestions; `content_validation` now has `url_refusal` and
+  `response_refusal`.
 - Modules nothing in the package called: `piedomain` (the legacy engine and its
   validators), `context_managers`, `http_client` and `utils`. Turning an input into a
   URL and a domain now lives in one module, `urls`, instead of five places. Only the

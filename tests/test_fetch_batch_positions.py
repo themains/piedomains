@@ -55,8 +55,6 @@ def _run(urls, paths, refused=()):
     with (
         patch("piedomains.fetchers.async_playwright", lambda: _Playwright()),
         patch.object(fetcher, "_address_check", address_check),
-        patch.object(fetcher, "_validate_url_offline", return_value=(True, "")),
-        patch.object(fetcher, "_validate_url_security", return_value=(True, "")),
         patch.object(fetcher, "_robots_allow", AsyncMock(return_value=True)),
         patch.object(fetcher, "_configure_page", AsyncMock()),
         patch.object(fetcher, "_extract_from_page", _extract),
