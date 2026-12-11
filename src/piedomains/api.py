@@ -90,6 +90,7 @@ class DomainClassifier:
                         "domain": str,      # Parsed domain name
                         "text_path": str,   # HTML file, relative to cache_dir
                         "image_path": str,  # Screenshot, relative to cache_dir
+                        # (load_collection makes both absolute)
                         "source": str,      # "live" or "archive"; null on failure
                         "snapshot_timestamp": str,  # Archive capture used, or null
                         "date_time_collected": str,  # ISO 8601, when it was fetched
