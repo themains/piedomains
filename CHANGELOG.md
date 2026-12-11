@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A screenshot that fails (a web font timing out) no longer fails the fetch. The text
+  that loaded is kept and classified; image classification reports
+  `missing_screenshot` for that page.
+- `classify_from_collection` reads a collection's files from the directory it was
+  collected into. The README's collect-then-classify example found no files,
+  because `DataCollector` saved to `data/` and the classifier looked in `cache/`.
 - `PIEDOMAINS_ALLOW_HOSTS` crashed `Config()` when set; it now takes a comma-separated
   list.
 - `PIEDOMAINS_LOG_LEVEL` sets the console log level. It was mapped to a setting
@@ -59,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of naming files itself.
 - Console logs go to stderr. On stdout they came before the CLI's results, so
   `--output json` did not parse.
+
+### Changed
+
+- `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
+  `data/`.
 
 ### Removed
 - Thirteen settings nothing read, and their environment variables: `block_media`,

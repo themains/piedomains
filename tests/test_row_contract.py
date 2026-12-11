@@ -458,3 +458,20 @@ def test_a_refresh_with_less_content_drops_the_old_html(web, tmp_path):
         PAGES["news.example"] = full
     assert row["error_code"] == "thin_content"
     assert not list((tmp_path / "html").glob("news.example*")), "stale HTML kept"
+
+
+def test_a_collection_replays_from_wherever_it_was_saved(web, tmp_path):
+    """The README's collect-then-classify example, with the two in different places.
+
+    Paths in a collection are relative to the collector's cache_dir; replay resolved
+    them against the classifier's, and the two defaults differed (data/ and cache/),
+    so the documented example found no files.
+    """
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    collection = DataCollector(cache_dir=str(tmp_path / "elsewhere")).collect_batch(ALL)
+    rows = classifier.classify_from_collection(collection, method="text")
+    assert rows[ALL.index("news.example")]["category"] == "news"
+    combined = classifier.classify_from_collection(collection, method="combined")
+    assert combined[ALL.index("news.example")]["category"] == "news"

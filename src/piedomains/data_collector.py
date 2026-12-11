@@ -33,14 +33,14 @@ class DataCollector:
     - Reproducible analysis workflows
 
     Example:
-        >>> collector = DataCollector(cache_dir="data")
+        >>> collector = DataCollector(cache_dir="cache")
         >>> data = collector.collect(["cnn.com", "bbc.com"])
         >>> # data is now JSON with file paths for downstream inference
     """
 
     def __init__(
         self,
-        cache_dir: str = "data",
+        cache_dir: str = "cache",
         archive_date: str | None = None,
         max_parallel: int | None = None,
     ):
