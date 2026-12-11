@@ -18,9 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also timed out became a permanent `cannot_classify`; it stays a retryable `timeout`.
   Other unexpected archive errors report `unknown` rather than claiming no capture.
 - An archived capture of a bot-challenge page is not classified as the site; it reports
-  `no_archive_snapshot`.
-- Error codes ignore URLs in the message: a DNS failure for a URL ending in
-  `/certificate_verify_failed` was reported as a permanent `tls_error`.
+  `no_archive_snapshot`. A challenge page that 0.16.0 cached from the archive is
+  refetched rather than reused.
+- A bot-protection vendor named in a page's text (a privacy notice mentioning
+  `captcha-delivery.com`) no longer marks the page as that vendor's challenge, and a
+  small homepage titled with its own domain counts as DataDome's stub only when it
+  has no text.
+- archive.org answering 5xx is a retryable `connection_error`, from both the capture
+  search and playback.
+- Error codes ignore URLs and request paths in the message: a DNS failure for a URL
+  ending in `/certificate_verify_failed` was reported as a permanent `tls_error`. An
+  HTTP status is recognized from its number (`status 503`), not from a URL in the
+  message.
 - Python `ssl` errors for a protocol or cipher mismatch (`NO_SHARED_CIPHER`,
   `TLSV1_ALERT_PROTOCOL_VERSION`, `UNSUPPORTED_PROTOCOL`) are `tls_error`, not a
   retryable `connection_error`, matching Chromium's equivalent.

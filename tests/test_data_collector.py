@@ -8,7 +8,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from piedomains import DataCollector, DomainClassifier, TextClassifier
 
@@ -414,3 +414,36 @@ class TestScreenshotWithoutText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCachedBlockPages(unittest.TestCase):
+    """0.16.0 cached archived challenge pages; they are refetched, not reused."""
+
+    CHALLENGE = (
+        "<html><head><title>Just a moment...</title></head><body>"
+        "<script>window._cf_chl_opt={cvId:'3'}</script></body></html>"
+    )
+
+    def test_a_cached_challenge_is_not_a_hit(self):
+        from piedomains.fetchers import FetchResult
+
+        with tempfile.TemporaryDirectory() as cache:
+            collector = DataCollector(cache_dir=cache, archive_date="20240101")
+            stem = "etsy.com@20240101"
+            (collector.html_dir / f"{stem}.html").write_text(self.CHALLENGE)
+            (collector.images_dir / f"{stem}.png").write_bytes(b"png")
+            refused = FetchResult(
+                url="https://etsy.com",
+                success=False,
+                error="archived capture is a challenge",
+                error_code="no_archive_snapshot",
+            )
+            with patch.object(collector.fetcher, "fetch_both", return_value=refused):
+                single = collector.collect(["etsy.com"])["domains"][0]
+            with patch.object(
+                collector.fetcher, "fetch_batch", AsyncMock(return_value=[refused])
+            ):
+                batch = collector.collect_batch(["etsy.com"])["domains"][0]
+            for entry in (single, batch):
+                self.assertFalse(entry["fetch_success"])
+                self.assertFalse(entry.get("cached"))

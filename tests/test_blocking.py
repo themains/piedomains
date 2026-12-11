@@ -142,6 +142,28 @@ class TestFalsePositives(unittest.TestCase):
             with self.subTest(html=html[:60]):
                 self.assertFalse(detect_block(html, domain="example.org"))
 
+    def test_a_page_that_names_a_vendor_in_its_text(self):
+        """A privacy notice mentioning the vendor's domain is not its challenge."""
+        html = (
+            "<html><head><title>Privacy notice</title></head><body><p>"
+            + "We use a bot-protection service; its scripts load from "
+            "captcha-delivery.com and challenges.cloudflare.com. "
+            * 3
+            + "</p></body></html>"
+        )
+        d = detect_block(html, domain="example.org")
+        self.assertFalse(d.blocked, f"flagged as {d.vendor}: {d.reason}")
+
+    def test_a_short_homepage_titled_with_its_domain(self):
+        """DataDome's stub has no text; a real small homepage does."""
+        html = (
+            "<html><head><title>example.org</title></head><body><p>"
+            + " ".join(["welcome"] * 35)
+            + "</p></body></html>"
+        )
+        d = detect_block(html, domain="example.org")
+        self.assertFalse(d.blocked, f"flagged as {d.vendor}: {d.reason}")
+
     def test_denial_wording_in_legal_copy(self):
         d = detect_block(HEALTHY_WITH_LEGAL_TEXT, domain="bankofamerica.com")
         self.assertFalse(d.blocked, f"flagged as {d.vendor}: {d.reason}")

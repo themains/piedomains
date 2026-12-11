@@ -122,6 +122,22 @@ class TestClassifyException(unittest.TestCase):
         )
         self.assertEqual(classify_exception(RuntimeError(message)), ErrorCode.DNS_ERROR)
 
+    def test_messages_that_quote_a_url_keep_their_code(self):
+        cases = {
+            # requests prints the path without a scheme
+            "HTTPSConnectionPool(host='x.test', port=443): Max retries exceeded with "
+            'url: /unsupported_protocol (Caused by NameResolutionError("Failed to '
+            "resolve 'x.test' ([Errno 8] nodename nor servname provided, or not "
+            'known)"))': ErrorCode.DNS_ERROR,
+            '{"url":"https://example.org/","error":"net::ERR_NAME_NOT_RESOLVED"}': (
+                ErrorCode.DNS_ERROR
+            ),
+            "Unexpected status 503 for https://example.org/": ErrorCode.HTTP_ERROR,
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message[:50]):
+                self.assertEqual(classify_exception(RuntimeError(message)), expected)
+
     def test_protocol_and_cipher_mismatches_are_tls_errors(self):
         """The server and client share no protocol or cipher: retrying cannot help."""
         for reason in (

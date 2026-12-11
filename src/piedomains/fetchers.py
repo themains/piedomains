@@ -7,6 +7,7 @@ Unified pipeline for HTML, text extraction, and screenshots.
 
 import asyncio
 import contextlib
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1071,6 +1072,13 @@ class PlaywrightFetcher(BaseFetcher):
             loop.close()
 
 
+# archive.org answering 5xx says it is struggling, not that it has no capture. The
+# wayback client reports it as "503 Server Error: ..." from the CDX search and as
+# "503 error while loading memento ..." from playback, and only wraps timeouts in
+# WaybackRetryError.
+_ARCHIVE_SERVER_ERROR = re.compile(r"\b5\d\d (?:server )?error\b", re.IGNORECASE)
+
+
 class ArchiveFetcher(BaseFetcher):
     """Fetch historical snapshots from archive.org via the CDX + Memento APIs.
 
@@ -1303,7 +1311,11 @@ class ArchiveFetcher(BaseFetcher):
             return result
         except (NoMementoError, MementoPlaybackError) as e:
             result.error = f"no usable capture near {self.target_date}: {e}"
-            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            result.error_code = (
+                ErrorCode.CONNECTION_ERROR.value
+                if _ARCHIVE_SERVER_ERROR.search(str(e))
+                else ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            )
             return result
         except WaybackRetryError as e:
             # Retries ran out on timeouts or 5xx: archive.org never said whether it has
@@ -1314,7 +1326,11 @@ class ArchiveFetcher(BaseFetcher):
             return result
         except WaybackException as e:
             result.error = f"archive.org error: {e}"
-            result.error_code = ErrorCode.UNKNOWN.value
+            result.error_code = (
+                ErrorCode.CONNECTION_ERROR.value
+                if _ARCHIVE_SERVER_ERROR.search(str(e))
+                else ErrorCode.UNKNOWN.value
+            )
             return result
 
         if record is None:

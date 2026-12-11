@@ -130,7 +130,11 @@ _TLS_MARKERS: tuple[str, ...] = (
 
 #: URLs in an error message. A path that spells an error name
 #: (`/docs/certificate_verify_failed`) must not decide the code.
-_URL = re.compile(r"\b(?:https?|wss?)://\S+")
+# URLs and request paths in a message name the page, not the failure: a path
+# ending /certificate_verify_failed must not read as a TLS error. requests prints
+# the path without a scheme ("with url: /path"); JSON quotes the URL.
+_URL = re.compile(r"\b(?:https?|wss?)://[^\s\"'<>]+|\burl: /\S*")
+_HTTP_STATUS = re.compile(r"\b(?:status|http)(?: code)?:? [1-5]\d\d\b")
 
 #: TLS failures that are often transient (a reset or a middlebox mid-handshake),
 #: kept retryable rather than frozen into a permanent verdict.
@@ -232,7 +236,7 @@ def classify_exception(exc: BaseException) -> ErrorCode:
         return ErrorCode.NO_ARCHIVE_SNAPSHOT
     if "connection" in text:
         return ErrorCode.CONNECTION_ERROR
-    if "status" in text and "http" in text:
+    if _HTTP_STATUS.search(text):
         return ErrorCode.HTTP_ERROR
     return ErrorCode.UNKNOWN
 

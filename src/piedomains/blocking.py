@@ -29,13 +29,22 @@ from dataclasses import dataclass
 
 __all__ = ["BlockDetection", "detect_block", "is_thin"]
 
-#: Unambiguous: these appear only on an actual challenge/denial page.
+#: Unambiguous: these appear only on an actual challenge/denial page. Matched in
+#: markup only (tags and script bodies), because a page's prose can name them: a
+#: privacy notice saying its bot protection loads from captcha-delivery.com.
 _STRONG_MARKERS: dict[str, tuple[str, ...]] = {
     "datadome": ("captcha-delivery.com", "geo.captcha-delivery"),
     "cloudflare": ("cf_chl_opt", "cf-browser-verification", "cf-please-wait"),
+}
+
+#: Also unambiguous, but printed as the visible text of the block page itself.
+_STRONG_TEXT_MARKERS: dict[str, tuple[str, ...]] = {
     "imperva": ("incapsula incident id",),
     "akamai": ("reference #18.",),
 }
+
+_SCRIPT_RE = re.compile(r"<(script|style)\b[^>]*>(.*?)</\1\s*>", re.I | re.S)
+_TAG_RE = re.compile(r"<[^>]*>")
 
 #: Ambiguous: the vendor's script is present, but plenty of healthy pages embed
 #: these. Only a block when corroborated by :func:`_looks_like_interstitial`.
@@ -113,6 +122,36 @@ class BlockDetection:
         return self.blocked
 
 
+def _markup(html: str) -> str:
+    """Tags and script/style bodies: everything but the text a visitor reads.
+
+    Args:
+        html: Raw response body, lowercased.
+
+    Returns:
+        str: The markup, concatenated.
+    """
+    scripts = " ".join(m.group(2) for m in _SCRIPT_RE.finditer(html))
+    return scripts + " " + " ".join(_TAG_RE.findall(html))
+
+
+def _visible_words(html: str) -> int:
+    """Roughly how many words a visitor sees.
+
+    Args:
+        html: Raw response body.
+
+    Returns:
+        int: Word count outside tags, scripts and styles.
+    """
+    return len(_TAG_RE.sub(" ", _SCRIPT_RE.sub(" ", html)).split())
+
+
+#: A stub titled with its own domain says nothing else. A real small homepage with
+#: that title has text.
+_STUB_MAX_WORDS = 10
+
+
 def _title_of(html: str) -> str:
     """Extract a page title, lowercased and stripped.
 
@@ -140,7 +179,12 @@ def _looks_like_interstitial(html: str, domain: str) -> bool:
     title = _title_of(html)
     if title in _CHALLENGE_TITLES:
         return True
-    if domain and title == domain.strip().lower() and len(html) < 4000:
+    if (
+        domain
+        and title == domain.strip().lower()
+        and len(html) < 4000
+        and _visible_words(html) <= _STUB_MAX_WORDS
+    ):
         return True
     return len(html) < _INTERSTITIAL_MAX_BYTES and bool(_DENIAL_TEXT.search(html))
 
@@ -162,8 +206,15 @@ def detect_block(
         return BlockDetection(False)
 
     lowered = html.lower()
+    markup = _markup(lowered)
 
     for vendor, markers in _STRONG_MARKERS.items():
+        for marker in markers:
+            if marker in markup:
+                return BlockDetection(
+                    True, vendor, f"{vendor} challenge page served instead of content"
+                )
+    for vendor, markers in _STRONG_TEXT_MARKERS.items():
         for marker in markers:
             if marker in lowered:
                 return BlockDetection(
@@ -195,7 +246,12 @@ def detect_block(
                         True, vendor, f"{vendor} interstitial served instead of content"
                     )
         # Small page whose only content is its own domain name: DataDome's stub.
-        if domain and len(html) < 4000 and title == domain.strip().lower():
+        if (
+            domain
+            and len(html) < 4000
+            and title == domain.strip().lower()
+            and _visible_words(html) <= _STUB_MAX_WORDS
+        ):
             return BlockDetection(
                 True, "stub", "stub page whose only content is the domain name"
             )

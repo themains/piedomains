@@ -268,6 +268,20 @@ class TestArchiveUnreachable(unittest.TestCase):
         self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
         self.assertIn(ErrorCode(out.error_code), RETRYABLE)
 
+    def test_archive_server_errors_are_retryable(self):
+        from wayback.exceptions import MementoPlaybackError, WaybackException
+
+        for error in (
+            WaybackException("503 Server Error: Service Unavailable for url: x"),
+            MementoPlaybackError("503 error while loading memento at https://x"),
+        ):
+            with (
+                self.subTest(error=type(error).__name__),
+                patch.object(ArchiveFetcher, "_fetch_html", side_effect=error),
+            ):
+                out = run(ArchiveFetcher("20260101").fetch_single("etsy.com"))
+                self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
+
     def test_a_live_timeout_stays_a_timeout(self):
         """Before, this became a permanent cannot_classify."""
         live = FetchResult(
