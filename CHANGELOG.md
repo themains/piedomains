@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Requests a page makes itself (images, scripts, frames) go through the address check
   too. Only the page URL was checked, so a public page could make the browser request
-  `http://169.254.169.254/` or an intranet host.
+  the cloud metadata address `169.254.169.254` or an intranet host.
 - A URL's user name and password are redacted (`https://***@host/`) in log messages,
   and such a URL, or one on an `allow_hosts` host, is not sent to archive.org on
   fallback.
