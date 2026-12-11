@@ -132,8 +132,9 @@ _TLS_MARKERS: tuple[str, ...] = (
 #: (`/docs/certificate_verify_failed`) must not decide the code.
 # URLs and request paths in a message name the page, not the failure: a path
 # ending /certificate_verify_failed must not read as a TLS error. requests prints
-# the path without a scheme ("with url: /path"); JSON quotes the URL.
-_URL = re.compile(r"\b(?:https?|wss?)://[^\s\"'<>]+|\burl: /\S*")
+# the path without a scheme ("with url: /path"); JSON quotes the URL. An
+# apostrophe is part of a path (/O'Reilly/), so only a double quote ends one.
+_URL = re.compile(r"\b(?:https?|wss?)://[^\s\"<>]+|\burl: /\S*")
 _HTTP_STATUS = re.compile(r"\b(?:status|http)(?: code)?:? [1-5]\d\d\b")
 
 #: TLS failures that are often transient (a reset or a middlebox mid-handshake),
@@ -202,7 +203,9 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     # httpx and requests attach the response; its status is the fact, and their
     # messages put it beside URLs that are stripped below.
     status = getattr(getattr(exc, "response", None), "status_code", None)
-    if isinstance(status, int) and 400 <= status < 600:
+    if status == 429:
+        return ErrorCode.ARCHIVE_RATE_LIMITED
+    if isinstance(status, int) and 300 <= status < 600:
         return ErrorCode.HTTP_ERROR
 
     name = type(exc).__name__.lower()

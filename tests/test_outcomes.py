@@ -139,6 +139,10 @@ class TestClassifyException(unittest.TestCase):
             "Page.goto: net::ERR_NAME_NOT_RESOLVED at "
             "https://x.test/O'Reilly/unsupported_protocol"
         ] = ErrorCode.DNS_ERROR
+        cases[
+            "Page.goto: net::ERR_CONNECTION_REFUSED at "
+            "https://x.test/O'Reilly/unsupported_protocol"
+        ] = ErrorCode.CONNECTION_ERROR
         for message, expected in cases.items():
             with self.subTest(message=message[:50]):
                 self.assertEqual(classify_exception(RuntimeError(message)), expected)
@@ -153,10 +157,15 @@ class TestClassifyException(unittest.TestCase):
                 )
                 self.response = type("Response", (), {"status_code": code})()
 
-        for code in (403, 503):
+        for code, expected in {
+            302: ErrorCode.HTTP_ERROR,
+            304: ErrorCode.HTTP_ERROR,
+            403: ErrorCode.HTTP_ERROR,
+            429: ErrorCode.ARCHIVE_RATE_LIMITED,
+            503: ErrorCode.HTTP_ERROR,
+        }.items():
             with self.subTest(code=code):
-                exc = StatusError(code)
-                self.assertEqual(classify_exception(exc), ErrorCode.HTTP_ERROR)
+                self.assertEqual(classify_exception(StatusError(code)), expected)
 
     def test_protocol_and_cipher_mismatches_are_tls_errors(self):
         """The server and client share no protocol or cipher: retrying cannot help."""
