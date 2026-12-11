@@ -745,10 +745,13 @@ class DomainClassifier:
                 continue
 
             best = max(blended, key=lambda k: blended[k])
-            # Without text, the answer is the screenshot's, so the row is too: the text
-            # row carries the text model's error (thin_content), which would mark a
-            # page that has a prediction as failed.
-            merged = dict(row if text_probs else image_row)
+            merged = dict(row)
+            if not text_probs:
+                # The answer is the screenshot's. Keep the text row's fields (text_path
+                # and the rest of the row contract) but not its failure verdict
+                # (thin_content), which would mark a page with a prediction as failed.
+                for key in ("error", "error_code", "status", "stage", "retryable"):
+                    merged.pop(key, None)
             merged["category"] = best
             merged["confidence"] = blended[best]
             merged["raw_predictions"] = blended

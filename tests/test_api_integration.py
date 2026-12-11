@@ -377,8 +377,12 @@ class TestCombinedImageOnly(unittest.TestCase):
                 "category": None,
                 "confidence": 0.0,
                 "raw_predictions": None,
+                "text_path": "html/thin.example.html",
+                "reason": None,
                 "error": "Page has too little text to classify",
                 "error_code": "thin_content",
+                "status": "failed",
+                "retryable": False,
             }
         ]
         image_rows = [
@@ -413,7 +417,11 @@ class TestCombinedImageOnly(unittest.TestCase):
         self.assertEqual(row["category"], "shopping")
         self.assertEqual(row["status"], "ok")
         self.assertFalse(row.get("error"))
+        self.assertIsNone(row["error_code"])
         self.assertEqual(run["report"]["classified"], 1)
+        # The row keeps the contract classify() promises on every row.
+        self.assertEqual(row["text_path"], "html/thin.example.html")
+        self.assertIn("reason", row)
 
 
 # Performance and benchmark tests
