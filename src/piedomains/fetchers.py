@@ -600,6 +600,21 @@ class PlaywrightFetcher(BaseFetcher):
             with contextlib.suppress(Exception):
                 await page.wait_for_load_state("networkidle", timeout=quiet)
 
+            # Content-Length can be absent or false, so measure what actually loaded
+            # before copying it out of the browser. The navigation timeout already
+            # bounds how long a download can run.
+            limit = int(self.config.get("max_page_bytes", 5 * 1024 * 1024))
+            size = await page.evaluate(
+                "() => (document.documentElement?.outerHTML.length ?? 0)"
+            )
+            if size > limit:
+                result.error = (
+                    f"page is {size:,} characters, over the {limit:,}-byte limit"
+                )
+                result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
+                logger.warning(f"{url}: {result.error}")
+                return result
+
             # Extract HTML. A site that redirects after DOMContentLoaded (e.g.
             # outlook.com -> login) can be mid-navigation here, and page.content()
             # raises "Unable to retrieve content because the page is navigating".

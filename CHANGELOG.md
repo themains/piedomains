@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page is now comes from the browser's own response: a type other than HTML, XML or
   plain text is `content_type_rejected`, as is a forced download (which the browser
   already refused to save; it was `unknown`), and a `Content-Length` over
-  `max_page_bytes` (5 MB) is `content_too_large`. Before, a JSON or image URL was
+  `max_page_bytes` (5 MB) is `content_too_large`, as is a loaded page that turns out larger
+  (a missing or false `Content-Length` no longer gets past the limit). Before, a JSON or image URL was
   fetched and classified. A URL whose path names a download (`setup.exe`) is
   `content_type_rejected` too; it was `invalid_domain`.
 - robots.txt is requested through `proxy_server` when one is set, like the page.

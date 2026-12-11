@@ -74,6 +74,8 @@ _ROUTES = {
     "/page": ("text/html", {}, _PAGE),
     "/data": ("application/json", {}, b'{"a": 1}'),
     "/file": ("text/html", {"Content-Disposition": "attachment; filename=x"}, _PAGE),
+    # Chunked, so there is no Content-Length to read: only the loaded page tells.
+    "/big": ("text/html", {"Transfer-Encoding": "chunked"}, _PAGE * 400),
 }
 
 
@@ -91,9 +93,15 @@ class _Server(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         for name, value in extra.items():
             self.send_header(name, value)
-        self.send_header("Content-Length", str(len(body)))
+        chunked = extra.get("Transfer-Encoding") == "chunked"
+        if not chunked:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        if self.command == "GET":
+        if self.command != "GET":
+            return
+        if chunked:
+            self.wfile.write(f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n")
+        else:
             self.wfile.write(body)
 
     def do_GET(self):
@@ -143,6 +151,15 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
         result = self._fetch("/data")
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ErrorCode.CONTENT_TYPE_REJECTED.value)
+
+    def test_a_page_with_no_length_header_is_still_measured(self):
+        from piedomains.config import configure, get_config
+
+        self.addCleanup(configure, max_page_bytes=get_config().get("max_page_bytes"))
+        configure(max_page_bytes=100_000)
+        result = self._fetch("/big")
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
 
     def test_a_forced_download_is_refused_and_named(self):
         result = self._fetch("/file")
