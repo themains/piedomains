@@ -79,7 +79,6 @@ class DataCollector:
         self.config = get_config()
         self.cache_dir = Path(cache_dir)
         self.archive_date = archive_date
-        self.max_parallel = max_parallel or self.config.get("max_parallel", 4)
 
         # Create organized directory structure
         self.html_dir = self.cache_dir / "html"
@@ -96,9 +95,12 @@ class DataCollector:
             dir_path.mkdir(parents=True, exist_ok=True)
 
         # Initialize fetcher
+        # Pass only an explicit value: each fetcher falls back to its own setting, and
+        # filling in the live `max_parallel` here overrode `archive_max_parallel`.
         self.fetcher = get_fetcher(
-            archive_date=self.archive_date, max_parallel=self.max_parallel
+            archive_date=self.archive_date, max_parallel=max_parallel
         )
+        self.max_parallel = self.fetcher.max_parallel
 
         logger.info(f"Initialized DataCollector with cache_dir: {self.cache_dir}")
 

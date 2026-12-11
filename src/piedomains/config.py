@@ -136,21 +136,11 @@ class Config:
         # How stale a capture may be and still stand in for the live page.
         # Corpus builds can widen this; the live API should not.
         "archive_max_age_days": 365,
-        # Block heavy resources
-        "block_media": True,
+        # Resource types the browser does not load.
         "block_resources": ["media", "video", "font", "websocket", "manifest"],
         # Retry settings
         "max_retries": 3,
         "retry_delay": 1,  # seconds
-        # Model settings
-        "model_cache_dir": None,  # Will use default if None
-        "image_size": (254, 254),
-        # Batch processing
-        "batch_size": 50,  # For processing large numbers of domains
-        "parallel_workers": 4,  # For concurrent processing
-        # File settings
-        "html_extension": ".html",
-        "image_extension": ".png",
         # User agent for HTTP requests
         # Identify ourselves and give operators a way to ask us to stop. The previous
         # value impersonated Chrome on macOS, which is dishonest, contradicts this
@@ -160,17 +150,9 @@ class Config:
         # "0.13" here would be wrong the moment anything else ships, and a crawler whose
         # UA misstates its version is worse than one that omits it.
         "user_agent": _default_user_agent(),
-        # Legacy WebDriver settings for backward compatibility
-        "webdriver_timeout": 30,
-        "webdriver_window_size": "1280,1024",
-        # Logging
-        "log_level": "INFO",
-        "log_format": "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         # Content validation and security settings
         "enable_content_validation": True,  # Enable content-type and security checks
         "content_safety_mode": "moderate",  # strict, moderate, permissive (default: moderate for better UX)
-        "max_content_length": 10 * 1024 * 1024,  # 10MB max download size
-        "sandbox_mode_required": False,  # Force sandbox execution for risky content
         # Allowed content types (MIME types)
         "allowed_content_types": [
             "text/html",
@@ -240,16 +222,15 @@ class Config:
         """Load configuration from environment variables."""
         env_mappings = {
             "PIEDOMAINS_HTTP_TIMEOUT": ("http_timeout", int),
-            "PIEDOMAINS_WEBDRIVER_TIMEOUT": ("webdriver_timeout", int),
-            "PIEDOMAINS_PAGE_LOAD_TIMEOUT": ("page_load_timeout", int),
             "PIEDOMAINS_MAX_RETRIES": ("max_retries", int),
             "PIEDOMAINS_RETRY_DELAY": ("retry_delay", float),
-            "PIEDOMAINS_SCREENSHOT_WAIT": ("screenshot_wait_time", int),
-            "PIEDOMAINS_WINDOW_SIZE": ("webdriver_window_size", str),
-            "PIEDOMAINS_BATCH_SIZE": ("batch_size", int),
-            "PIEDOMAINS_PARALLEL_WORKERS": ("parallel_workers", int),
             "PIEDOMAINS_USER_AGENT": ("user_agent", str),
-            "PIEDOMAINS_ALLOW_HOSTS": ("allow_hosts", "csv"),
+            # Comma-separated. The type was the string "csv", which is not callable, so
+            # setting this variable crashed.
+            "PIEDOMAINS_ALLOW_HOSTS": (
+                "allow_hosts",
+                lambda x: [h.strip() for h in x.split(",") if h.strip()],
+            ),
             "PIEDOMAINS_PROXY_SERVER": ("proxy_server", str),
             "PIEDOMAINS_EXTRACTOR": ("extractor", str),
             "PIEDOMAINS_MULTILABEL_THRESHOLD": ("multilabel_threshold", float),
@@ -257,17 +238,11 @@ class Config:
                 "filter_non_english",
                 lambda x: x.lower() in ("true", "1", "yes"),
             ),
-            "PIEDOMAINS_LOG_LEVEL": ("log_level", str),
             "PIEDOMAINS_ENABLE_CONTENT_VALIDATION": (
                 "enable_content_validation",
                 lambda x: x.lower() in ("true", "1", "yes"),
             ),
             "PIEDOMAINS_CONTENT_SAFETY_MODE": ("content_safety_mode", str),
-            "PIEDOMAINS_MAX_CONTENT_LENGTH": ("max_content_length", int),
-            "PIEDOMAINS_SANDBOX_MODE_REQUIRED": (
-                "sandbox_mode_required",
-                lambda x: x.lower() in ("true", "1", "yes"),
-            ),
         }
 
         for env_var, (config_key, type_func) in env_mappings.items():
@@ -323,16 +298,6 @@ class Config:
         return self._config["http_timeout"]
 
     @property
-    def webdriver_timeout(self) -> int:
-        """WebDriver timeout in seconds."""
-        return self._config["webdriver_timeout"]
-
-    @property
-    def page_load_timeout(self) -> int:
-        """Page load timeout in seconds."""
-        return self._config["page_load_timeout"]
-
-    @property
     def max_retries(self) -> int:
         """Maximum number of retries for failed operations."""
         return self._config["max_retries"]
@@ -343,34 +308,9 @@ class Config:
         return self._config["retry_delay"]
 
     @property
-    def screenshot_wait_time(self) -> int:
-        """Wait time after loading page before screenshot."""
-        return self._config["screenshot_wait_time"]
-
-    @property
-    def webdriver_window_size(self) -> str:
-        """WebDriver window size."""
-        return self._config["webdriver_window_size"]
-
-    @property
-    def batch_size(self) -> int:
-        """Batch size for processing domains."""
-        return self._config["batch_size"]
-
-    @property
-    def parallel_workers(self) -> int:
-        """Number of parallel workers."""
-        return self._config["parallel_workers"]
-
-    @property
     def user_agent(self) -> str:
         """User agent string for HTTP requests."""
         return self._config["user_agent"]
-
-    @property
-    def image_size(self) -> tuple:
-        """Image size for model input."""
-        return self._config["image_size"]
 
     @property
     def enable_content_validation(self) -> bool:
@@ -381,16 +321,6 @@ class Config:
     def content_safety_mode(self) -> str:
         """Content safety mode: strict, moderate, or permissive."""
         return self._config["content_safety_mode"]
-
-    @property
-    def max_content_length(self) -> int:
-        """Maximum content length to download."""
-        return self._config["max_content_length"]
-
-    @property
-    def sandbox_mode_required(self) -> bool:
-        """Whether sandbox mode is required for risky content."""
-        return self._config["sandbox_mode_required"]
 
     @property
     def allowed_content_types(self) -> list:
