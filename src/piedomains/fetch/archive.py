@@ -296,6 +296,13 @@ class ArchiveFetcher(BaseFetcher):
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
 
+        # The same limit as a live page, checked before anything parses it.
+        limit = self.config.max_page_bytes
+        if len(html.encode("utf-8", errors="replace")) > limit:
+            result.error = f"archived page is over the {limit:,}-byte limit"
+            result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
+            return result
+
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")

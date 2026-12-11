@@ -21,6 +21,7 @@ Example:
 import json
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -92,6 +93,28 @@ class _ContextFilter(logging.Filter):
         for key, value in _context.items():
             if not hasattr(record, key):
                 setattr(record, key, value)
+        return True
+
+
+_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@")
+
+
+class _RedactFilter(logging.Filter):
+    """Replace a URL's user name and password with ``***`` in every message."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Redact credentials from the formatted message.
+
+        Args:
+            record: The record being emitted.
+
+        Returns:
+            bool: Always True; the record is never dropped.
+        """
+        message = record.getMessage()
+        redacted = _USERINFO.sub(r"\1***@", message)
+        if redacted != message:
+            record.msg, record.args = redacted, ()
         return True
 
 
@@ -233,6 +256,7 @@ def configure_logging(
     console_handler.setLevel(level)
     console_handler.setFormatter(console_formatter)
     console_handler.addFilter(_ContextFilter())
+    console_handler.addFilter(_RedactFilter())
     logger.addHandler(console_handler)
 
     # File handler (optional)
@@ -245,6 +269,7 @@ def configure_logging(
             file_handler = logging.FileHandler(file_path)
             file_handler.setLevel(file_level)
             file_handler.setFormatter(logging.Formatter(DETAILED_FORMAT))
+            file_handler.addFilter(_RedactFilter())
             logger.addHandler(file_handler)
 
             logger.info(f"File logging enabled: {file_path}")

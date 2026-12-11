@@ -36,8 +36,18 @@ class PlaywrightFetcher(BaseFetcher):
         async def handle_route(route):
             if route.request.resource_type in blocked_resources:
                 await route.abort()
-            else:
-                await route.continue_()
+                return
+            # Every request the page makes, not only the page itself: a public page
+            # can embed <img src="http://169.254.169.254/...">. Verdicts are cached
+            # per host. Redirect hops and service workers never reach this handler;
+            # netsafety.py says what covers those.
+            target = route.request.url
+            if target.startswith(("http://", "https://")) and (
+                await self._address_check(target)
+            ):
+                await route.abort()
+                return
+            await route.continue_()
 
         await page.route("**/*", handle_route)
 

@@ -26,6 +26,9 @@ into ``127.0.0.1`` and the address check catches it. A parse-only guard is bypas
 may prefer a different record than the one we looked at, so "the first address was global"
 proves nothing about the connection that actually happens.
 
+The page URL and every request the page itself makes (images, scripts, frames) are
+checked; the second through the browser's route handler.
+
 What this does **not** protect against, and each of these is real:
 
 1. **Server-side redirects.** Chromium follows 3xx hops internally and Playwright does not

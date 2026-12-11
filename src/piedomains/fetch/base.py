@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 from ..config import get_config
 from ..logs import get_logger
@@ -162,6 +163,16 @@ class BaseFetcher:
         if result.error_code not in _ARCHIVE_RECOVERABLE:
             return result
         if not self.config.archive_fallback:
+            return result
+        # archive.org is a third party. A URL carrying a user name or password, or an
+        # internal host the caller exempted from the address check, is not sent there.
+        parts = urlsplit(result.url)
+        if parts.username or parts.password:
+            return result
+        if (
+            host_key(parts.hostname or "").strip("[]")
+            in self._address_guard().allow_hosts
+        ):
             return result
 
         domain = domain_of(result.url)
