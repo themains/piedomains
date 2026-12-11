@@ -73,7 +73,7 @@ dependencies = [
     "idna>=3.10",
     "pydantic-settings>=2.14.1",
 ]
-version = "0.16.0"
+version = "0.17.0"
 
 [project.urls]
 Homepage = "https://github.com/themains/piedomains"

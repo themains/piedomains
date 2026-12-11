@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-11
+
 ### Fixed
 - Requests a page makes itself (images, scripts, frames) go through the address check
   too. Only the page URL was checked, so a public page could make the browser request
