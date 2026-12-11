@@ -33,7 +33,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of switching the screenshot model off for the whole run.
 - `classify_domains(method="combined")` and the CLI's `--method combined` use
   screenshots. They called the text-only path.
-- Batch collection returns bare-domain inputs as given, not as `https://` URLs.
+- Each input's row now comes from that input's own fetch. Rows, collection entries
+  and screenshots were matched by URL or domain, so two spellings of one page
+  (`a.com`, `https://a.com`), a repeated input, or two pages of one site could get each
+  other's answer, error code or screenshot. They are paired by position now, and a
+  classifier or collection that drops an input raises instead of being papered over.
+- A page named more than once in one call is fetched once, on every path; before,
+  the single-page path fetched each occurrence and the batch path fetched once per
+  chunk of 10.
+- `site.example/catalog` and `site.example/catalog/` are separate pages in the cache.
+  `paper.example?lang=en` parses to the domain `paper.example`.
+- `PlaywrightFetcher.fetch_batch` returns results in input order, as documented, and
+  writes each input's screenshot to that input's path.
+- `classify_from_collection` returns one complete, annotated row per collected input,
+  like `classify()`; its `output_file` holds the rows and a run report. The report's
+  `missing` lists inputs as given, so two pages of one site are told apart.
+- A cache write that fails (a read-only file, a full disk) fails that page instead of
+  ending the run. A refresh drops the old fetch record before replacing any file, so
+  the cache never describes a new screenshot with an old fetch. A corrupt record is a
+  cache miss, not a crash.
 - Two pages of one site are fetched, cached and classified separately. The cache was
   keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
   and one prediction. A page other than the site root is now keyed by its path and

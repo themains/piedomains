@@ -8,6 +8,8 @@ of them. Only the network and the models are faked.
 """
 
 import asyncio
+import json
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -64,22 +66,35 @@ PAGES = {
     # Two pages of one site, with different content.
     "site.example/news": {"text": _words("news")},
     "site.example/shop?page=2": {"text": _words("shopping")},
+    # A trailing slash names a different page.
+    "site.example/catalog": {"text": _words("news")},
+    "site.example/catalog/": {"text": _words("shopping")},
+    # Two screenshot-only pages of one site that look different.
+    "gallery.example/a": {"text": "hello there", "looks": "news"},
+    "gallery.example/b": {"text": "hello there", "looks": "shopping"},
 }
 
 
 def _fetch(url: str, image_file: Path) -> FetchResult:
-    name = url.split("://", 1)[-1].rstrip("/")
+    name = url.split("://", 1)[-1]
+    if name.endswith("/") and name.count("/") == 1:
+        name = name[:-1]
     spec = PAGES[name]
     if "fail" in spec:
         return FetchResult(
             url=url, success=False, error="name not resolved", error_code=spec["fail"]
         )
     image_file.parent.mkdir(parents=True, exist_ok=True)
-    image_file.write_bytes(b"png")
+    image_file.write_bytes(spec.get("looks", "png").encode())
     return FetchResult(
         url=url,
         success=True,
-        html=f"<html><body><p>{spec['text']}</p></body></html>",
+        # Like the real fetcher, a thin page keeps its screenshot and drops its HTML.
+        html=(
+            f"<html><body><p>{spec['text']}</p></body></html>"
+            if len(spec["text"].split()) > 30
+            else ""
+        ),
         screenshot_path=str(image_file),
         source=spec.get("source", "live"),
         snapshot_timestamp=spec.get("ts", ""),
@@ -135,6 +150,12 @@ def _text_model_load(self, latest=False):
 def _image_scores(self, image_path):
     if "boom" in str(image_path):
         raise RuntimeError("image model forward failed")
+    path = Path(image_path)
+    looks = (
+        (path if path.is_absolute() else self.cache_dir / path).read_bytes().decode()
+    )
+    if looks in LABELS:
+        return {looks: 0.9, "adult": 0.1}
     return {"news": 0.6, "adult": 0.4}  # the screenshot model covers a subset
 
 
@@ -172,11 +193,21 @@ def _check(run: dict, requested: list[str]) -> list[dict]:
             assert row["category"] is None
             assert row["error"] and row["error_code"], row
             assert row["categories"] == []
+        if row["status"] == "ok":
+            assert row["date_time_collected"], (
+                "a classified page says when it was fetched"
+            )
         if row["date_time_collected"] is not None:
             datetime.fromisoformat(row["date_time_collected"])
+    failed = [r for r in rows if r["status"] == "failed"]
     assert report["total"] == len(rows)
-    assert report["classified"] == sum(r["status"] == "ok" for r in rows)
-    assert report["failed"] == sum(r["status"] == "failed" for r in rows)
+    assert report["classified"] == len(rows) - len(failed)
+    assert report["failed"] == len(failed)
+    assert report["by_reason"] == dict(Counter(r["error_code"] for r in failed))
+    assert report["missing"] == [r["url"] for r in failed]
+    assert report["by_stage"] == dict(Counter(r["stage"] for r in failed))
+    ok = [r for r in rows if r["status"] == "ok"]
+    assert report["by_source"] == dict(Counter(r["source"] or "live" for r in ok))
     return rows
 
 
@@ -278,3 +309,132 @@ def test_two_pages_of_one_site_are_classified_separately(web, batch):
         assert rows[pages[0]]["category"] == "news"
         assert rows[pages[1]]["category"] == "shopping"
         assert rows[pages[0]]["text_path"] != rows[pages[1]]["text_path"]
+
+
+def test_one_bad_screenshot_does_not_switch_the_image_model_off(web):
+    classifier, _ = web
+    rows = {
+        r["url"]: r for r in _check(classifier.classify(ALL, use_screenshots=True), ALL)
+    }
+    assert rows["boom.example"]["status"] == "failed"
+    assert "image" in rows["news.example"]["modalities"]
+
+
+def test_a_repeated_input_is_one_observation(web):
+    """Inputs naming one page are fetched once per call and share that answer.
+
+    Before, the single path fetched each occurrence and the batch path fetched once,
+    so `[a, a]` with a flaky page reported failed/ok on one path and failed/failed
+    on the other, and could pair either row with either fetch.
+    """
+    classifier, fetcher = web
+    real = PAGES["news.example"]
+    PAGES["news.example"] = {"fail": "timeout"}
+    try:
+        for requested in (["news.example", "news.example"], ["news.example"] + ALL * 2):
+            calls = fetcher.calls
+            rows = _check(classifier.classify(requested, use_cache=False), requested)
+            news = [r for r in rows if r["url"] == "news.example"]
+            assert {r["error_code"] for r in news} == {"timeout"}
+            assert fetcher.calls - calls == len(set(requested))
+    finally:
+        PAGES["news.example"] = real
+
+
+def test_two_spellings_of_one_page_both_get_its_answer(web):
+    classifier, _ = web
+    requested = ["news.example", "https://news.example", *ALL * 2]  # batch path
+    rows = _check(classifier.classify(requested), requested)
+    assert rows[0]["category"] == rows[1]["category"] == "news"
+
+
+def test_a_cache_write_failure_fails_that_page_only(web, tmp_path):
+    classifier, _ = web
+    _check(classifier.classify(ALL), ALL)
+    html = tmp_path / "html" / "news.example.html"
+    html.chmod(0o444)
+    try:
+        rows = {
+            r["url"]: r for r in _check(classifier.classify(ALL, use_cache=False), ALL)
+        }
+    finally:
+        html.chmod(0o644)
+    assert rows["news.example"]["status"] == "failed"
+    assert "cache" in rows["news.example"]["error"]
+    assert rows["shop.example"]["status"] == "ok"
+
+
+def test_replaying_a_collection_returns_complete_rows(web, tmp_path):
+    classifier, _ = web
+    collection = classifier.collect_content(ALL)
+    out = tmp_path / "out.json"
+    rows = classifier.classify_from_collection(
+        collection, method="text", output_file=str(out)
+    )
+    saved = json.loads(out.read_text())
+    _check({"results": rows, "report": saved["report"]}, ALL)
+    assert saved["results"] == rows
+
+
+def test_a_trailing_slash_is_a_different_page(web):
+    classifier, _ = web
+    pages = ["site.example/catalog", "site.example/catalog/"]
+    rows = _check(classifier.classify(pages), pages)
+    assert [r["category"] for r in rows] == ["news", "shopping"]
+
+
+def test_combined_pairs_each_page_with_its_own_screenshot(web):
+    classifier, _ = web
+    pages = ["gallery.example/a", "gallery.example/b"]
+    rows = _check(classifier.classify(pages, use_screenshots=True), pages)
+    assert [r["category"] for r in rows] == ["news", "shopping"]
+
+
+@pytest.mark.parametrize("path", ["single", "batch"])
+def test_a_corrupt_fetch_record_is_a_cache_miss(web, tmp_path, path):
+    classifier, fetcher = web
+    requested = ALL if path == "single" else ALL * 2
+    _check(classifier.classify(requested), requested)
+    for record in (tmp_path / "pages").glob("*.json"):
+        record.write_text("{truncated", encoding="utf-8")
+    calls = fetcher.calls
+    rows = _check(classifier.classify(requested), requested)
+    assert fetcher.calls > calls, "a corrupt record is refetched"
+    assert rows[ALL.index("news.example")]["category"] == "news"
+
+
+def test_a_refresh_that_cannot_update_the_cache_leaves_it_consistent(web, tmp_path):
+    """The old record must never describe files from a newer fetch."""
+    classifier, _ = web
+    page = ["old.example"]
+    assert _check(classifier.classify(page), page)[0]["source"] == "archive"
+    (shot,) = (tmp_path / "images").glob("old.example*.png")
+    before = shot.read_bytes()
+    archived = PAGES["old.example"]
+    PAGES["old.example"] = {"text": _words("shopping"), "looks": "shopping"}
+    pages = tmp_path / "pages"
+    pages.chmod(0o555)
+    try:
+        refreshed = _check(classifier.classify(page, use_cache=False), page)[0]
+    finally:
+        pages.chmod(0o755)
+        PAGES["old.example"] = archived
+    assert refreshed["status"] == "failed" and "cache" in refreshed["error"]
+    cached = _check(classifier.classify(page), page)[0]
+    assert (cached["source"], cached["category"]) == ("archive", "news")
+    assert shot.read_bytes() == before
+
+
+def test_a_refresh_with_less_content_drops_the_old_html(web, tmp_path):
+    classifier, _ = web
+    page = ["news.example"]
+    _check(classifier.classify(page), page)
+    assert list((tmp_path / "html").glob("news.example*"))
+    full = PAGES["news.example"]
+    PAGES["news.example"] = {"text": "hello there"}  # now renders almost nothing
+    try:
+        row = _check(classifier.classify(page, use_cache=False), page)[0]
+    finally:
+        PAGES["news.example"] = full
+    assert row["error_code"] == "thin_content"
+    assert not list((tmp_path / "html").glob("news.example*")), "stale HTML kept"

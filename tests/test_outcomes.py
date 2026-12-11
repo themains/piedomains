@@ -249,17 +249,37 @@ class TestBuildReport(unittest.TestCase):
         self.assertIn("dns_error", json.dumps(report))
 
 
+def _classify_with(requested, collection, text_rows):
+    """Run classify() on a fixed collection, with the text model's rows given.
+
+    Mocked at the classifier, not at classify_from_collection: pairing rows with
+    entries is the behavior under test.
+    """
+    from unittest.mock import patch
+
+    from piedomains.api import DomainClassifier
+
+    classifier = DomainClassifier(cache_dir="/tmp/pd-report-test")
+    with (
+        patch.object(DomainClassifier, "collect_content", return_value=collection),
+        patch(
+            "piedomains.text.TextClassifier.classify_from_data",
+            return_value=text_rows,
+        ),
+    ):
+        return classifier.classify(requested)
+
+
 class TestApiRunReport(unittest.TestCase):
     """classify() returns rows plus a report, with correct stage attribution."""
 
     def _run(self):
-        from unittest.mock import patch
-
-        from piedomains.api import DomainClassifier
+        def fetched(name):
+            return {"domain": name, "url": name, "fetch_success": True}
 
         collection = {
             "domains": [
-                {"domain": "good.com", "url": "good.com", "fetch_success": True},
+                fetched("good.com"),
                 {
                     "domain": "dead.com",
                     "url": "dead.com",
@@ -272,28 +292,21 @@ class TestApiRunReport(unittest.TestCase):
                     "fetch_success": False,
                     "error": "Page.goto: Timeout 30000ms exceeded",
                 },
+                fetched("blank.com"),
             ]
         }
+        # One row per fetched page, in order, as the classifiers return them.
         rows = [
             {"domain": "good.com", "category": "news", "confidence": 0.87},
-            {"domain": "dead.com", "category": None},
-            {"domain": "slow.com", "category": None},
             {
                 "domain": "blank.com",
                 "category": None,
                 "error": "No meaningful text extracted",
             },
         ]
-        classifier = DomainClassifier(cache_dir="/tmp/pd-report-test")
-        with (
-            patch.object(DomainClassifier, "collect_content", return_value=collection),
-            patch.object(
-                DomainClassifier, "classify_from_collection", return_value=rows
-            ),
-        ):
-            return classifier.classify(
-                ["good.com", "dead.com", "slow.com", "blank.com"]
-            )
+        return _classify_with(
+            ["good.com", "dead.com", "slow.com", "blank.com"], collection, rows
+        )
 
     def test_envelope_shape(self):
         run = self._run()
@@ -318,62 +331,48 @@ class TestApiRunReport(unittest.TestCase):
         self.assertEqual(report["total"], 4)
         self.assertEqual(report["classified"], 1)
         self.assertEqual(report["failed"], 3)
-        self.assertEqual(
-            sorted(report["missing"]), ["blank.com", "dead.com", "slow.com"]
-        )
+        self.assertEqual(report["missing"], ["dead.com", "slow.com", "blank.com"])
 
     def test_report_carries_a_run_id(self):
         self.assertTrue(self._run()["report"]["run_id"])
 
 
-class TestReconciliation(unittest.TestCase):
-    """Every requested domain gets a row, even if the pipeline lost it."""
+class TestNothingIsSilentlyLost(unittest.TestCase):
+    """Every requested input gets a row, or the run fails loudly.
 
-    def _run(self, requested, returned_domains):
-        from unittest.mock import patch
+    Regression: an eval run asked for 44 domains and got 33 rows back; the other 11
+    appeared in neither the results nor the report. Rows are now paired with inputs
+    by position, so a lost row cannot be papered over by matching names: it is an
+    error.
+    """
 
-        from piedomains.api import DomainClassifier
+    def test_a_collection_missing_an_input_is_an_error(self):
+        collection = {
+            "domains": [{"domain": "a.com", "url": "a.com", "fetch_success": True}]
+        }
+        rows = [{"domain": "a.com", "category": "news", "confidence": 0.9}]
+        with self.assertRaises(RuntimeError):
+            _classify_with(["a.com", "b.com"], collection, rows)
 
+    def test_a_classifier_that_drops_a_page_is_an_error(self):
         collection = {
             "domains": [
-                {"domain": d, "url": d, "fetch_success": True} for d in returned_domains
+                {"domain": d, "url": d, "fetch_success": True}
+                for d in ("a.com", "b.com")
             ]
         }
-        rows = [
-            {"domain": d, "category": "news", "confidence": 0.9}
-            for d in returned_domains
-        ]
-        classifier = DomainClassifier(cache_dir="/tmp/pd-reconcile-test")
-        with (
-            patch.object(DomainClassifier, "collect_content", return_value=collection),
-            patch.object(
-                DomainClassifier, "classify_from_collection", return_value=rows
-            ),
-        ):
-            return classifier.classify(requested)
+        rows = [{"domain": "a.com", "category": "news", "confidence": 0.9}]
+        with self.assertRaises(RuntimeError):
+            _classify_with(["a.com", "b.com"], collection, rows)
 
-    def test_dropped_domains_are_reported_not_silently_lost(self):
-        """A domain the pipeline never returns must still appear as failed.
-
-        Regression: an eval run asked for 44 domains and got 33 rows back; the
-        other 11 appeared in neither the results nor the report, because the
-        report counted rows returned rather than domains requested.
-        """
-        run = self._run(["a.com", "b.com", "c.com"], ["a.com"])
-        self.assertEqual(run["report"]["total"], 3)
-        self.assertEqual(run["report"]["failed"], 2)
-        self.assertEqual(sorted(run["report"]["missing"]), ["b.com", "c.com"])
-
-    def test_results_preserve_requested_order(self):
-        run = self._run(["z.com", "y.com", "x.com"], ["y.com"])
-        self.assertEqual(
-            [r["domain"] for r in run["results"]], ["z.com", "y.com", "x.com"]
-        )
-
-    def test_nothing_dropped_means_no_synthetic_rows(self):
-        run = self._run(["a.com", "b.com"], ["a.com", "b.com"])
-        self.assertEqual(run["report"]["total"], 2)
-        self.assertEqual(run["report"]["failed"], 0)
+    def test_rows_follow_the_inputs(self):
+        names = ["z.com", "y.com", "x.com"]
+        collection = {
+            "domains": [{"domain": d, "url": d, "fetch_success": True} for d in names]
+        }
+        rows = [{"domain": d, "category": "news", "confidence": 0.9} for d in names]
+        run = _classify_with(names, collection, rows)
+        self.assertEqual([r["url"] for r in run["results"]], names)
         self.assertEqual(run["report"]["missing"], [])
 
 
