@@ -1,6 +1,7 @@
 """Archived pages from archive.org, through the wayback library."""
 
 import asyncio
+import functools
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from playwright.async_api import async_playwright
 from wayback import (  # pyright: ignore[reportMissingImports]
     CdxRecord,
     Mode,
+    RateLimit,
     WaybackClient,
     WaybackSession,
 )
@@ -36,6 +38,19 @@ logger = get_logger()
 # "503 error while loading memento ..." from playback, and only wraps timeouts in
 # WaybackRetryError.
 _ARCHIVE_SERVER_ERROR = re.compile(r"\b5\d\d (?:server )?error\b", re.IGNORECASE)
+
+
+@functools.cache
+def _shared_limit(calls_per_second: float) -> RateLimit:
+    """Return the one limiter for a rate, shared by every session that uses it.
+
+    Args:
+        calls_per_second: The rate.
+
+    Returns:
+        RateLimit: A limiter shared across sessions and threads.
+    """
+    return RateLimit(calls_per_second)
 
 
 class ArchiveFetcher(BaseFetcher):
@@ -84,12 +99,19 @@ class ArchiveFetcher(BaseFetcher):
         self.target = datetime.strptime(self.target_date, "%Y%m%d").replace(tzinfo=UTC)
         self.max_parallel = max_parallel or self.config.archive_max_parallel
         self.search_window = timedelta(days=self.config.archive_window_days)
-        self.max_age = timedelta(days=max_age_days) if max_age_days else None
+        self.max_age = (
+            timedelta(days=max_age_days) if max_age_days is not None else None
+        )
         self._session_kwargs = {
             "retries": self.config.archive_retries,
             "backoff": self.config.archive_backoff,
-            "search_calls_per_second": self.config.archive_search_rate,
-            "memento_calls_per_second": self.config.archive_memento_rate,
+            "timeout": self.config.archive_timeout,
+            "user_agent": self.config.user_agent,
+            # A number makes a fresh limiter per session, and a session is
+            # opened per lookup, so pages were never spaced. wayback's docs:
+            # share one RateLimit to share the limit.
+            "search_calls_per_second": _shared_limit(self.config.archive_search_rate),
+            "memento_calls_per_second": _shared_limit(self.config.archive_memento_rate),
         }
 
     def _client(self) -> WaybackClient:
@@ -98,7 +120,11 @@ class ArchiveFetcher(BaseFetcher):
         Returns:
             WaybackClient: A client configured from the archive settings.
         """
-        return WaybackClient(session=WaybackSession(**self._session_kwargs))
+        session = WaybackSession(**self._session_kwargs)
+        if self.config.proxy_server:
+            proxy = self.config.proxy_server
+            session.proxies = {"http": proxy, "https": proxy}
+        return WaybackClient(session=session)
 
     def iframe_url(self, record: CdxRecord) -> str:
         """Build the ``if_`` playback URL used for screenshots.

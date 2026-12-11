@@ -15,10 +15,15 @@ Two properties matter enough to pin down here:
 """
 
 import asyncio
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
+
+from wayback.exceptions import WaybackRetryError
 
 from piedomains.fetch import ArchiveFetcher, FetchResult, PlaywrightFetcher
 from piedomains.outcomes import RETRYABLE, ErrorCode
@@ -373,6 +378,71 @@ class TestStalenessBound(unittest.TestCase):
             rec, _, why = fetcher._fetch_html("cnn.com")
         self.assertIsNotNone(rec)
         self.assertEqual(why, "")
+
+
+class _ConnectRecorder(BaseHTTPRequestHandler):
+    """A proxy that records each CONNECT and refuses it."""
+
+    asked: ClassVar[list[str]] = []
+
+    def do_CONNECT(self):
+        type(self).asked.append(f"CONNECT {self.path} {self.headers['User-Agent']}")
+        self.send_response(403)
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+
+class TestArchiveTrafficTakesTheSettings(unittest.TestCase):
+    """archive.org requests use the package's proxy, user agent, timeout and limits."""
+
+    def setUp(self):
+        from piedomains.config import configure, get_config
+
+        keys = ("proxy_server", "user_agent", "archive_timeout", "archive_retries")
+        self.addCleanup(configure, **{k: getattr(get_config(), k) for k in keys})
+
+    def test_lookups_go_through_the_proxy_with_our_user_agent(self):
+        from piedomains.config import configure
+
+        _ConnectRecorder.asked = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _ConnectRecorder)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        configure(
+            proxy_server=f"http://127.0.0.1:{server.server_address[1]}",
+            user_agent="piedomains-test/1",
+            archive_retries=0,
+        )
+        # The proxy refuses, so the lookup fails; what matters is where it went.
+        with self.assertRaises(WaybackRetryError):
+            ArchiveFetcher("20260726").find_closest_record("site.example")
+        self.assertEqual(len(_ConnectRecorder.asked), 1)
+        self.assertTrue(
+            _ConnectRecorder.asked[0].startswith("CONNECT web.archive.org:443"),
+            _ConnectRecorder.asked,
+        )
+
+    def test_sessions_take_the_timeout_and_user_agent(self):
+        from piedomains.config import configure
+
+        configure(archive_timeout=7, user_agent="piedomains-test/1")
+        session = ArchiveFetcher("20260726")._client().session
+        self.assertEqual(session.timeout, 7)
+        self.assertEqual(session.headers["User-Agent"], "piedomains-test/1")
+
+    def test_separate_lookups_share_one_rate_limit(self):
+        first = ArchiveFetcher("20260726")._client().session
+        second = ArchiveFetcher("20100101")._client().session
+        for path in ("/cdx", "/"):
+            self.assertIs(first.rate_limts[path], second.rate_limts[path])
+
+    def test_a_zero_day_bound_is_a_bound(self):
+        self.assertEqual(
+            ArchiveFetcher("20260726", max_age_days=0).max_age, timedelta(0)
+        )
 
 
 if __name__ == "__main__":

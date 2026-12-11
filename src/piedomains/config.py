@@ -131,7 +131,7 @@ class Config(BaseSettings):
     allow_hosts: Annotated[list[str], NoDecode] = []
     address_cache_ttl: Annotated[float, Field(ge=0)] = 300.0
     dns_timeout: Annotated[float, Field(gt=0)] = 5.0
-    # Route the browser, and robots.txt, through an egress proxy, e.g. Stripe's
+    # Route the browser, robots.txt and archive.org through an egress proxy, e.g. Stripe's
     # Smokescreen (https://github.com/stripe/smokescreen). This is the only thing that
     # closes the redirect and DNS-rebinding gaps the in-process address check cannot:
     # the browser issues a fresh CONNECT for every hop and every subresource, so the
@@ -147,6 +147,9 @@ class Config(BaseSettings):
     archive_memento_rate: Annotated[float, Field(gt=0)] = (
         4  # Memento (content) calls per second
     )
+    # Seconds per archive.org request. Playback of a large capture routinely
+    # outlasts http_timeout, so it has its own.
+    archive_timeout: Annotated[float, Field(gt=0)] = 60
     archive_retries: Annotated[int, Field(ge=0)] = 3  # Retries before giving up
     archive_backoff: Annotated[float, Field(ge=0)] = (
         2  # Exponential backoff base, seconds
