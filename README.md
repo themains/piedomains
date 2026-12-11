@@ -378,7 +378,7 @@ category visible in the page text? Classes describing how a site is built and
 paid for rather than what it says (`adv`, `tracker`, `spyware`, `redirector`)
 are gone, because a homepage selling handmade goods reads identically whether or
 not its operator runs trackers. See
-[`piedomains.classify.taxonomy`](https://github.com/themains/piedomains/blob/main/src/piedomains/classify/taxonomy.py)
+`piedomains.classify.taxonomy`
 for the reasoning on each one.
 
 The taxonomy is the live problem rather than a settled foundation. It does not
