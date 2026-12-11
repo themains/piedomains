@@ -110,7 +110,7 @@ def fuse_probabilities(
             perfectly healthy.
     """
     if text is None:
-        if image is None:
+        if not image:
             raise ValueError("fusion needs at least one modality")
         # The screenshot model emits only the classes it was trained on (39 of 44), so
         # its labels are checked as a subset, not against the full fitted order. Holding

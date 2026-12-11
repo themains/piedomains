@@ -115,6 +115,10 @@ class TestBlending(unittest.TestCase):
         with self.assertRaises(ValueError):
             fuse_probabilities(None, {"news": 0.5, "porn": 0.5}, self.scalar)
 
+    def test_an_empty_screenshot_distribution_is_an_error(self):
+        with self.assertRaises(ValueError):
+            fuse_probabilities(None, {}, self.scalar)
+
     def test_neither_modality_is_an_error(self):
         with self.assertRaises(ValueError):
             fuse_probabilities(None, None, self.scalar)

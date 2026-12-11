@@ -364,6 +364,58 @@ class TestAPIErrorHandling(unittest.TestCase):
         self.assertIsNotNone(result[1]["error"])  # Failure case
 
 
+class TestCombinedImageOnly(unittest.TestCase):
+    """A page with a screenshot but no usable text is answered by the screenshot."""
+
+    def test_image_only_page_is_classified_not_failed(self):
+        from piedomains.fusion import FusionWeights
+
+        labels = ("adult", "news", "shopping")
+        text_rows = [
+            {
+                "domain": "thin.example",
+                "category": None,
+                "confidence": 0.0,
+                "raw_predictions": None,
+                "error": "Page has too little text to classify",
+                "error_code": "thin_content",
+            }
+        ]
+        image_rows = [
+            {
+                "domain": "thin.example",
+                "category": "shopping",
+                "confidence": 0.7,
+                "raw_predictions": {"news": 0.3, "shopping": 0.7},  # a subset
+                "error": None,
+            }
+        ]
+        collection = {"domains": [{"domain": "thin.example", "fetch_success": True}]}
+        classifier = DomainClassifier(cache_dir=tempfile.mkdtemp())
+        with (
+            patch.object(classifier, "collect_content", return_value=collection),
+            patch(
+                "piedomains.text.TextClassifier.classify_from_data",
+                return_value=text_rows,
+            ),
+            patch(
+                "piedomains.image.ImageClassifier.classify_from_data",
+                return_value=image_rows,
+            ),
+            patch(
+                "piedomains.fusion.load_fusion_weights",
+                return_value=FusionWeights(text=(0.5,), labels=labels),
+            ),
+        ):
+            run = classifier.classify(["thin.example"], use_screenshots=True)
+
+        row = run["results"][0]
+        self.assertEqual(row["category"], "shopping")
+        self.assertEqual(row["status"], "ok")
+        self.assertFalse(row.get("error"))
+        self.assertEqual(run["report"]["classified"], 1)
+
+
 # Performance and benchmark tests
 @pytest.mark.performance
 class TestAPIPerformance(unittest.TestCase):
