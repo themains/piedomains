@@ -576,3 +576,43 @@ def test_a_moved_collection_still_replays(web, tmp_path):
     for method in ("text", "combined"):
         rows = classifier.classify_from_collection(collection, method=method)
         assert rows[0]["category"] == "news", method
+
+
+def test_copied_metadata_still_finds_the_original_files(web, tmp_path):
+    import shutil
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    DataCollector(cache_dir=str(tmp_path / "a")).collect(
+        ["news.example"], collection_id="saved"
+    )
+    other = DataCollector(cache_dir=str(tmp_path / "b"))
+    shutil.copy(
+        tmp_path / "a" / "metadata" / "collection_saved.json", other.metadata_dir
+    )
+    collection = other.load_collection("saved")
+    assert classifier.classify_from_collection(collection)[0]["category"] == "news"
+    assert other.list_collections()[0]["config"]["cache_dir"] == str(
+        (tmp_path / "a").resolve()
+    )
+
+
+def test_list_collections_follows_a_moved_cache(web, tmp_path):
+    import shutil
+
+    from piedomains import DataCollector
+
+    DataCollector(cache_dir=str(tmp_path / "old")).collect(
+        ["news.example"], collection_id="saved"
+    )
+    shutil.move(tmp_path / "old", tmp_path / "new")
+    listed = DataCollector(cache_dir=str(tmp_path / "new")).list_collections()
+    assert listed[0]["config"]["cache_dir"] == str((tmp_path / "new").resolve())
+
+
+def test_an_upper_case_scheme_is_a_scheme(web):
+    classifier, _ = web
+    pages = ["HTTPS://news.example"]
+    row = _check(classifier.classify(pages), pages)[0]
+    assert (row["domain"], row["category"]) == ("news.example", "news")
