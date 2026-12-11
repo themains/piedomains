@@ -670,25 +670,28 @@ class DomainClassifier:
         entries = list(collection_data.get("domains", []))
         fetched = [e for e in entries if e.get("fetch_success")]
         pages = {**collection_data, "domains": fetched}
+        # Paths in a collection are relative to the directory it was collected into,
+        # which need not be this classifier's.
+        cache_dir = collection_data.get("config", {}).get("cache_dir") or self.cache_dir
         if method == "text":
             from .text import TextClassifier
 
-            rows = TextClassifier(cache_dir=self.cache_dir).classify_from_data(
+            rows = TextClassifier(cache_dir=cache_dir).classify_from_data(
                 pages, None, latest
             )
         elif method == "images":
             from .image import ImageClassifier
 
-            rows = ImageClassifier(cache_dir=self.cache_dir).classify_from_data(
+            rows = ImageClassifier(cache_dir=cache_dir).classify_from_data(
                 pages, None, latest
             )
         elif method == "combined":
-            rows = self._classify_combined(pages, latest)
+            rows = self._classify_combined(pages, cache_dir, latest)
         else:  # method == "llm"; other values rejected by the guard above
             llm = self._llm_classifier
             if llm is None:
                 raise RuntimeError("LLM not configured. Call configure_llm() first.")
-            rows = [self._llm_row(llm, entry) for entry in fetched]
+            rows = [self._llm_row(llm, collection_data, entry) for entry in fetched]
         if len(rows) != len(fetched):
             raise RuntimeError(
                 f"{method} classification returned {len(rows)} rows "
@@ -703,7 +706,7 @@ class DomainClassifier:
         return self._maybe_write(results, output_file)
 
     @staticmethod
-    def _llm_row(llm: Any, entry: dict) -> dict:
+    def _llm_row(llm: Any, collection: dict, entry: dict) -> dict:
         """Classify one page with the LLM.
 
         One page per call, because the LLM classifier returns no row for a page it
@@ -711,17 +714,22 @@ class DomainClassifier:
 
         Args:
             llm: The configured LLM classifier.
+            collection: The collection envelope, for its config and cache directory.
             entry: A fetched collection entry.
 
         Returns:
             dict: The LLM's row, or a failed row when it returned none.
         """
-        rows = llm.classify_from_data({"domains": [entry]}, None, mode="multimodal")
+        rows = llm.classify_from_data(
+            {**collection, "domains": [entry]}, None, mode="multimodal"
+        )
         if rows:
             return rows[0]
         return {"category": None, "error": "the LLM returned no result for this page"}
 
-    def _classify_combined(self, collection_data: dict, latest: bool) -> list[dict]:
+    def _classify_combined(
+        self, collection_data: dict, cache_dir: str, latest: bool
+    ) -> list[dict]:
         """Blend the text and screenshot models into one answer per domain.
 
         Both models' probabilities are calibrated by their own fitted temperature before
@@ -736,6 +744,7 @@ class DomainClassifier:
 
         Args:
             collection_data: The collection envelope, fetched pages only.
+            cache_dir: Directory the collection's paths are relative to.
             latest: Whether to re-resolve the models.
 
         Returns:
@@ -744,7 +753,7 @@ class DomainClassifier:
         from .fusion import fuse_probabilities, load_fusion_weights
         from .text import TextClassifier
 
-        text_classifier = TextClassifier(cache_dir=self.cache_dir)
+        text_classifier = TextClassifier(cache_dir=cache_dir)
         text_rows = text_classifier.classify_from_data(collection_data, None, latest)
 
         try:
@@ -767,7 +776,7 @@ class DomainClassifier:
                 )
                 return text_rows
 
-            image_classifier = ImageClassifier(cache_dir=self.cache_dir)
+            image_classifier = ImageClassifier(cache_dir=cache_dir)
             image_rows = image_classifier.classify_from_data(
                 collection_data, None, latest
             )
@@ -934,8 +943,9 @@ def _row_for(entry: dict, row: dict | None) -> dict:
                     row["error_code"] = classify_exception(RuntimeError(message)).value
                 else:
                     row["error_code"] = ErrorCode.UNKNOWN.value
-    row["url"] = entry.get("url")
-    row["domain"] = entry.get("domain")
+    # A hand-built collection may name an entry by domain alone.
+    row["url"] = entry.get("url") or entry.get("domain")
+    row["domain"] = entry.get("domain") or entry.get("url")
     ok = row.get("category") is not None and not row.get("error")
     row["status"] = Status.OK.value if ok else Status.FAILED.value
     if ok:
