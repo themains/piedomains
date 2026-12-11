@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from piedomains.fetchers import FetchResult, PlaywrightFetcher
+from piedomains.fetch import FetchResult, PlaywrightFetcher
 
 
 class _Context:
@@ -53,7 +53,7 @@ def _run(urls, paths, refused=()):
         return fetched
 
     with (
-        patch("piedomains.fetchers.async_playwright", lambda: _Playwright()),
+        patch("piedomains.fetch.live.async_playwright", lambda: _Playwright()),
         patch.object(fetcher, "_address_check", address_check),
         patch.object(fetcher, "_robots_allow", AsyncMock(return_value=True)),
         patch.object(fetcher, "_configure_page", AsyncMock()),
@@ -82,7 +82,7 @@ def test_results_come_back_in_input_order_when_one_is_refused(tmp_path):
 
 def test_a_name_that_does_not_resolve_is_tried_on_the_archive(tmp_path):
     """The address check returned dns_error before the archive fallback could run."""
-    from piedomains.fetchers import ArchiveFetcher
+    from piedomains.fetch import ArchiveFetcher
 
     archived = FetchResult(url="https://gone.example", success=True, source="archive")
     fetcher = PlaywrightFetcher(max_parallel=1)

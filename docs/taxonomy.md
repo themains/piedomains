@@ -1,7 +1,7 @@
 # Taxonomy design: why one list cannot work
 
 This is a design document, not a description of what ships. `piedomains` currently emits
-one label from a flat list of 44 (`piedomains.constants.classes`). This argues that the
+one label from a flat list of 44 (`piedomains.classify.constants.classes`). This argues that the
 flat list is the wrong shape, that the evidence for it is already in this repository, and
 that every comparable taxonomy in the industry reached the same conclusion and acted on it.
 
@@ -243,7 +243,7 @@ become an occasion to reintroduce one.
    softmax. This is the whole document in one line.
 2. **MECE within an axis; multi-label across axes.** "MECE" applied to a mixed list is a
    category error.
-3. **Is it visible in the page text?** — kept from `training/taxonomy.py`, and still the
+3. **Is it visible in the page text?** — kept from `classify/taxonomy.py`, and still the
    rule that excluded `adv`/`tracker`/`spyware`. Now paired with: **which question does it
    answer?**
 4. **Status gates the rest.** No site ⇒ the other axes are undefined, not unknown.

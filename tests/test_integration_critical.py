@@ -31,7 +31,7 @@ class TestCriticalIntegration(unittest.TestCase):
             shutil.rmtree(self.temp_dir)
 
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_domain_validation_edge_cases(self, mock_classify, mock_collect):
         """Test domain validation with edge cases and security inputs."""
 
@@ -104,7 +104,7 @@ class TestCriticalIntegration(unittest.TestCase):
                     self.assertIn("domain", str(e).lower())
 
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_batch_processing_memory_management(self, mock_classify, mock_collect):
         """Test batch processing doesn't leak memory."""
 
@@ -171,7 +171,7 @@ class TestCriticalIntegration(unittest.TestCase):
 
         # Test with completely invalid domain that should fail gracefully
         with patch(
-            "piedomains.fetchers.PlaywrightFetcher.fetch_both",
+            "piedomains.fetch.PlaywrightFetcher.fetch_both",
             side_effect=Exception("Network unreachable"),
         ):
             result = classifier.classify_by_text(["unreachable.invalid"])["results"]
@@ -189,8 +189,10 @@ class TestCriticalIntegration(unittest.TestCase):
 
         # Mock at the module level BEFORE starting threads
         with (
-            patch("piedomains.data_collector.DataCollector.collect") as mock_collect,
-            patch("piedomains.text.TextClassifier.classify_from_data") as mock_classify,
+            patch("piedomains.collection.DataCollector.collect") as mock_collect,
+            patch(
+                "piedomains.classify.text.TextClassifier.classify_from_data"
+            ) as mock_classify,
         ):
 
             def mock_collection(domains, *args, **kwargs):
@@ -301,7 +303,7 @@ class TestCriticalIntegration(unittest.TestCase):
     @pytest.mark.ml
     def test_real_model_inference_basic(self):
         """Run the published PyTorch checkpoint without depending on a live page."""
-        from piedomains.text import TextClassifier
+        from piedomains.classify.text import TextClassifier
 
         classifier = TextClassifier(cache_dir=self.temp_dir)
         classifier.load_models()

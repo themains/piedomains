@@ -66,7 +66,7 @@ def project(labels: list[str]) -> tuple[list[str], list[list[int]]]:
 
     A checkpoint outlives the taxonomy it was trained under. The shipped model emits 47
     labels -- `hobby/cooking`, `hobby/games-online`, `webradio`, `warez`, `aggressive` --
-    while :data:`piedomains.constants.classes` documents 44 flat ones. Projecting at load
+    while :data:`piedomains.classify.constants.classes` documents 44 flat ones. Projecting at load
     time means callers get the documented names whatever checkpoint is in use, instead of
     the package describing a vocabulary its own model cannot speak.
 
@@ -98,7 +98,7 @@ def project(labels: list[str]) -> tuple[list[str], list[list[int]]]:
         >>> project(["hobby/cooking", "aggressive"])
         (['cooking'], [[0]])
     """
-    from .training.taxonomy import EXCLUDED, MERGED, MERGED_PATHS, SPLIT_PARENTS
+    from .taxonomy import EXCLUDED, MERGED, MERGED_PATHS, SPLIT_PARENTS
 
     def target(label: str) -> str | None:
         """Resolve one checkpoint label to its current name.

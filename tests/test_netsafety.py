@@ -19,7 +19,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
-from piedomains.netsafety import AddressGuard, check_url, is_global_address
+from piedomains.fetch.netsafety import AddressGuard, check_url, is_global_address
 from piedomains.outcomes import RETRYABLE, ErrorCode
 
 
@@ -213,7 +213,7 @@ class TestNothingReachesTheNetwork(unittest.TestCase):
         self.server.server_close()
 
     def test_a_refused_url_never_reaches_the_server(self):
-        from piedomains.fetchers import PlaywrightFetcher
+        from piedomains.fetch import PlaywrightFetcher
 
         result = run(
             PlaywrightFetcher().fetch_single(f"http://127.0.0.1:{self.port}/page")
@@ -227,7 +227,7 @@ class TestNothingReachesTheNetwork(unittest.TestCase):
 
     def test_the_check_can_be_switched_off_for_an_intranet_corpus(self):
         from piedomains.config import configure, get_config
-        from piedomains.fetchers import PlaywrightFetcher
+        from piedomains.fetch import PlaywrightFetcher
         from tests.conftest import browser_available
 
         # The only test here that needs a real browser: switching the guard off means the

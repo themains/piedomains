@@ -14,9 +14,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from .classify.labels import top_labels
+
 # LLM imports happen lazily when needed
 from .config import get_config
-from .labels import top_labels
+from .logs import bind_context, get_logger
 from .outcomes import (
     ErrorCode,
     Stage,
@@ -25,7 +27,6 @@ from .outcomes import (
     build_report,
     classify_exception,
 )
-from .piedomains_logging import bind_context, get_logger
 
 logger = get_logger()
 
@@ -143,7 +144,7 @@ class DomainClassifier:
         one row per input, in input order.
 
         Supported Categories:
-            The 44 categories in :data:`piedomains.constants.classes`:
+            The 44 categories in :data:`piedomains.classify.constants.classes`:
             adult, alcohol, automobile, dating, downloads, drugs, education,
             finance, fortunetelling, forum, gamble, government, cooking,
             games, gardening, pets, homestyle, hospitals,
@@ -181,7 +182,7 @@ class DomainClassifier:
             only whether the right one is present. Judge extra labels on their
             probabilities, not on that number.
 
-            See training/taxonomy.py and docs/taxonomy.md.
+            See classify/taxonomy.py and docs/taxonomy.md.
     """
 
     def __init__(self, cache_dir: str | None = None):
@@ -461,8 +462,8 @@ class DomainClassifier:
             ... )
         """
         # Import LLM classes - these are required dependencies
+        from .llm.classifier import LLMClassifier
         from .llm.config import LLMConfig
-        from .llm_classifier import LLMClassifier
 
         self._llm_config = LLMConfig(
             provider=provider,
@@ -613,7 +614,7 @@ class DomainClassifier:
         archive_date = self._normalize_archive_date(archive_date)
 
         # Import DataCollector
-        from .data_collector import DataCollector
+        from .collection import DataCollector
 
         # Create data collector with appropriate settings
         collector = DataCollector(cache_dir=self.cache_dir, archive_date=archive_date)
@@ -683,13 +684,13 @@ class DomainClassifier:
             # Nothing to classify; loading a model here only adds a way to fail.
             return self._maybe_write([_row_for(e, None) for e in entries], output_file)
         if method == "text":
-            from .text import TextClassifier
+            from .classify.text import TextClassifier
 
             rows = TextClassifier(cache_dir=cache_dir).classify_from_data(
                 pages, None, latest
             )
         elif method == "images":
-            from .image import ImageClassifier
+            from .classify.image import ImageClassifier
 
             rows = ImageClassifier(cache_dir=cache_dir).classify_from_data(
                 pages, None, latest
@@ -763,14 +764,14 @@ class DomainClassifier:
         Returns:
             list[dict]: One result row per page, in order.
         """
-        from .fusion import fuse_probabilities, load_fusion_weights
-        from .text import TextClassifier
+        from .classify.fusion import fuse_probabilities, load_fusion_weights
+        from .classify.text import TextClassifier
 
         text_classifier = TextClassifier(cache_dir=cache_dir)
         text_rows = text_classifier.classify_from_data(collection_data, None, latest)
 
         try:
-            from .image import (
+            from .classify.image import (
                 DEFAULT_IMAGE_MODEL,
                 DEFAULT_IMAGE_REVISION,
                 ImageClassifier,

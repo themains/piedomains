@@ -93,7 +93,7 @@ def build_eval_corpus(labels_file: Path, caches: list[Path], out: Path) -> int:
     Returns:
         int: How many domains had cached text and made it in.
     """
-    from ..text_processor import TextProcessor
+    from ..extract.text import TextProcessor
     from .evaluate import load_labels
     from .prepare_text import model_input
 

@@ -66,7 +66,7 @@ class TestNewAPIIntegration(unittest.TestCase):
         custom_classifier = DomainClassifier(cache_dir="/tmp/test")
         self.assertEqual(custom_classifier.cache_dir, "/tmp/test")
 
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_classify_by_text_basic(self, mock_classify):
         """Test text-only classification."""
         # Mock successful text classification
@@ -96,7 +96,7 @@ class TestNewAPIIntegration(unittest.TestCase):
         self.assertEqual(result[0]["category"], "news")
         self.assertEqual(result[0]["confidence"], 0.85)
 
-    @patch("piedomains.image.ImageClassifier.classify_from_data")
+    @patch("piedomains.classify.image.ImageClassifier.classify_from_data")
     def test_classify_by_images_basic(self, mock_classify):
         """Test image-only classification."""
         # Mock successful image classification
@@ -126,7 +126,7 @@ class TestNewAPIIntegration(unittest.TestCase):
         self.assertEqual(result[0]["category"], "socialnet")
         self.assertEqual(result[0]["confidence"], 0.72)
 
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_classify_combined_is_text_only(self, mock_text_classify):
         """`combined` returns the text answer, and says so.
 
@@ -151,7 +151,7 @@ class TestNewAPIIntegration(unittest.TestCase):
             }
         ]
 
-        with patch("piedomains.fusion.load_fusion_weights", return_value=None):
+        with patch("piedomains.classify.fusion.load_fusion_weights", return_value=None):
             result = self.classifier.classify(["example.com"])["results"]
 
         self.assertEqual(len(result), 1)
@@ -171,7 +171,7 @@ class TestNewAPIIntegration(unittest.TestCase):
         import os
         from unittest.mock import patch
 
-        from piedomains.image import ImageClassifier
+        from piedomains.classify.image import ImageClassifier
 
         with (
             patch.dict(
@@ -216,8 +216,8 @@ class TestNewAPIIntegration(unittest.TestCase):
     # Patched at the classifier's entry point: two inputs take the single-page path,
     # so patching collect_batch left this test fetching example.com over the network.
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
-    @patch("piedomains.image.ImageClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.image.ImageClassifier.classify_from_data")
     def test_batch_processing(
         self, mock_image_classify, mock_text_classify, mock_collect
     ):
@@ -287,7 +287,7 @@ class TestNewAPIIntegration(unittest.TestCase):
     def test_batch_invalid_method(self):
         """Test error handling for invalid method."""
         # Mock collection to avoid actual data fetching
-        with patch("piedomains.data_collector.DataCollector.collect") as mock_collect:
+        with patch("piedomains.collection.DataCollector.collect") as mock_collect:
             mock_collect.return_value = {"domains": []}
 
             with self.assertRaises(ValueError):
@@ -320,7 +320,7 @@ class TestAPIErrorHandling(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_text_classification_error_handling(self, mock_classify):
         """Test error handling in text classification."""
         # Mock text classifier failure
@@ -339,8 +339,8 @@ class TestAPIErrorHandling(unittest.TestCase):
             # If it does raise, that's also acceptable for now
             pass
 
-    @patch("piedomains.text.TextClassifier.classify_from_data")
-    @patch("piedomains.image.ImageClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.image.ImageClassifier.classify_from_data")
     def test_combined_classification_partial_failure(
         self, mock_image_classify, mock_text_classify
     ):
@@ -379,7 +379,7 @@ class TestAPIErrorHandling(unittest.TestCase):
         }
         with (
             patch.object(self.classifier, "collect_content", return_value=collection),
-            patch("piedomains.fusion.load_fusion_weights", return_value=None),
+            patch("piedomains.classify.fusion.load_fusion_weights", return_value=None),
         ):
             result = self.classifier.classify(["example.com", "failed.com"])["results"]
 
@@ -395,7 +395,7 @@ class TestCombinedImageOnly(unittest.TestCase):
     """A page with a screenshot but no usable text is answered by the screenshot."""
 
     def test_image_only_page_is_classified_not_failed(self):
-        from piedomains.fusion import FusionWeights
+        from piedomains.classify.fusion import FusionWeights
 
         labels = ("adult", "news", "shopping")
         text_rows = [
@@ -430,15 +430,15 @@ class TestCombinedImageOnly(unittest.TestCase):
         with (
             patch.object(classifier, "collect_content", return_value=collection),
             patch(
-                "piedomains.text.TextClassifier.classify_from_data",
+                "piedomains.classify.text.TextClassifier.classify_from_data",
                 return_value=text_rows,
             ),
             patch(
-                "piedomains.image.ImageClassifier.classify_from_data",
+                "piedomains.classify.image.ImageClassifier.classify_from_data",
                 return_value=image_rows,
             ),
             patch(
-                "piedomains.fusion.load_fusion_weights",
+                "piedomains.classify.fusion.load_fusion_weights",
                 return_value=FusionWeights(text=(0.5,), labels=labels),
             ),
         ):
@@ -468,8 +468,8 @@ class TestAPIPerformance(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    @patch("piedomains.data_collector.DataCollector.collect_batch")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.collection.DataCollector.collect_batch")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_batch_performance(self, mock_classify, mock_collect):
         """Test that batch processing handles large lists efficiently."""
         # Mock data collection

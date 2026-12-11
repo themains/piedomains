@@ -14,7 +14,7 @@ import pytest
 import requests
 
 from piedomains import DomainClassifier
-from piedomains.fetchers import ArchiveFetcher
+from piedomains.fetch import ArchiveFetcher
 from tests.conftest import skip_in_ci
 
 

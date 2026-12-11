@@ -225,7 +225,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
 
     def test_configure_llm(self):
         """Test LLM configuration."""
-        with patch("piedomains.llm_classifier.LLMClassifier._test_connection"):
+        with patch("piedomains.llm.classifier.LLMClassifier._test_connection"):
             self.classifier.configure_llm(
                 provider="openai",
                 model="gpt-4o",
@@ -251,7 +251,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
         stats = self.classifier.get_llm_usage_stats()
         self.assertIsNone(stats)
 
-    @patch("piedomains.llm_classifier.litellm")
+    @patch("piedomains.llm.classifier.litellm")
     def test_classify_by_llm_mock(self, mock_litellm):
         """Test LLM classification with mocked response."""
         # Mock litellm response
@@ -273,7 +273,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
         )
 
         # Mock data collection and classification to avoid actual network calls
-        with patch("piedomains.data_collector.DataCollector.collect") as mock_collect:
+        with patch("piedomains.collection.DataCollector.collect") as mock_collect:
             mock_collect.return_value = {
                 "collection_id": "test_collection",
                 "timestamp": "2025-12-17T12:00:00Z",
@@ -304,7 +304,7 @@ class TestClassifyFromPaths(unittest.TestCase):
     """Regression tests for classify_from_paths result unpacking."""
 
     def _classifier(self):
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         with patch.object(LLMClassifier, "_test_connection", lambda self: None):
             return LLMClassifier(
@@ -320,7 +320,7 @@ class TestClassifyFromPaths(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         cache_dir = tempfile.mkdtemp()
         (Path(cache_dir) / "example.com.html").write_text(
@@ -356,7 +356,7 @@ class TestClassifyFromPaths(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         cache_dir = tempfile.mkdtemp()
         (Path(cache_dir) / "example.com.html").write_text(

@@ -4,7 +4,7 @@ Test text processing and HTML parsing functionality.
 
 import unittest
 
-from piedomains.text_processor import TextProcessor
+from piedomains.extract.text import TextProcessor
 
 
 class TestDictionaryFilterDefault(unittest.TestCase):
@@ -25,7 +25,7 @@ class TestDictionaryFilterDefault(unittest.TestCase):
 
     def test_brand_names_survive(self):
         """The tokens that identify a site are exactly what the filter ate."""
-        from piedomains.text_processor import TextProcessor
+        from piedomains.extract.text import TextProcessor
 
         text = "spotify facebook instagram download email"
         result = TextProcessor.clean_and_normalize_text(text)
@@ -39,7 +39,7 @@ class TestDictionaryFilterDefault(unittest.TestCase):
         and minimal cleaning ignores it entirely. That is the point of minimal cleaning.
         """
         from piedomains.config import get_config
-        from piedomains.text_processor import TextProcessor
+        from piedomains.extract.text import TextProcessor
 
         config = get_config()
         original = (config.filter_non_english, config.text_cleaning)
@@ -56,7 +56,7 @@ class TestDictionaryFilterDefault(unittest.TestCase):
     def test_minimal_cleaning_ignores_the_dictionary_filter(self):
         """It discarded 39.8% of tokens on English pages; minimal must not honor it."""
         from piedomains.config import get_config
-        from piedomains.text_processor import TextProcessor
+        from piedomains.extract.text import TextProcessor
 
         config = get_config()
         original = (config.filter_non_english, config.text_cleaning)
@@ -150,7 +150,7 @@ class TestParkedDetection(unittest.TestCase):
     """
 
     def test_a_parking_template_is_recognised(self):
-        from piedomains.blocking import looks_parked
+        from piedomains.fetch.blocking import looks_parked
 
         for page in (
             "example.com is for sale please prove you're not a robot view price",
@@ -164,7 +164,7 @@ class TestParkedDetection(unittest.TestCase):
 
     def test_a_real_shop_saying_for_sale_is_not_parked(self):
         """Length is what separates a placeholder from a shop that sells things."""
-        from piedomains.blocking import looks_parked
+        from piedomains.fetch.blocking import looks_parked
 
         # Long *and* containing the exact phrase, so this really exercises the length
         # guard. An earlier version was 130 words and matched no phrase, so it passed
@@ -178,7 +178,7 @@ class TestParkedDetection(unittest.TestCase):
         self.assertFalse(looks_parked(shop))
 
     def test_ordinary_pages_are_not_parked(self):
-        from piedomains.blocking import looks_parked
+        from piedomains.fetch.blocking import looks_parked
 
         for page in (
             "breaking news today world politics economy sport weather",

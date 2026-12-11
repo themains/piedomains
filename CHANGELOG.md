@@ -109,6 +109,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Modules are grouped by pipeline stage. Imports change; behavior does not.
+  `piedomains.fetchers` is now `piedomains.fetch`, split into `base`, `live` and
+  `archive`, with `commoncrawl`, `netsafety`, `politeness`, `blocking` and
+  `content_checks` (was `content_validation`) beside them. `data_collector` is
+  `collection`. `text_processor` and `images` are `extract.text` and
+  `extract.screenshot`. `text`, `image`, `fusion`, `labels`, `checkpoints` and
+  `constants` are under `classify`, with `taxonomy` (was `training.taxonomy`), so
+  classifying no longer imports the training scripts. `llm_classifier` is
+  `llm.classifier`, and `piedomains_logging` is `logs`. The top-level names
+  (`DomainClassifier`, `classify_domains`, `DataCollector`, ...) are unchanged.
+
 - Settings are typed fields (pydantic-settings) instead of a dict. Read them as
   attributes, `get_config().archive_fallback`; `Config.get`, `set` and `update` are
   gone, and `Config` takes keyword arguments. A misspelled setting name or an invalid

@@ -31,7 +31,7 @@ legality rather than subject are collapsed — `games-misc`/`-online`,
 at 9 held-out documents and recall 0.111. Relabelling the 47-class model's own predictions
 puts the floor at **+0.023 accuracy and +0.023 macro-F1**; this run measures what a model
 that never had to learn the impossible distinction does instead. See
-`training/taxonomy.py` and `training/confusions.py`.
+`classify/taxonomy.py` and `training/confusions.py`.
 """
 
 from __future__ import annotations

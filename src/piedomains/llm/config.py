@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from ..piedomains_logging import get_logger
+from ..logs import get_logger
 
 logger = get_logger(__name__)
 

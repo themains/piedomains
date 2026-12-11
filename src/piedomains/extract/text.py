@@ -10,8 +10,8 @@ import string
 from bs4 import BeautifulSoup
 from bs4.element import Comment
 
-from .constants import most_common_words
-from .piedomains_logging import get_logger
+from ..classify.constants import most_common_words
+from ..logs import get_logger
 
 logger = get_logger()
 
@@ -146,7 +146,7 @@ class TextProcessor:
         if not isinstance(text, str):
             raise AttributeError("Input must be a string")
 
-        from .config import get_config
+        from ..config import get_config
 
         if get_config().text_cleaning == "legacy":
             return TextProcessor._clean_legacy(text)
@@ -195,7 +195,7 @@ class TextProcessor:
         tokens = [w.lower() for w in tokens if w.isalpha()]
         tokens = [w for w in tokens if w.isascii()]
 
-        from .config import get_config
+        from ..config import get_config
 
         if words and get_config().filter_non_english:
             tokens = [w for w in tokens if w in words]
@@ -277,7 +277,7 @@ class TextProcessor:
             str: Extracted text, falling back to the legacy walk if the
             configured extractor returns nothing.
         """
-        from .config import get_config
+        from ..config import get_config
 
         which = get_config().extractor
         if which == "trafilatura":

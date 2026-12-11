@@ -14,8 +14,8 @@ import tempfile
 
 import pytest
 
-from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
-from piedomains.piedomains_logging import configure_logging, get_logger
+from piedomains.fetch import ArchiveFetcher, PlaywrightFetcher
+from piedomains.logs import configure_logging, get_logger
 from tests.conftest import skip_if_no_browser, skip_in_ci
 
 # Configure test logging
@@ -64,7 +64,7 @@ class TestArchiveOrgIntegration:
         """A real CDX lookup returns a status-200 capture near the target."""
         from datetime import UTC, datetime
 
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         fetcher = ArchiveFetcher("20100101")
         record = fetcher.find_closest_record("wikipedia.org")
@@ -80,7 +80,7 @@ class TestArchiveOrgIntegration:
     @skip_in_ci()
     def test_archived_html_is_raw_not_rewritten(self):
         """`id_` playback must yield the raw capture, not the Wayback wrapper."""
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         result = ArchiveFetcher("20100101").fetch_both("cnn.com", "")
         if not result.success:
@@ -97,7 +97,7 @@ class TestArchiveOrgIntegration:
     @skip_in_ci()
     def test_reports_the_realized_snapshot_timestamp(self):
         """The capture actually used is reported, not the requested date."""
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         result = ArchiveFetcher("20100101").fetch_both("cnn.com", "")
         if not result.success:
@@ -140,7 +140,7 @@ class TestLoggingIntegration:
 
     def test_logging_configuration(self):
         """Test logging can be configured and used consistently."""
-        from piedomains.piedomains_logging import configure_logging, get_logger
+        from piedomains.logs import configure_logging, get_logger
 
         # Test configuration
         configure_logging(level="DEBUG", console_format="detailed")

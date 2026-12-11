@@ -6,13 +6,13 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
-from .blocking import is_thin
+from ..config import get_config
+from ..fetch.blocking import is_thin
+from ..logs import get_logger
+from ..outcomes import ErrorCode, Stage
 from .checkpoints import eager_config, read_labels, read_temperature
-from .config import get_config
 from .constants import classes
 from .labels import project, top_labels
-from .outcomes import ErrorCode, Stage
-from .piedomains_logging import get_logger
 
 logger = get_logger()
 
@@ -209,7 +209,7 @@ class TextClassifier:
             html_content = html_path.read_text(encoding="utf-8")
 
             # Process HTML to text
-            from .text_processor import TextProcessor
+            from ..extract.text import TextProcessor
 
             processed_text = TextProcessor.process_html_to_text(html_content)
             self._score_or_refuse(result, domain, processed_text)
@@ -328,7 +328,7 @@ class TextClassifier:
                 html_content = html_path.read_text(encoding="utf-8")
 
                 # Process HTML to text
-                from .text_processor import TextProcessor
+                from ..extract.text import TextProcessor
 
                 processed_text = TextProcessor.process_html_to_text(html_content)
                 self._score_or_refuse(result, domain, processed_text)

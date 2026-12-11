@@ -10,7 +10,7 @@ These categories cover the major types of web content found across the internet.
 
 Example:
     Accessing classification categories:
-        >>> from piedomains.constants import classes, most_common_words
+        >>> from piedomains.classify.constants import classes, most_common_words
         >>> print(f"Available categories: {len(classes)}")
         Available categories: 44
         >>> print(f"Example categories: {classes[:3]}")
@@ -21,7 +21,7 @@ Example:
 
 # Website categories the text model emits.
 #
-# Derived from Shallalist, but not identical to it -- see training/taxonomy.py for the
+# Derived from Shallalist, but not identical to it -- see classify/taxonomy.py for the
 # mapping and its reasoning. Three differences matter:
 #
 #   * `adv`, `tracker`, `spyware` and `redirector` are gone. They describe who runs a
@@ -114,7 +114,7 @@ Derived from Shallalist but not identical to it: classes describing how a site i
 hosted or monetised are removed, so are those asking about delivery mechanism or
 legality, `recreation` and `hobby` are split, and the adult categories are merged.
 `parked` and `unavailable` are added, because a domain with no site behind it is a
-fact the caller can act on and the page states it plainly. See training/taxonomy.py.
+fact the caller can act on and the page states it plainly. See classify/taxonomy.py.
 
 The categories are used by both traditional ML models and LLM-based classification
 to provide consistent categorization across different classification methods.

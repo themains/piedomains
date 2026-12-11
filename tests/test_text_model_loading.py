@@ -17,8 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from piedomains.checkpoints import read_labels, read_sidecar, read_temperature
-from piedomains.text import (
+from piedomains.classify.checkpoints import read_labels, read_sidecar, read_temperature
+from piedomains.classify.text import (
     DEFAULT_TEXT_MODEL,
     DEFAULT_TEXT_REVISION,
     resolve_text_model,
@@ -111,7 +111,7 @@ class TestLabels(unittest.TestCase):
 
     def test_placeholder_id2label_is_rejected(self):
         """`LABEL_0` means the checkpoint carries no real names."""
-        from piedomains.constants import classes
+        from piedomains.classify.constants import classes
 
         with tempfile.TemporaryDirectory() as tmp:
             config = SimpleNamespace(id2label={0: "LABEL_0", 1: "LABEL_1"})

@@ -33,7 +33,7 @@ class TestTrainingScriptsShip(unittest.TestCase):
         """`python -m piedomains.training.x` is the documented way to run these."""
         import importlib
 
-        for name in ("metrics", "taxonomy", "evaluate", "fuse"):
+        for name in ("metrics", "prepare_text", "evaluate", "fuse"):
             with self.subTest(module=name):
                 importlib.import_module(f"piedomains.training.{name}")
 
@@ -153,7 +153,7 @@ import sys
 from unittest.mock import patch
 
 import piedomains.cli as cli
-from piedomains.piedomains_logging import get_logger
+from piedomains.logs import get_logger
 
 def fake(domains, **kwargs):
     get_logger().info("a log line the run emits")

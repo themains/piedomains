@@ -25,8 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..logs import get_logger
 from .checkpoints import read_sidecar
-from .piedomains_logging import get_logger
 
 __all__ = ["FusionWeights", "fuse_probabilities", "load_fusion_weights"]
 

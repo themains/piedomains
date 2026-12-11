@@ -39,7 +39,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..checkpoints import eager_config
+from ..classify.checkpoints import eager_config
 from ._finetune import pick_device, read_jsonl
 from .metrics import expected_calibration_error
 from .train_text import TextDataset

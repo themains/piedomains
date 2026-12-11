@@ -103,7 +103,7 @@ class TestConfig(unittest.TestCase):
 
         This used to assert ``"Mozilla" in user_agent``, pinning a string that
         impersonated Chrome on macOS. That contradicted the project's own stated position
-        in ``blocking.py`` -- "detection plus an archive.org fallback is the honest
+        in ``fetch/blocking.py`` -- "detection plus an archive.org fallback is the honest
         response rather than an evasion arms race" -- and it did not even work, because
         DataDome and Cloudflare fingerprint TLS and HTTP/2 rather than the UA string.
         """
@@ -131,12 +131,12 @@ class TestScreenshotScale(unittest.TestCase):
         self.assertEqual(get_config().screenshot_scale, 1)
 
     def test_scale_reaches_the_browser_context(self):
-        from piedomains.fetchers import BaseFetcher
+        from piedomains.fetch import BaseFetcher
 
         self.assertEqual(BaseFetcher()._context_kwargs()["device_scale_factor"], 1)
 
     def test_a_raised_scale_is_honoured(self):
-        from piedomains.fetchers import BaseFetcher
+        from piedomains.fetch import BaseFetcher
 
         config = get_config()
         original = config.screenshot_scale
@@ -148,7 +148,7 @@ class TestScreenshotScale(unittest.TestCase):
 
     def test_every_context_setting_comes_from_one_place(self):
         """A missing key here means one capture path diverges from the others."""
-        from piedomains.fetchers import BaseFetcher
+        from piedomains.fetch import BaseFetcher
 
         kwargs = BaseFetcher()._context_kwargs()
         self.assertEqual(
@@ -192,7 +192,7 @@ class TestEverySettingIsRead(unittest.TestCase):
 
 def test_each_fetcher_uses_its_own_parallelism_setting(tmp_path):
     """The collector filled in the live max_parallel, so archive_max_parallel was ignored."""
-    from piedomains.data_collector import DataCollector
+    from piedomains.collection import DataCollector
 
     live = DataCollector(cache_dir=str(tmp_path))
     archive = DataCollector(cache_dir=str(tmp_path), archive_date="20200101")

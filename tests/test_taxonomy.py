@@ -13,7 +13,7 @@ measured failure before it was a design decision:
 
 import unittest
 
-from piedomains.training.taxonomy import EXCLUDED, map_category, target_classes
+from piedomains.classify.taxonomy import EXCLUDED, map_category, target_classes
 
 
 class TestExcluded(unittest.TestCase):

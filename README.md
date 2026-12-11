@@ -128,7 +128,7 @@ Read any of this back from the pinned checkpoint rather than taking it here:
 ```python
 import json
 from huggingface_hub import hf_hub_download
-from piedomains.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
+from piedomains.classify.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
 
 path = hf_hub_download(
     DEFAULT_TEXT_MODEL, "test_metrics.json", revision=DEFAULT_TEXT_REVISION
@@ -378,7 +378,7 @@ category visible in the page text? Classes describing how a site is built and
 paid for rather than what it says (`adv`, `tracker`, `spyware`, `redirector`)
 are gone, because a homepage selling handmade goods reads identically whether or
 not its operator runs trackers. See
-[`piedomains.training.taxonomy`](https://github.com/themains/piedomains/blob/main/src/piedomains/training/taxonomy.py)
+`piedomains.classify.taxonomy`
 for the reasoning on each one.
 
 The taxonomy is the live problem rather than a settled foundation. It does not

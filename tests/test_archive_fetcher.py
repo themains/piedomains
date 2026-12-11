@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from piedomains.fetchers import ArchiveFetcher
+from piedomains.fetch import ArchiveFetcher
 from piedomains.outcomes import ErrorCode
 
 
@@ -84,7 +84,7 @@ class TestFailureMapping(unittest.TestCase):
 
     def _fetch(self, side_effect=None, html_result=None):
         fetcher = ArchiveFetcher("20100101")
-        target = "piedomains.fetchers.ArchiveFetcher._fetch_html"
+        target = "piedomains.fetch.ArchiveFetcher._fetch_html"
         with patch(target, side_effect=side_effect, return_value=html_result):
             return asyncio.run(fetcher.fetch_single("https://cnn.com"))
 
@@ -150,7 +150,7 @@ class TestCacheKeySeparation(unittest.TestCase):
     """Different archive dates must not overwrite each other."""
 
     def test_stem_includes_the_archive_date(self):
-        from piedomains.data_collector import DataCollector
+        from piedomains.collection import DataCollector
 
         live = DataCollector(cache_dir="/tmp/pd-key-test")
         old = DataCollector(cache_dir="/tmp/pd-key-test", archive_date="20050101")
@@ -170,8 +170,8 @@ class TestScreenshotReporting(unittest.TestCase):
         import tempfile
         from unittest.mock import MagicMock
 
-        from piedomains.data_collector import DataCollector
-        from piedomains.fetchers import FetchResult
+        from piedomains.collection import DataCollector
+        from piedomains.fetch import FetchResult
 
         collector = DataCollector(cache_dir=tempfile.mkdtemp(), archive_date="20100101")
         collector.fetcher = MagicMock()
@@ -213,7 +213,7 @@ class TestArchivedThinContent(unittest.TestCase):
         from datetime import datetime
         from unittest.mock import MagicMock, patch
 
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         record = MagicMock()
         record.timestamp = datetime(2025, 8, 7, 16, 39, 49, tzinfo=UTC)

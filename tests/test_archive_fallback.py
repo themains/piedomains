@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from piedomains.fetchers import ArchiveFetcher, FetchResult, PlaywrightFetcher
+from piedomains.fetch import ArchiveFetcher, FetchResult, PlaywrightFetcher
 from piedomains.outcomes import RETRYABLE, ErrorCode
 
 

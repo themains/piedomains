@@ -11,7 +11,12 @@ discarded good classifications.
 
 import unittest
 
-from piedomains.blocking import detect_block, is_thin, looks_parked, looks_unavailable
+from piedomains.fetch.blocking import (
+    detect_block,
+    is_thin,
+    looks_parked,
+    looks_unavailable,
+)
 
 # ~1470-byte DataDome interstitial, as served for etsy/monster/reuters.
 DATADOME = (
@@ -179,7 +184,7 @@ class TestRefusingToLabelThinPages(unittest.TestCase):
     """
 
     def _classifier(self):
-        from piedomains.text import TextClassifier
+        from piedomains.classify.text import TextClassifier
 
         return TextClassifier.__new__(TextClassifier)
 

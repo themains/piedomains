@@ -35,14 +35,14 @@ class TestDataCollector(unittest.TestCase):
         self.assertTrue((Path(self.temp_dir) / "images").exists())
         self.assertTrue((Path(self.temp_dir) / "metadata").exists())
 
-    @patch("piedomains.data_collector.get_fetcher")
+    @patch("piedomains.collection.get_fetcher")
     def test_collect_single_domain_mock(self, mock_get_fetcher):
         """Test data collection for single domain with mocked fetcher."""
         # Mock fetcher and result
         mock_fetcher = MagicMock()
         mock_get_fetcher.return_value = mock_fetcher
 
-        from piedomains.fetchers import FetchResult
+        from piedomains.fetch import FetchResult
 
         mock_result = FetchResult(
             url="https://example.com",
@@ -151,9 +151,7 @@ class TestSeparatedWorkflow(unittest.TestCase):
         with patch.object(classifier, "_normalize_archive_date") as mock_normalize:
             mock_normalize.return_value = None
 
-            with patch(
-                "piedomains.data_collector.DataCollector"
-            ) as mock_collector_class:
+            with patch("piedomains.collection.DataCollector") as mock_collector_class:
                 mock_collector = MagicMock()
                 mock_collector_class.return_value = mock_collector
 
@@ -175,8 +173,8 @@ class TestSeparatedWorkflow(unittest.TestCase):
 
                 self.assertEqual(result["collection_id"], "test-789")
 
-    @patch("piedomains.text.TextClassifier.load_models")
-    @patch("piedomains.text_processor.TextProcessor.process_html_to_text")
+    @patch("piedomains.classify.text.TextClassifier.load_models")
+    @patch("piedomains.extract.text.TextProcessor.process_html_to_text")
     def test_text_classifier_from_paths(self, mock_process_html, mock_load_models):
         """Test TextClassifier.classify_from_paths method."""
         # Must clear the min_tokens floor: below it the classifier refuses to
@@ -245,7 +243,9 @@ class TestSeparatedWorkflow(unittest.TestCase):
         }
 
         # Mock the TextClassifier import inside the api.py method
-        with patch("piedomains.text.TextClassifier") as mock_text_classifier_class:
+        with patch(
+            "piedomains.classify.text.TextClassifier"
+        ) as mock_text_classifier_class:
             mock_text_classifier = MagicMock()
             mock_text_classifier_class.return_value = mock_text_classifier
 
@@ -347,10 +347,10 @@ class TestScreenshotWithoutText(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    @patch("piedomains.data_collector.get_fetcher")
+    @patch("piedomains.collection.get_fetcher")
     def test_thin_page_keeps_screenshot_and_names_the_reason(self, mock_get_fetcher):
         """A thin page collects successfully, with a screenshot and no HTML."""
-        from piedomains.fetchers import FetchResult
+        from piedomains.fetch import FetchResult
         from piedomains.outcomes import ErrorCode
 
         shot = Path(self.temp_dir) / "images" / "espn.com.png"
@@ -385,8 +385,8 @@ class TestScreenshotWithoutText(unittest.TestCase):
 
     def test_text_path_explains_itself_rather_than_vanishing(self):
         """A row with no text still appears in the results, with the reason."""
+        from piedomains.classify.text import TextClassifier as Classifier
         from piedomains.outcomes import ErrorCode
-        from piedomains.text import TextClassifier as Classifier
 
         rows = Classifier(cache_dir=self.temp_dir).classify_from_data(
             {

@@ -1,6 +1,9 @@
 piedomains package
 ==================
 
+The modules follow the pipeline: an input becomes a URL, the URL is fetched, the page
+is reduced to what the models read, and the models classify it.
+
 Subpackages
 -----------
 
@@ -9,11 +12,90 @@ Subpackages
 
    piedomains.llm
 
-Submodules
+Input
+-----
+
+piedomains.urls module
+~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.urls
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Fetching
+--------
+
+piedomains.fetch module
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.fetch
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+piedomains.fetch.content\_checks module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.fetch.content_checks
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Collection
 ----------
 
-piedomains.api module
+piedomains.collection module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.collection
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Extraction
+----------
+
+piedomains.extract.text module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.extract.text
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Classification
+--------------
+
+piedomains.classify.text module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.classify.text
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+piedomains.classify.image module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.classify.image
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+piedomains.classify.constants module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.classify.constants
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+Running and reporting
 ---------------------
+
+piedomains.api module
+~~~~~~~~~~~~~~~~~~~~~
 
 .. automodule:: piedomains.api
    :members:
@@ -21,7 +103,7 @@ piedomains.api module
    :undoc-members:
 
 piedomains.cli module
----------------------
+~~~~~~~~~~~~~~~~~~~~~
 
 .. automodule:: piedomains.cli
    :members:
@@ -29,81 +111,17 @@ piedomains.cli module
    :undoc-members:
 
 piedomains.config module
-------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. automodule:: piedomains.config
    :members:
    :show-inheritance:
    :undoc-members:
 
-piedomains.constants module
----------------------------
+piedomains.logs module
+~~~~~~~~~~~~~~~~~~~~~~
 
-.. automodule:: piedomains.constants
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.content\_validation module
--------------------------------------
-
-.. automodule:: piedomains.content_validation
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.data\_collector module
----------------------------------
-
-.. automodule:: piedomains.data_collector
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.fetchers module
---------------------------
-
-.. automodule:: piedomains.fetchers
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.image module
------------------------
-
-.. automodule:: piedomains.image
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.llm\_classifier module
----------------------------------
-
-.. automodule:: piedomains.llm_classifier
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.piedomains\_logging module
--------------------------------------
-
-.. automodule:: piedomains.piedomains_logging
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.text\_processor module
----------------------------------
-
-.. automodule:: piedomains.text_processor
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
-piedomains.text module
-----------------------
-
-.. automodule:: piedomains.text
+.. automodule:: piedomains.logs
    :members:
    :show-inheritance:
    :undoc-members:

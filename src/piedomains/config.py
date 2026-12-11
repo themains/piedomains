@@ -56,7 +56,7 @@ class Config(BaseSettings):
     # model input.
     screenshot_scale: Annotated[float, Field(gt=0)] = 1
     # Wait for the DOM, settle briefly, then race a capped network-quiet
-    # window. `networkidle` alone loses whole sites (see fetchers.py).
+    # window. `networkidle` alone loses whole sites (see fetch/live.py).
     settle_ms: Annotated[int, Field(ge=0)] = 1500
     network_quiet_ms: Annotated[int, Field(ge=0)] = 3000
 
@@ -170,14 +170,14 @@ class Config(BaseSettings):
 
     # Identify ourselves and give operators a way to ask us to stop. The previous
     # value impersonated Chrome on macOS, which is dishonest, contradicts this
-    # project's stated no-evasion position in blocking.py, and does not even work:
+    # project's stated no-evasion position in fetch/blocking.py, and does not even work:
     # DataDome and Cloudflare fingerprint TLS and HTTP/2, not the UA string.
     # The version comes from the installed metadata, not a literal. A hardcoded
     # "0.13" here would be wrong the moment anything else ships, and a crawler whose
     # UA misstates its version is worse than one that omits it.
     user_agent: str = Field(default_factory=_default_user_agent)
 
-    # Refuse URLs and responses that are not web pages (content_validation.py).
+    # Refuse URLs and responses that are not web pages (fetch/content_checks.py).
     enable_content_validation: bool = True
     allowed_content_types: list[str] = [
         "text/html",

@@ -329,7 +329,7 @@ def _classify_with(requested, collection, text_rows):
     with (
         patch.object(DomainClassifier, "collect_content", return_value=collection),
         patch(
-            "piedomains.text.TextClassifier.classify_from_data",
+            "piedomains.classify.text.TextClassifier.classify_from_data",
             return_value=text_rows,
         ),
     ):

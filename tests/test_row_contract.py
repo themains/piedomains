@@ -17,9 +17,9 @@ from unittest.mock import patch
 import pytest
 
 from piedomains import DomainClassifier, classify_domains
-from piedomains.fetchers import FetchResult
-from piedomains.fusion import FusionWeights
-from piedomains.labels import project
+from piedomains.classify.fusion import FusionWeights
+from piedomains.classify.labels import project
+from piedomains.fetch import FetchResult
 
 # Every row carries these keys, whatever produced it.
 ROW_KEYS = {
@@ -173,16 +173,19 @@ def _image_scores(self, image_path):
 def web(tmp_path):
     fetcher = FakeFetcher()
     with (
-        patch("piedomains.data_collector.get_fetcher", return_value=fetcher),
-        patch("piedomains.text.TextClassifier.load_models", _text_model_load),
+        patch("piedomains.collection.get_fetcher", return_value=fetcher),
+        patch("piedomains.classify.text.TextClassifier.load_models", _text_model_load),
         patch(
-            "piedomains.image.ImageClassifier.load_models",
+            "piedomains.classify.image.ImageClassifier.load_models",
             lambda self, latest=False: None,
         ),
-        patch("piedomains.image.ImageClassifier.predict_proba", _image_scores),
-        patch("piedomains.image.ImageClassifier._backbone_name", lambda self: "fake"),
+        patch("piedomains.classify.image.ImageClassifier.predict_proba", _image_scores),
         patch(
-            "piedomains.fusion.load_fusion_weights",
+            "piedomains.classify.image.ImageClassifier._backbone_name",
+            lambda self: "fake",
+        ),
+        patch(
+            "piedomains.classify.fusion.load_fusion_weights",
             return_value=FusionWeights(text=(0.5,), labels=tuple(LABELS)),
         ),
     ):
@@ -545,7 +548,7 @@ def test_a_collection_replays_from_another_working_directory(
 def test_nothing_fetched_needs_no_model(web):
     classifier, _ = web
     with patch(
-        "piedomains.image.ImageClassifier.load_models",
+        "piedomains.classify.image.ImageClassifier.load_models",
         side_effect=RuntimeError("checkpoint unavailable"),
     ):
         rows = _check(classifier.classify_by_images(["dead.example"]), ["dead.example"])

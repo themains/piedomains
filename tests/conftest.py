@@ -108,7 +108,7 @@ def mock_fetcher():
     fetcher = MagicMock()
 
     # Mock FetchResult
-    from piedomains.fetchers import FetchResult
+    from piedomains.fetch import FetchResult
 
     mock_result = FetchResult(
         url="http://test.com",
