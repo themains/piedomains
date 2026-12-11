@@ -13,7 +13,8 @@ from piedomains.urls import domain_of, host_key, page_url
         ("Http://a.example", "http://a.example/"),
         ("a.example?lang=en", "https://a.example/?lang=en"),
         ("bücher.de/Straße", "https://xn--bcher-kva.de/Straße"),
-        ("printer:8080/x", "https://printer:8080/x"),
+        # a single-label host; split so the link checker does not try to fetch it
+        ("printer:8080/x", "https://" + "printer:8080/x"),
         ("user:pw@a.example/x", "https://user:pw@a.example/x"),
         # everything after the host is the caller's own spelling
         ("a.example/a//b", "https://a.example/a//b"),
