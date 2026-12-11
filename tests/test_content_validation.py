@@ -88,6 +88,11 @@ _ROUTES = {
 }
 
 
+# A server error with a page that would otherwise pass every content check.
+_ROUTES["/broken"] = _ROUTES["/maintenance"] = _ROUTES["/page"]
+_STATUS = {"/broken": 500, "/maintenance": 503}
+
+
 class _Server(BaseHTTPRequestHandler):
     hits: ClassVar[list[str]] = []
 
@@ -98,7 +103,7 @@ class _Server(BaseHTTPRequestHandler):
             self.end_headers()
             return
         ctype, extra, body = _ROUTES[self.path]
-        self.send_response(200)
+        self.send_response(_STATUS.get(self.path, 200))
         self.send_header("Content-Type", ctype)
         for name, value in extra.items():
             self.send_header(name, value)
@@ -179,6 +184,17 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
         self.assertEqual(result.html, "")
+
+    def test_a_server_error_page_is_not_content(self):
+        result = self._fetch("/broken")
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ErrorCode.HTTP_ERROR.value)
+        self.assertEqual(result.html, "")
+
+    def test_a_503_is_a_refusal_not_content(self):
+        result = self._fetch("/maintenance")
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_code, ErrorCode.BOT_BLOCKED.value)
 
     def test_a_forced_download_is_refused_and_named(self):
         result = self._fetch("/file")

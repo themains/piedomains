@@ -278,7 +278,8 @@ class PlaywrightFetcher(BaseFetcher):
                 logger.warning(f"{url}: {result.error}")
                 return result
 
-            blocked = detect_block(result.html, domain=domain_of(url))
+            status = response.status if response else None
+            blocked = detect_block(result.html, status=status, domain=domain_of(url))
             if blocked:
                 result.success = False
                 result.error = blocked.reason
@@ -290,6 +291,23 @@ class PlaywrightFetcher(BaseFetcher):
                         "stage": "fetch",
                         "error_code": "bot_blocked",
                         "vendor": blocked.vendor,
+                    },
+                )
+                return result
+
+            # Any other error status is the server's own error page -- a 503
+            # maintenance notice, a 404 -- not the site. Reported, it reaches
+            # the archive fallback instead of the model.
+            if status is not None and status >= 400:
+                result.error = f"HTTP {status} from {url}"
+                result.error_code = ErrorCode.HTTP_ERROR.value
+                result.html = ""
+                logger.warning(
+                    f"{url}: {result.error}",
+                    extra={
+                        "domain": domain_of(url),
+                        "stage": "fetch",
+                        "error_code": ErrorCode.HTTP_ERROR.value,
                     },
                 )
                 return result

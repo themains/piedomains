@@ -127,9 +127,14 @@ class RobotsCache:
                 if response.status >= 400:
                     # No robots.txt means everything is allowed.
                     return "", True
-                body = await response.content.read(MAX_ROBOTS_BYTES + 1)
-                if len(body) > MAX_ROBOTS_BYTES:
-                    return None, False
+                # One read(n) returns whatever has arrived, which can be the first
+                # packet of the file; rules parsed from part of it can allow what
+                # the rest disallows. Read to the end, stopping past the limit.
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    body += chunk
+                    if len(body) > MAX_ROBOTS_BYTES:
+                        return None, False
                 return body.decode("utf-8", errors="replace"), True
         except Exception as exc:
             # Fail *open* when the host itself is unreachable, and let the real fetch
