@@ -7,6 +7,7 @@ Unified pipeline for HTML, text extraction, and screenshots.
 
 import asyncio
 import contextlib
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
     NoMementoError,
     RateLimitError,
     WaybackException,
+    WaybackRetryError,
 )
 
 from .blocking import detect_block, is_thin
@@ -582,6 +584,12 @@ class PlaywrightFetcher(BaseFetcher):
             path=screenshot_path,
             full_page=False,  # Just viewport for consistency
             type="png",
+            # The default, "hide", hides the text caret by styling every input,
+            # textarea and editable element, and leaves `style=""` behind. The text is
+            # read after the screenshot, so CSS keyed on that attribute could hide the
+            # very text the classifier reads. A blinking caret in a screenshot is noise
+            # the image model can ignore; a changed page is not.
+            caret="initial",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -1113,6 +1121,13 @@ class PlaywrightFetcher(BaseFetcher):
             loop.close()
 
 
+# archive.org answering 5xx says it is struggling, not that it has no capture. The
+# wayback client reports it as "503 Server Error: ..." from the CDX search and as
+# "503 error while loading memento ..." from playback, and only wraps timeouts in
+# WaybackRetryError.
+_ARCHIVE_SERVER_ERROR = re.compile(r"\b5\d\d (?:server )?error\b", re.IGNORECASE)
+
+
 class ArchiveFetcher(BaseFetcher):
     """Fetch historical snapshots from archive.org via the CDX + Memento APIs.
 
@@ -1345,11 +1360,26 @@ class ArchiveFetcher(BaseFetcher):
             return result
         except (NoMementoError, MementoPlaybackError) as e:
             result.error = f"no usable capture near {self.target_date}: {e}"
-            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            result.error_code = (
+                ErrorCode.CONNECTION_ERROR.value
+                if _ARCHIVE_SERVER_ERROR.search(str(e))
+                else ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            )
+            return result
+        except WaybackRetryError as e:
+            # Retries ran out on timeouts or 5xx: archive.org never said whether it has
+            # a capture. Reporting no_archive_snapshot turned a live timeout into a
+            # permanent cannot_classify.
+            result.error = f"archive.org unreachable: {e}"
+            result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
         except WaybackException as e:
             result.error = f"archive.org error: {e}"
-            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            result.error_code = (
+                ErrorCode.CONNECTION_ERROR.value
+                if _ARCHIVE_SERVER_ERROR.search(str(e))
+                else ErrorCode.UNKNOWN.value
+            )
             return result
 
         if record is None:
@@ -1360,6 +1390,18 @@ class ArchiveFetcher(BaseFetcher):
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
+
+        # archive.org sometimes captured the bot wall rather than the site. The live
+        # path checks for that; an archived copy of the same challenge was classified
+        # as the site's content.
+        blocked = detect_block(html, domain=self._parse_domain_name(url))
+        if blocked:
+            result.success = False
+            result.error = (
+                f"archived capture {result.snapshot_timestamp} is a {blocked.reason}"
+            )
+            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+            return result
 
         # The same floor the live path applies. It was missing here because archived text
         # is fetched as raw HTML rather than rendered, so it never passes through
