@@ -78,3 +78,25 @@ def test_results_come_back_in_input_order_when_one_is_refused(tmp_path):
     results = _run(urls, paths, refused={"https://refused.example"})
     assert [r.url for r in results] == urls
     assert [r.success for r in results] == [True, False, True]
+
+
+def test_a_name_that_does_not_resolve_is_tried_on_the_archive(tmp_path):
+    """The address check returned dns_error before the archive fallback could run."""
+    from piedomains.fetchers import ArchiveFetcher
+
+    archived = FetchResult(url="https://gone.example", success=True, source="archive")
+    fetcher = PlaywrightFetcher(max_parallel=1)
+
+    async def address_check(url):
+        return "dns_error" if "gone" in url else None
+
+    with (
+        patch.object(fetcher, "_address_check", address_check),
+        patch.object(ArchiveFetcher, "fetch_single", AsyncMock(return_value=archived)),
+    ):
+        single = asyncio.run(fetcher.fetch_single("https://gone.example"))
+        batch = asyncio.run(
+            fetcher.fetch_batch(["https://gone.example"], [str(tmp_path / "g.png")])
+        )
+    assert single.source == "archive" and single.success
+    assert [r.source for r in batch] == ["archive"]

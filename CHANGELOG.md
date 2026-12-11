@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A host name that does not resolve is tried on archive.org, like other failures the
+  archive can answer. The address check returned `dns_error` before the fallback ran,
+  on both the single and the batch path.
 - A screenshot that fails (a web font timing out) no longer fails the fetch. The text
   that loaded is kept and classified; image classification reports
   `missing_screenshot` for that page.

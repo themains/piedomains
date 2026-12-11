@@ -829,9 +829,15 @@ class PlaywrightFetcher(BaseFetcher):
         # Honoring robots after making the request it forbids is not honoring robots.
         bad = await self._address_check(url)
         if bad is not None:
-            return FetchResult(
+            refused = FetchResult(
                 url=url, success=False, error=f"refused address: {bad}", error_code=bad
             )
+            # A name that does not resolve today (a lapsed domain, a DNS outage) may
+            # still be on archive.org, which is what the fallback is for. Refusals of
+            # private addresses are final.
+            if bad == ErrorCode.DNS_ERROR.value:
+                return await self._archive_fallback(refused, screenshot_path)
+            return refused
 
         is_safe, msg = self._validate_url_offline(url)
         if not is_safe:
@@ -905,18 +911,23 @@ class PlaywrightFetcher(BaseFetcher):
         # order of completion nor the URL can say which input a result belongs to.
         slots: list[FetchResult | None] = [None] * len(urls)
         to_fetch: list[tuple[int, str, str]] = []
+        # Names that did not resolve go to the archive with the failed fetches.
+        unresolved: list[tuple[int, FetchResult, str]] = []
 
         for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
             normalized_url = with_scheme(url)
 
             bad = await self._address_check(normalized_url)
             if bad is not None:
-                slots[index] = FetchResult(
+                refused = FetchResult(
                     url=normalized_url,
                     success=False,
                     error=f"refused address: {bad}",
                     error_code=bad,
                 )
+                slots[index] = refused
+                if bad == ErrorCode.DNS_ERROR.value:
+                    unresolved.append((index, refused, shot))
                 continue
 
             # Same order as fetch_single, and for the same reason: robots decides before
@@ -945,6 +956,7 @@ class PlaywrightFetcher(BaseFetcher):
             to_fetch.append((index, normalized_url, shot))
 
         if not to_fetch:
+            await self._recover_into(slots, unresolved)
             return [r for r in slots if r is not None]
 
         logger.info(
@@ -1005,15 +1017,32 @@ class PlaywrightFetcher(BaseFetcher):
                 await context.close()
             await browser.close()
 
-        recovered = await self._recover_batch(fetched, [shot for *_, shot in to_fetch])
-        for (index, _, _), result in zip(to_fetch, recovered, strict=True):
-            slots[index] = result
+        failed = [
+            (index, result, shot)
+            for (index, _, shot), result in zip(to_fetch, fetched, strict=True)
+        ]
+        await self._recover_into(slots, failed + unresolved)
         results = [r for r in slots if r is not None]
 
         logger.info(
             f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
         )
         return results
+
+    async def _recover_into(
+        self, slots: list[FetchResult | None], items: list[tuple[int, FetchResult, str]]
+    ) -> None:
+        """Run the archive fallback over batch results and put them in their slots.
+
+        Args:
+            slots: One result slot per input, filled in place.
+            items: ``(slot index, result, screenshot path)`` for each result.
+        """
+        recovered = await self._recover_batch(
+            [result for _, result, _ in items], [shot for *_, shot in items]
+        )
+        for (index, _, _), result in zip(items, recovered, strict=True):
+            slots[index] = result
 
     async def _recover_batch(
         self, fetched: list[FetchResult], screenshot_paths: list[str]
