@@ -70,9 +70,14 @@ class Piedomain:
         # Parse every spelling the same way. Splitting a scheme-less input on "/" only
         # gave `paper.example?lang=en` a domain of `paper.example?lang=en`, while its
         # https spelling gave `paper.example`.
-        if url.startswith(("http://", "https://")):
-            return urlsplit(url).netloc
-        return urlsplit(f"https://{url}").netloc or url
+        try:
+            if url.startswith(("http://", "https://")):
+                return urlsplit(url).netloc
+            return urlsplit(f"https://{url}").netloc or url
+        except ValueError:
+            # A truncated IPv6 literal: report it as given; its fetch fails on its own
+            # rather than aborting its neighbors.
+            return url
 
     @staticmethod
     def validate_url_or_domain(url_or_domain: str) -> bool:
