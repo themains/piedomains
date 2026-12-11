@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 from piedomains.config import Config
-from piedomains.content_validation import response_refusal, url_refusal
+from piedomains.fetch.content_checks import response_refusal, url_refusal
 from piedomains.outcomes import ErrorCode
 
 from .conftest import skip_if_no_browser
@@ -146,7 +146,7 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
         self.server.server_close()
 
     def _fetch(self, path):
-        from piedomains.fetchers import PlaywrightFetcher
+        from piedomains.fetch import PlaywrightFetcher
 
         return asyncio.run(PlaywrightFetcher().fetch_single(self.base + path))
 

@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 from unittest.mock import patch
 
-from piedomains.politeness import HostThrottle, RobotsCache, user_agent_token
+from piedomains.fetch.politeness import HostThrottle, RobotsCache, user_agent_token
 
 AGENT = "piedomains/0.13 (+https://github.com/themains/piedomains)"
 
@@ -155,7 +155,7 @@ class TestHostThrottle(unittest.TestCase):
         self.assertLess(run(two()), 0.3)
 
     def test_the_semaphore_binds_to_the_running_loop(self):
-        # Every public entry point in fetchers.py creates a fresh event loop, so state
+        # Every public entry point in fetch/ creates a fresh event loop, so state
         # built eagerly in __init__ would be bound to a dead one.
         throttle = HostThrottle(delay=0.0, jitter=0.0)
 
@@ -254,7 +254,7 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
 
     def test_a_disallowed_url_is_never_requested(self):
         from piedomains.config import configure, get_config
-        from piedomains.fetchers import PlaywrightFetcher
+        from piedomains.fetch import PlaywrightFetcher
         from piedomains.outcomes import ErrorCode
 
         original = get_config().check_addresses

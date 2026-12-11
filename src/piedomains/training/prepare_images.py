@@ -32,9 +32,9 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..images import resize_for_model
+from ..classify.taxonomy import map_category
+from ..extract.screenshot import resize_for_model
 from .splits import SPLITS, split_of
-from .taxonomy import map_category
 
 #: Screenshots whose shorter side is below this are placeholders or errors, not pages.
 MIN_SIDE = 64

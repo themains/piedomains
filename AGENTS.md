@@ -32,26 +32,38 @@ uv run sphinx-build -b doctest docs _doctest
 
 ## Architecture
 
-Flat modules under `src/piedomains/`. There is no `classifiers/` or
-`processors/` package.
+Packages under `src/piedomains/`, one per pipeline stage.
+
+The package follows the pipeline: an input becomes a URL, the URL is fetched safely,
+the page is reduced to what the models read, and the models classify it.
 
 | Module | Role |
 |---|---|
-| `api.py` | `DomainClassifier` facade; `_run` collects, classifies, annotates, reports |
-| `data_collector.py` | `DataCollector` — fetch + cache HTML/screenshots |
-| `images.py` | `resize_for_model` — the **one** screenshot transform every path shares |
-| `labels.py` | `top_labels` (multi-label) and `project` (map a checkpoint onto the current space) |
-| `training/splits.py` | `split_of(domain)` — train/val/test as a pure function of the domain |
-| `fetchers.py` | `PlaywrightFetcher` (live), `ArchiveFetcher` (archive.org via `wayback`) |
-| `commoncrawl.py` | Common Crawl as a third source: CDX index + `warcio` byte-range WARC |
-| `politeness.py` | robots.txt via `protego`, per-host throttle, honest UA |
-| `netsafety.py` | stdlib `ipaddress` address guard; see its docstring for what it cannot cover |
-| `text.py` / `image.py` | Transformers inference paths (mmBERT / SigLIP 2) |
-| `text_processor.py` | The live HTML→text cleaner |
-| `outcomes.py` | `Stage`/`ErrorCode` taxonomy and run-report builder |
-| `llm_classifier.py`, `llm/` | litellm-based classification |
 | `urls.py` | Input → URL and domain: scheme and host normalized (`idna`), the rest kept as typed |
+| `fetch/base.py` | `FetchResult`, `BaseFetcher`: settings, address guard, politeness, archive fallback |
+| `fetch/live.py` | `PlaywrightFetcher` — live pages through headless Chromium |
+| `fetch/archive.py` | `ArchiveFetcher` — archive.org via `wayback` |
+| `fetch/commoncrawl.py` | Common Crawl as a third source: CDX index + `warcio` byte-range WARC (not wired in yet) |
+| `fetch/politeness.py` | robots.txt via `protego`, per-host throttle, honest UA |
+| `fetch/netsafety.py` | stdlib `ipaddress` address guard; see its docstring for what it cannot cover |
+| `fetch/blocking.py` | Bot-wall and thin-page detection |
+| `fetch/content_checks.py` | Refuse what is not a web page, from the URL and from the browser's response |
+| `collection.py` | `DataCollector` — cache-first fetch of HTML and screenshots |
+| `extract/text.py` | The live HTML→text cleaner |
+| `extract/screenshot.py` | `resize_for_model` — the **one** screenshot transform every path shares |
+| `classify/text.py` / `classify/image.py` | Transformers inference paths (mmBERT / SigLIP 2) |
+| `classify/fusion.py` | Combining the text and image predictions |
+| `classify/labels.py` | `top_labels` (multi-label) and `project` (map a checkpoint onto the current space) |
+| `classify/taxonomy.py` | How raw Shallalist categories map onto the label set |
+| `classify/constants.py` | The categories |
+| `classify/checkpoints.py` | The files beside the weights: label order, calibration, fusion weights |
+| `llm/` | litellm-based classification (`llm/classifier.py`) |
+| `api.py` | `DomainClassifier` facade; `_run` collects, classifies, annotates, reports |
+| `outcomes.py` | `Stage`/`ErrorCode` taxonomy and run-report builder |
+| `config.py` | Typed settings (pydantic-settings) |
+| `logs.py` | Logging, with JSON output and a bound `run_id` |
 | `cli.py` | `classify_domains` console script |
+| `training/` | Scripts behind every published number; `training/splits.py` makes splits a pure function of the domain |
 
 ### Return shape
 
@@ -73,7 +85,7 @@ archive date.
 
 ## Categories
 
-**44** categories, defined in `constants.py`. `piedomains.constants.classes` is
+**44** categories, defined in `classify/constants.py`. `piedomains.classify.constants.classes` is
 the source of truth. Two of them are not topics: `parked` and `unavailable` mean
 the domain resolves but there is no site.
 

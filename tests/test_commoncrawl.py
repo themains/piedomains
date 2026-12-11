@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 import pytest
 
-from piedomains import commoncrawl
+from piedomains.fetch import commoncrawl
 from piedomains.outcomes import ErrorCode
 
 

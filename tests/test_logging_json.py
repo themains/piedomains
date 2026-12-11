@@ -7,7 +7,7 @@ import logging
 import unittest
 from io import StringIO
 
-from piedomains import piedomains_logging as plog
+from piedomains import logs as plog
 
 
 class TestJsonFormatter(unittest.TestCase):

@@ -22,7 +22,7 @@ apply.
 The fetch uses ``aiohttp``, which is already a declared dependency and was imported
 nowhere.
 
-**Concurrency note.** Every public entry point in ``fetchers.py`` creates a fresh event
+**Concurrency note.** Every public entry point in ``fetch/`` creates a fresh event
 loop, so per-host locks must be created lazily inside the running loop rather than eagerly
 in ``__init__`` -- a ``Lock`` bound to a dead loop raises when awaited from a new one.
 """

@@ -120,7 +120,7 @@ def collapse_legacy(label: str) -> str:
     quietly penalize the older model for a taxonomy change rather than measure it, and the
     whole point of running this is to compare the two fairly.
 
-    Delegates to :func:`piedomains.labels.project`, which the serving path also uses. A
+    Delegates to :func:`piedomains.classify.labels.project`, which the serving path also uses. A
     second hand-rolled copy is precisely how this function came to disagree with the
     taxonomy once already: it handled the merges but not the split-parent flattening, so
     `cooking`, `sports`, `travel`, `pets` and five more silently became unmappable and
@@ -134,7 +134,7 @@ def collapse_legacy(label: str) -> str:
         Excluded classes map to themselves, so they are reported as unmappable rather
         than vanishing.
     """
-    from ..labels import project
+    from ..classify.labels import project
 
     names, _ = project([label])
     return names[0] if names else label

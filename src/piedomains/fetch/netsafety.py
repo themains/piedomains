@@ -65,7 +65,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .outcomes import ErrorCode
+from ..outcomes import ErrorCode
 
 logger = logging.getLogger(__name__)
 

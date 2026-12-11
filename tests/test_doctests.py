@@ -16,7 +16,8 @@ and silently skipped under pytest, which is how this suite runs.
 import doctest
 import unittest
 
-from piedomains import constants, outcomes
+from piedomains import outcomes
+from piedomains.classify import constants
 
 PURE_MODULES = [constants, outcomes]
 

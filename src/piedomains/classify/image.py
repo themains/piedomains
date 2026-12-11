@@ -23,11 +23,11 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..extract.screenshot import resize_for_model
+from ..logs import get_logger
 from .checkpoints import read_labels, read_temperature
 from .constants import classes
-from .images import resize_for_model
 from .labels import project, top_labels
-from .piedomains_logging import get_logger
 
 logger = get_logger()
 
@@ -49,7 +49,7 @@ def resolve_image_model(latest: bool = False) -> str:
     Returns:
         str: A local path or a Hugging Face Hub repo id.
     """
-    from .config import get_config
+    from ..config import get_config
 
     configured = os.environ.get("PIEDOMAINS_IMAGE_MODEL") or get_config().image_model
     if configured:
@@ -186,8 +186,8 @@ class ImageClassifier:
         Returns:
             dict: A result row, carrying an ``error`` when no screenshot was usable.
         """
-        from .config import get_config
-        from .outcomes import ErrorCode, Stage
+        from ..config import get_config
+        from ..outcomes import ErrorCode, Stage
 
         result: dict[str, Any] = {
             "url": domain,

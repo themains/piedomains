@@ -37,9 +37,9 @@ from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
-from ..blocking import detect_block, looks_parked, looks_unavailable
+from ..classify.taxonomy import DROPPED_BY_NAME, map_category
+from ..fetch.blocking import detect_block, looks_parked, looks_unavailable
 from .splits import SPLITS, split_of
-from .taxonomy import DROPPED_BY_NAME, map_category
 
 #: Surviving Shallalist mirror. The one the original notebooks used
 #: (``cbuijs/shallalist``) 404s -- the taxonomy was discontinued in 2022.
@@ -146,7 +146,7 @@ def extract(html_path: Path) -> str:
     Returns:
         str: Cleaned text, or ``""`` if the file could not be read.
     """
-    from ..text_processor import TextProcessor
+    from ..extract.text import TextProcessor
 
     try:
         html = html_path.read_text(encoding="utf-8", errors="ignore")
@@ -240,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(f"corpus not found: {corpus}\n")
         return 1
 
-    from ..text_processor import TextProcessor
+    from ..extract.text import TextProcessor
 
     records: list[dict[str, str]] = []
     seen_text: Counter[str] = Counter()

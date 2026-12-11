@@ -9,7 +9,7 @@ captured, yet were reported as failed fetches.
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from piedomains.fetchers import PlaywrightFetcher
+from piedomains.fetch import PlaywrightFetcher
 
 from .conftest import skip_if_no_browser
 

@@ -13,9 +13,9 @@ from typing import Any
 import litellm
 from PIL import Image
 
-from .llm.config import LLMConfig
-from .llm.response_parser import parse_llm_response
-from .piedomains_logging import get_logger
+from ..logs import get_logger
+from .config import LLMConfig
+from .response_parser import parse_llm_response
 
 logger = get_logger(__name__)
 
@@ -260,7 +260,7 @@ class LLMClassifier:
 
             try:
                 # Create prompt for text classification
-                from .llm.prompts import get_classification_prompt
+                from .prompts import get_classification_prompt
 
                 categories = self.config.categories or [
                     "news",
@@ -276,7 +276,7 @@ class LLMClassifier:
                 response_text = self._make_llm_request(prompt)
 
                 # Parse LLM response
-                from .llm.response_parser import parse_llm_response
+                from .response_parser import parse_llm_response
 
                 parsed = parse_llm_response(response_text)
 
@@ -343,7 +343,7 @@ class LLMClassifier:
                     continue
 
                 # Create multimodal prompt
-                from .llm.prompts import get_multimodal_prompt
+                from .prompts import get_multimodal_prompt
 
                 categories = self.config.categories or [
                     "news",
@@ -381,7 +381,7 @@ class LLMClassifier:
                     response_text = self._make_llm_request(prompt)
 
                 # Parse LLM response
-                from .llm.response_parser import parse_llm_response
+                from .response_parser import parse_llm_response
 
                 parsed = parse_llm_response(response_text)
 
@@ -482,7 +482,7 @@ class LLMClassifier:
                                 html_content = f.read()
 
                             # Process HTML to text
-                            from .text_processor import TextProcessor
+                            from ..extract.text import TextProcessor
 
                             text_content = TextProcessor.process_html_to_text(
                                 html_content
@@ -546,7 +546,7 @@ class LLMClassifier:
                             with open(resolved_text_path, encoding="utf-8") as f:
                                 html_content = f.read()
 
-                            from .text_processor import TextProcessor
+                            from ..extract.text import TextProcessor
 
                             text_content = TextProcessor.process_html_to_text(
                                 html_content

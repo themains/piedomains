@@ -2,8 +2,8 @@
 
 import pytest
 
-from piedomains.image import DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_REVISION
-from piedomains.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
+from piedomains.classify.image import DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_REVISION
+from piedomains.classify.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
 
 
 def test_default_revisions_are_immutable_commits() -> None:
@@ -28,8 +28,8 @@ def test_pinned_model_revision_exists(repo: str, revision: str) -> None:
 
 @pytest.mark.live
 def test_pinned_fusion_matches_the_runtime_taxonomy() -> None:
-    from piedomains.checkpoints import read_sidecar
-    from piedomains.fusion import fuse_probabilities, load_fusion_weights
+    from piedomains.classify.checkpoints import read_sidecar
+    from piedomains.classify.fusion import fuse_probabilities, load_fusion_weights
 
     text_labels = read_sidecar(
         DEFAULT_TEXT_MODEL, "labels.json", revision=DEFAULT_TEXT_REVISION

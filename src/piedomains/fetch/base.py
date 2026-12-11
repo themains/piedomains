@@ -1,0 +1,348 @@
+"""What every fetcher shares: the result record, settings, safety checks and the archive fallback."""
+
+import asyncio
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from ..config import get_config
+from ..logs import get_logger
+from ..outcomes import ErrorCode
+from ..urls import domain_of, host_key, page_url
+
+logger = get_logger()
+
+
+#: Live-fetch verdicts the archive can answer. A bot wall is the motivating
+#: case, but a timeout or a refused connection leaves us equally without a page,
+#: and archive.org is just as good an answer there.
+_ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
+    {
+        ErrorCode.BOT_BLOCKED.value,
+        ErrorCode.TIMEOUT.value,
+        ErrorCode.CONNECTION_ERROR.value,
+        ErrorCode.DNS_ERROR.value,
+        ErrorCode.HTTP_ERROR.value,
+        # Reading the archived copy sidesteps a broken certificate without
+        # turning verification off for the live site.
+        ErrorCode.TLS_ERROR.value,
+    }
+)
+
+
+@dataclass
+class FetchResult:
+    """Result from a single fetch operation."""
+
+    url: str
+    success: bool
+    html: str = ""
+    text: str = ""  # Clean extracted text
+    screenshot_path: str = ""
+    title: str = ""
+    meta_description: str = ""
+    error: str = ""
+    #: Stable reason this fetch failed, from :class:`piedomains.outcomes.ErrorCode`.
+    error_code: str = ""
+    #: For archive fetches, the capture actually used (``YYYYMMDDHHMMSS``). The
+    #: requested date is not echoed here — this is what was really retrieved.
+    snapshot_timestamp: str = ""
+    #: Where the content came from: ``live`` or ``archive``. A live fetch that
+    #: hit a bot wall and was recovered from archive.org reports ``archive``, so
+    #: a caller can tell which rows are not the site as it stands today.
+    source: str = "live"
+    #: When the archive fallback ran and failed, the archive's own error code.
+    archive_error_code: str = ""
+
+
+class BaseFetcher:
+    """Base class for content fetchers with security validation."""
+
+    #: Concurrent fetches; each subclass resolves it from its own setting.
+    max_parallel: int
+
+    def __init__(self):
+        """Initialize fetcher with the current settings."""
+        self.config = get_config()
+
+    def _proxy_kwargs(self) -> dict:
+        """Proxy settings for a browser context, if one is configured.
+
+        The in-process address check cannot see server-side redirect hops -- Playwright
+        continues them itself without creating a ``Route`` -- and cannot close the
+        rebinding window between our resolution and the browser's. An egress proxy can do
+        both, because the browser issues a fresh ``CONNECT`` per hop and per subresource
+        and the proxy re-checks each one. Stripe's Smokescreen is built for this.
+
+        Returns:
+            dict: ``{"proxy": {...}}`` when configured, otherwise empty.
+        """
+        server = self.config.proxy_server.strip()
+        return {"proxy": {"server": server}} if server else {}
+
+    def _context_kwargs(self) -> dict:
+        """Build the browser-context settings every capture path shares.
+
+        Three call sites used to spell this out independently, which is how they drift:
+        a setting added to one is silently absent from the others, and screenshots taken
+        by the batch path stop matching those taken by the single path.
+
+        Returns:
+            dict: Keyword arguments for ``browser.new_context``.
+        """
+        return {
+            "user_agent": self.config.user_agent,
+            "viewport": self.config.playwright_viewport,
+            "device_scale_factor": self.config.screenshot_scale,
+            # A page can trigger a file download, and Playwright accepts downloads by
+            # default (to a temp folder). Nothing here needs a file from the site.
+            "accept_downloads": False,
+            # Service-worker requests bypass page.route, and with it the resource
+            # blocking and the address guard (netsafety.py lists this gap).
+            "service_workers": "block",
+        }
+
+    async def fetch_single(
+        self, url: str, screenshot_path: str | None = None
+    ) -> FetchResult:
+        """Fetch HTML, text and (optionally) a screenshot for one URL.
+
+        Args:
+            url: URL to fetch.
+            screenshot_path: Where to write the screenshot, if wanted.
+
+        Returns:
+            FetchResult: The fetch outcome.
+
+        Raises:
+            NotImplementedError: Always; subclasses provide the implementation.
+        """
+        raise NotImplementedError
+
+    async def fetch_batch(
+        self, urls: list[str], screenshot_paths: list[str]
+    ) -> list[FetchResult]:
+        """Fetch several URLs concurrently.
+
+        Args:
+            urls: URLs to fetch.
+            screenshot_paths: Where each URL's screenshot goes, aligned with ``urls``.
+                The caller owns the cache layout; a fetcher that named files itself
+                keyed them by domain, so two pages of one site overwrote each other.
+
+        Returns:
+            list[FetchResult]: One result per URL, in input order.
+
+        Raises:
+            NotImplementedError: Always; subclasses provide the implementation.
+        """
+        raise NotImplementedError
+
+    async def _archive_fallback(
+        self, result: FetchResult, screenshot_path: str | None = None
+    ) -> FetchResult:
+        """Recover a page the live fetch could not get, from archive.org.
+
+        DataDome, Cloudflare and Akamai fingerprint headless Chromium itself, so
+        no amount of header tuning gets past them. archive.org already holds
+        these pages, which is the answer that does not involve evading anyone.
+        The same applies to a domain that simply timed out.
+
+        Captures older than ``archive_max_age_days`` are refused: a page from
+        years ago is not a stand-in for the site as it stands today.
+
+        Args:
+            result: The live fetch outcome. Returned unchanged unless the live
+                fetch failed for a reason the archive can answer.
+            screenshot_path: Where to write the archived screenshot, if wanted.
+
+        Returns:
+            FetchResult: The archived content on success, otherwise ``result``
+            with its verdict sharpened to say what the archive offered.
+        """
+        if result.error_code not in _ARCHIVE_RECOVERABLE:
+            return result
+        if not self.config.archive_fallback:
+            return result
+
+        domain = domain_of(result.url)
+        max_age = self.config.archive_max_age_days
+        from .archive import ArchiveFetcher
+
+        fetcher = ArchiveFetcher(
+            datetime.now(UTC).strftime("%Y%m%d"), max_parallel=1, max_age_days=max_age
+        )
+        try:
+            recovered = await fetcher.fetch_single(result.url, screenshot_path)
+        except Exception as e:  # the block verdict is the fallback's fallback
+            logger.warning(
+                f"{domain}: archive.org fallback failed: {e}",
+                extra={"domain": domain, "stage": "fetch"},
+            )
+            return result
+
+        if not recovered.success:
+            logger.warning(
+                f"{domain}: live fetch failed and archive.org has nothing usable "
+                f"({recovered.error})",
+                extra={"domain": domain, "stage": "fetch", "source": "archive"},
+            )
+            result.error = f"{result.error}; {recovered.error}"
+            result.archive_error_code = recovered.error_code
+            # Only a definitive "the archive does not have this" is terminal.
+            # archive.org being rate-limited or unreachable says nothing about
+            # the domain, so that stays retryable rather than being frozen into
+            # a verdict the caller cannot act on.
+            if recovered.error_code == ErrorCode.NO_ARCHIVE_SNAPSHOT.value:
+                result.error_code = ErrorCode.CANNOT_CLASSIFY.value
+            return result
+
+        logger.info(
+            f"{domain}: live fetch failed, recovered from archive.org capture "
+            f"{recovered.snapshot_timestamp}",
+            extra={
+                "domain": domain,
+                "stage": "fetch",
+                "source": "archive",
+                "snapshot_timestamp": recovered.snapshot_timestamp,
+            },
+        )
+        # Keep the caller's URL rather than the archive playback URL, so cache
+        # keys and result rows stay keyed on the domain that was asked for.
+        recovered.url = result.url
+        return recovered
+
+    def _politeness(self) -> tuple:
+        """Robots cache and throttle for this fetcher, built on first use.
+
+        Built lazily rather than in ``__init__`` because every public entry point creates
+        a fresh event loop, and an ``asyncio.Lock`` bound to a dead loop raises when
+        awaited from a new one.
+
+        Returns:
+            tuple: ``(RobotsCache, HostThrottle)``.
+        """
+        if getattr(self, "_politeness_state", None) is None:
+            from .politeness import HostThrottle, RobotsCache
+
+            config = self.config
+            self._politeness_state = (
+                RobotsCache(
+                    user_agent=config.user_agent,
+                    timeout=config.http_timeout,
+                    proxy=config.proxy_server.strip(),
+                ),
+                HostThrottle(
+                    delay=config.crawl_delay,
+                    max_concurrent=config.max_concurrent_fetches,
+                ),
+            )
+        return self._politeness_state
+
+    def _address_guard(self):
+        """Address guard for this fetcher, built on first use.
+
+        Unlike ``_politeness``, the lazy construction here is only for symmetry -- the
+        guard holds a plain dict and is loop-agnostic.
+
+        Returns:
+            AddressGuard: The shared guard.
+        """
+        if getattr(self, "_address_guard_state", None) is None:
+            from .netsafety import AddressGuard
+
+            config = self.config
+            self._address_guard_state = AddressGuard(
+                # Normalized like the hosts they are compared with, so `bücher.de`
+                # matches the punycode host a URL is fetched by.
+                allow_hosts=frozenset(
+                    host_key(h).strip("[]") for h in config.allow_hosts if h.strip()
+                ),
+                ttl=config.address_cache_ttl,
+                timeout=config.dns_timeout,
+            )
+        return self._address_guard_state
+
+    async def _address_check(self, url: str) -> str | None:
+        """Whether this URL resolves somewhere we may fetch.
+
+        Args:
+            url: The URL about to be fetched.
+
+        Returns:
+            str | None: ``None`` when safe, otherwise an :class:`ErrorCode` value.
+        """
+        if not self.config.check_addresses:
+            return None
+        from .netsafety import check_url
+
+        try:
+            return await check_url(url, guard=self._address_guard())
+        except Exception:  # a broken guard must not silently allow
+            return ErrorCode.PRIVATE_ADDRESS.value
+
+    async def _robots_allow(self, url: str) -> bool:
+        """Whether robots.txt permits fetching this URL.
+
+        Args:
+            url: The URL about to be fetched.
+
+        Returns:
+            bool: True when permitted, or when robots compliance is switched off.
+        """
+        if not self.config.obey_robots:
+            return True
+        robots, _ = self._politeness()
+        try:
+            return await robots.allowed(url)
+        except Exception:  # never let the robots check itself break a fetch
+            return True
+
+    async def _be_polite(self, url: str) -> None:
+        """Wait until it is polite to request this URL.
+
+        Args:
+            url: The URL about to be fetched.
+        """
+        robots, throttle = self._politeness()
+        delay = None
+        if self.config.obey_robots:
+            try:
+                delay = await robots.crawl_delay(url)
+                cap = self.config.max_crawl_delay
+                if delay is not None and delay > cap:
+                    delay = cap
+            except Exception:
+                delay = None
+        await throttle.wait(url, delay)
+
+    def cleanup(self) -> None:
+        """Release any resources held by the fetcher.
+
+        Browsers are opened and closed inside each ``async with
+        async_playwright()`` block, so there is nothing left to release; this
+        exists so callers can invoke it unconditionally.
+        """
+        return
+
+    def fetch_both(self, url: str, output_path: str, **kwargs) -> FetchResult:
+        """Synchronously fetch HTML, text and a screenshot for one URL.
+
+        Defined on the base class so that both live and archive fetchers expose
+        it — ``DataCollector`` calls this on whatever ``get_fetcher`` returned.
+
+        Args:
+            url: URL or bare domain to fetch.
+            output_path: Where to write the screenshot.
+            **kwargs: Accepted for call-site compatibility; unused.
+
+        Returns:
+            FetchResult: The fetch outcome.
+        """
+        url = page_url(url)
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            return loop.run_until_complete(self.fetch_single(url, output_path))
+        finally:
+            loop.close()

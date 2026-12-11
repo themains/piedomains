@@ -8,7 +8,7 @@ import asyncio
 import http.server
 import threading
 
-from piedomains.fetchers import BaseFetcher
+from piedomains.fetch import BaseFetcher
 
 from .conftest import skip_if_no_browser
 

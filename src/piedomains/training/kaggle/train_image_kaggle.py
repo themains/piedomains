@@ -199,10 +199,11 @@ def setup() -> Path:
         "_finetune.py",
         "stage_images.py",
         "calibrate.py",
-        "taxonomy.py",
     ]
     training = repo / "src" / "piedomains" / "training"
     missing = [n for n in required if not (training / n).exists()]
+    if not (training.parent / "classify" / "taxonomy.py").exists():
+        missing.append("classify/taxonomy.py")
     if missing:
         raise SystemExit(
             f"branch {BRANCH!r} is missing {missing}; nothing downloaded. "

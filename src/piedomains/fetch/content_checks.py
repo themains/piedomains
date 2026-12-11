@@ -13,8 +13,8 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from .config import Config
-from .outcomes import ErrorCode
+from ..config import Config
+from ..outcomes import ErrorCode
 
 
 def url_refusal(url: str, config: Config) -> str | None:

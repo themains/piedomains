@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .piedomains_logging import get_logger
+from ..logs import get_logger
 
 __all__ = ["eager_config", "read_labels", "read_sidecar", "read_temperature"]
 

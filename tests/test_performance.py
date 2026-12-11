@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from piedomains.api import DomainClassifier
-from piedomains.text_processor import TextProcessor
+from piedomains.extract.text import TextProcessor
 from tests.conftest import skip_in_ci
 
 
@@ -69,7 +69,7 @@ class TestPerformanceBenchmarks(unittest.TestCase):
         self.assertIsInstance(cleaned_text, str)
 
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_batch_processing_scalability(self, mock_classify, mock_collect_content):
         """Test scalability of batch processing."""
 
@@ -158,8 +158,8 @@ class TestPerformanceBenchmarks(unittest.TestCase):
                 f"({rate:.1f} domains/second)"
             )
 
-    @patch("piedomains.data_collector.DataCollector.collect")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.collection.DataCollector.collect")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_cache_effectiveness(self, mock_classify, mock_collect):
         """Test that caching improves performance."""
         # Create some test cache files
@@ -243,7 +243,9 @@ class TestPerformanceBenchmarks(unittest.TestCase):
         # Mock to avoid actual model loading
         with (
             patch.object(self.classifier, "collect_content") as mock_collect,
-            patch("piedomains.text.TextClassifier.classify_from_data") as mock_classify,
+            patch(
+                "piedomains.classify.text.TextClassifier.classify_from_data"
+            ) as mock_classify,
         ):
 
             def mock_collection(domains, *args, **kwargs):
@@ -377,7 +379,7 @@ class TestResourceManagement(unittest.TestCase):
         new_cache_dir = os.path.join(self.temp_dir, "new_cache")
         DomainClassifier(cache_dir=new_cache_dir)
 
-        from piedomains.data_collector import DataCollector
+        from piedomains.collection import DataCollector
 
         collector = DataCollector(cache_dir=new_cache_dir)
         for directory in (
@@ -387,8 +389,8 @@ class TestResourceManagement(unittest.TestCase):
         ):
             self.assertTrue(directory.is_dir())
 
-    @patch("piedomains.data_collector.DataCollector.collect")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.collection.DataCollector.collect")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_temporary_file_cleanup(self, mock_classify, mock_collect):
         """Test that temporary files don't accumulate."""
         initial_files = len(os.listdir(self.temp_dir))

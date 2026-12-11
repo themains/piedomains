@@ -42,7 +42,7 @@ import time
 from datetime import date
 from typing import Any
 
-from .outcomes import ErrorCode
+from ..outcomes import ErrorCode
 
 logger = logging.getLogger(__name__)
 

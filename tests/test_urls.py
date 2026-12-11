@@ -84,7 +84,7 @@ def test_an_input_with_no_valid_host_cannot_name_a_cache_path(tmp_path):
 
 def test_an_allowed_host_matches_however_it_was_spelled():
     from piedomains.config import configure, get_config
-    from piedomains.fetchers import PlaywrightFetcher
+    from piedomains.fetch import PlaywrightFetcher
 
     original = get_config().allow_hosts
     configure(allow_hosts=["Bücher.example", "::1"])
@@ -99,7 +99,7 @@ def test_the_archive_is_asked_for_the_url_as_typed():
     import asyncio
     from unittest.mock import patch
 
-    from piedomains.fetchers import ArchiveFetcher
+    from piedomains.fetch import ArchiveFetcher
 
     asked = []
 

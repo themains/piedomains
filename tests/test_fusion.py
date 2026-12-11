@@ -15,7 +15,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from piedomains.fusion import FusionWeights, fuse_probabilities, load_fusion_weights
+from piedomains.classify.fusion import (
+    FusionWeights,
+    fuse_probabilities,
+    load_fusion_weights,
+)
 
 LABELS = ("news", "shopping", "adult")
 
