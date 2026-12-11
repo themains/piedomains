@@ -34,7 +34,7 @@ def no_archive_fallback():
     """
     from piedomains.config import configure, get_config
 
-    original = get_config().get("archive_fallback")
+    original = get_config().archive_fallback
     configure(archive_fallback=False)
     yield
     configure(archive_fallback=original)

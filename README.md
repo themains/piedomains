@@ -258,6 +258,25 @@ Robots failures are directional. A 5xx or an unparseable robots body fails
 closed, while an unreachable host fails open, so you get the real `dns_error`
 rather than a claim that the host refused you.
 
+## Settings
+
+Every setting, with its default and the reason for it, is a field in
+[`piedomains/config.py`](https://github.com/themains/piedomains/blob/main/src/piedomains/config.py).
+Change one in code, or with an environment variable named `PIEDOMAINS_` plus the
+setting in upper case:
+
+```python
+from piedomains.config import configure
+
+configure(crawl_delay=2.0, archive_fallback=False)
+```
+
+```bash
+PIEDOMAINS_CRAWL_DELAY=2 PIEDOMAINS_ARCHIVE_FALLBACK=false classify_domains --file domains.txt
+```
+
+A misspelled name or an invalid value raises an error rather than being ignored.
+
 ## Historical analysis
 
 ```python

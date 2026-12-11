@@ -21,7 +21,7 @@ class TestDictionaryFilterDefault(unittest.TestCase):
     def test_off_by_default(self):
         from piedomains.config import get_config
 
-        self.assertFalse(get_config().get("filter_non_english"))
+        self.assertFalse(get_config().filter_non_english)
 
     def test_brand_names_survive(self):
         """The tokens that identify a site are exactly what the filter ate."""
@@ -42,16 +42,16 @@ class TestDictionaryFilterDefault(unittest.TestCase):
         from piedomains.text_processor import TextProcessor
 
         config = get_config()
-        original = (config.get("filter_non_english"), config.get("text_cleaning"))
+        original = (config.filter_non_english, config.text_cleaning)
         try:
-            config.set("text_cleaning", "legacy")
-            config.set("filter_non_english", True)
+            config.text_cleaning = "legacy"
+            config.filter_non_english = True
             result = TextProcessor.clean_and_normalize_text("spotify computer")
             self.assertIn("computer", result)
             self.assertNotIn("spotify", result)
         finally:
-            config.set("filter_non_english", original[0])
-            config.set("text_cleaning", original[1])
+            config.filter_non_english = original[0]
+            config.text_cleaning = original[1]
 
     def test_minimal_cleaning_ignores_the_dictionary_filter(self):
         """It discarded 39.8% of tokens on English pages; minimal must not honor it."""
@@ -59,16 +59,16 @@ class TestDictionaryFilterDefault(unittest.TestCase):
         from piedomains.text_processor import TextProcessor
 
         config = get_config()
-        original = (config.get("filter_non_english"), config.get("text_cleaning"))
+        original = (config.filter_non_english, config.text_cleaning)
         try:
-            config.set("text_cleaning", "minimal")
-            config.set("filter_non_english", True)
+            config.text_cleaning = "minimal"
+            config.filter_non_english = True
             self.assertIn(
                 "spotify", TextProcessor.clean_and_normalize_text("spotify computer")
             )
         finally:
-            config.set("filter_non_english", original[0])
-            config.set("text_cleaning", original[1])
+            config.filter_non_english = original[0]
+            config.text_cleaning = original[1]
 
 
 if __name__ == "__main__":
@@ -88,11 +88,11 @@ class TestMinimalCleaning(unittest.TestCase):
         from piedomains.config import get_config
 
         self.config = get_config()
-        self.original = self.config.get("text_cleaning")
-        self.config.set("text_cleaning", "minimal")
+        self.original = self.config.text_cleaning
+        self.config.text_cleaning = "minimal"
 
     def tearDown(self):
-        self.config.set("text_cleaning", self.original)
+        self.config.text_cleaning = self.original
 
     def test_term_frequency_survives(self):
         """One sportsbook advert must not weigh as much as the whole page.
@@ -131,7 +131,7 @@ class TestMinimalCleaning(unittest.TestCase):
 
     def test_legacy_is_still_reachable(self):
         """v0.11.0 and earlier cannot be reproduced without it."""
-        self.config.set("text_cleaning", "legacy")
+        self.config.text_cleaning = "legacy"
         page = (
             "<html><body>" + "sports " * 200 + "casino bet odds " * 3 + "</body></html>"
         )
@@ -215,24 +215,24 @@ class TestPunctuationTokens(unittest.TestCase):
         from piedomains.config import get_config
 
         config = get_config()
-        original = config.get("strip_punctuation")
+        original = config.strip_punctuation
         try:
-            config.set("strip_punctuation", True)
+            config.strip_punctuation = True
             out = TextProcessor.process_html_to_text(
                 "<html><body>tell | | | | last update | | shop</body></html>"
             )
             self.assertEqual(out.split(), ["tell", "last", "update", "shop"])
         finally:
-            config.set("strip_punctuation", original)
+            config.strip_punctuation = original
 
     def test_punctuation_inside_a_word_survives(self):
         """The old cleaner destroyed these along with everything else."""
         from piedomains.config import get_config
 
         config = get_config()
-        original = config.get("strip_punctuation")
+        original = config.strip_punctuation
         try:
-            config.set("strip_punctuation", True)
+            config.strip_punctuation = True
             out = TextProcessor.process_html_to_text(
                 "<html><body>wal-mart co.uk t-shirt - - news</body></html>"
             )
@@ -240,7 +240,7 @@ class TestPunctuationTokens(unittest.TestCase):
                 self.assertIn(token, out.split())
             self.assertNotIn("-", out.split())
         finally:
-            config.set("strip_punctuation", original)
+            config.strip_punctuation = original
 
     def test_frequency_is_still_preserved(self):
         """The fix must not undo the thing it sits on top of."""

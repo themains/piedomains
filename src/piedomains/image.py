@@ -51,9 +51,7 @@ def resolve_image_model(latest: bool = False) -> str:
     """
     from .config import get_config
 
-    configured = os.environ.get("PIEDOMAINS_IMAGE_MODEL") or get_config().get(
-        "image_model"
-    )
+    configured = os.environ.get("PIEDOMAINS_IMAGE_MODEL") or get_config().image_model
     if configured:
         return str(configured)
     if latest:
@@ -231,9 +229,7 @@ class ImageClassifier:
         result["confidence"] = scores[best]
         # Same treatment as the text path: the label set is not mutually exclusive,
         # so the argmax alone discards a true answer on ambiguous sites.
-        result["categories"] = top_labels(
-            scores, get_config().get("multilabel_threshold", 0.10)
-        )
+        result["categories"] = top_labels(scores, get_config().multilabel_threshold)
         result["raw_predictions"] = scores
         return result
 

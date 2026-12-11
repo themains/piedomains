@@ -1,13 +1,15 @@
-"""Configuration management for piedomains."""
+"""Settings: one typed field per setting.
 
-from __future__ import annotations
+Each is read from a ``PIEDOMAINS_<NAME>`` environment variable and changed in code with
+:func:`configure`. Built on pydantic-settings, so a misspelled setting name or a value of the wrong type
+raises instead of silently falling back to a default, and every default lives here
+rather than at each call site.
+"""
 
-import os
-from typing import Any, ClassVar
+from typing import Annotated, Any, Literal
 
-from .piedomains_logging import get_logger
-
-logger = get_logger()
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 def _default_user_agent() -> str:
@@ -28,292 +30,220 @@ def _default_user_agent() -> str:
     return f"piedomains/{installed} (+https://github.com/themains/piedomains)"
 
 
-class Config:
-    """Configuration class for piedomains settings."""
+class Config(BaseSettings):
+    """Every piedomains setting, with its default.
 
-    # Default configuration values
-    DEFAULT_CONFIG: ClassVar[dict[str, Any]] = {
-        # Network timeouts
-        "http_timeout": 10,
-        # Playwright settings
-        "playwright_timeout": 30000,  # milliseconds
-        "playwright_headless": True,
-        "playwright_viewport": {"width": 1280, "height": 1024},
-        # Device pixel ratio for screenshots. 1 because the image model reads
-        # 224px: capturing 4x the pixels only to discard them would quadruple
-        # every cached file and risk train/serve skew against a corpus captured
-        # at 1x. Raise it when the screenshot is the deliverable rather than
-        # model input.
-        "screenshot_scale": 1,
-        # Wait for the DOM, settle briefly, then race a capped network-quiet
-        # window. `networkidle` alone loses whole sites (see fetchers.py).
-        "settle_ms": 1500,
-        "network_quiet_ms": 3000,
-        # Minimum usable tokens before a label is meaningful.
-        "min_tokens": 30,
-        # Probability floor for the `categories` list. The label set is not mutually
-        # exclusive -- `shopping` says what a site does and `automobile` says what it is
-        # about, and a car dealership is both -- so the argmax alone throws away a true
-        # answer on genuinely ambiguous sites. Emitting every label above this floor
-        # raises the chance of covering the right one from 79.7% to 86.6% on held-out
-        # data, at 1.35 labels per domain: 65% still get exactly one.
-        #
-        # 0.05 would reach 90.1% but at 1.86 labels each, which is mostly noise.
-        "multilabel_threshold": 0.10,
-        # "trafilatura" | "legacy". Measured across 188 cached homepages, both through
-        # the minimal cleaner:
-        #
-        #   legacy       median 1,349 tokens, 0/188 under the floor
-        #   trafilatura  median   251 tokens, 1/188 under the floor
-        #
-        # trafilatura keeps ~29% of the words and costs one page. What it removes is
-        # boilerplate, and that matters much more now that term frequency survives
-        # cleaning: on deadspin.com the legacy extractor yields 264 gambling tokens
-        # (7.2% of the page) against trafilatura's 7 (1.1%). Under the old deduplicating
-        # cleaner both collapsed to one; with frequency restored, 264 would dominate --
-        # which is how a sports site came to be classified `gamble` at 0.98.
-        #
-        # It also fits the model. At max_length=256 legacy's extra ~1,100 words are
-        # truncated away regardless, and truncation keeps the *first* 256 tokens: nav,
-        # header and cookie banners. trafilatura's median fits with nothing dropped.
-        "extractor": "trafilatura",
-        # Drop tokens that are entirely punctuation. Off, because measurement said so:
-        # trained both ways on otherwise identical corpora, dropping them lowered Curlie
-        # agreement 0.543 -> 0.523 and held-out macro-F1 0.7267 -> 0.7134. Structural
-        # punctuation carries signal about page type. Flipping this requires a retrain --
-        # the model is fitted to whichever form it saw.
-        "strip_punctuation": False,
-        # "minimal" | "legacy". Minimal extracts, collapses whitespace and lowercases,
-        # and nothing else. Legacy is what shipped through v0.11.0: it deduplicated
-        # tokens twice, sorted them alphabetically and stripped every non-ASCII
-        # character, so the model saw an alphabetised set of words with no term
-        # frequency, no order and no non-Latin script -- 73% of words discarded across
-        # 14 real pages. Harmless for the 2022 bag-of-embeddings model, actively wrong
-        # for a contextual multilingual encoder. Kept so v0.11.0 stays reproducible.
-        "text_cleaning": "minimal",
-        # Legacy-only. Keep only words in NLTK's `words` corpus. Off, because it discards
-        # 39.8% of tokens on *English* pages -- it is a Webster's-era list with
-        # no brand names and no inflected forms, so bbc.com loses `america`,
-        # `american`, `accuses` and `acclaimed` along with `afrique`. It also
-        # made the model multilingual in name only. Kept as a flag so v0.8.0's
-        # numbers can be reproduced.
-        "filter_non_english": False,
-        # Parallel processing
-        "max_parallel": 4,
-        # Live-path politeness. The archive path has had rate limits since it was
-        # written; the live path had none.
-        "obey_robots": True,
-        "crawl_delay": 1.0,
-        "max_crawl_delay": 30.0,
-        "max_concurrent_fetches": 8,
-        # Refuse destinations that are not on the public internet. The flag exists
-        # because classifying an intranet corpus is a real need, and a documented
-        # switch beats someone monkeypatching the module.
-        "check_addresses": True,
-        "allow_hosts": [],
-        "address_cache_ttl": 300.0,
-        "dns_timeout": 5.0,
-        # Route the browser through an egress proxy, e.g. Stripe's Smokescreen
-        # (https://github.com/stripe/smokescreen). This is the only thing that closes
-        # the redirect and DNS-rebinding gaps the in-process address check cannot:
-        # the browser issues a fresh CONNECT for every hop and every subresource, so
-        # the proxy re-checks each one against its own ACL. Empty means direct.
-        "proxy_server": "",
-        # Archive.org settings. Rate limiting, retries and backoff are handled
-        # by the wayback session rather than hand-rolled sleeps.
-        "archive_max_parallel": 2,  # Concurrent snapshot fetches
-        "archive_window_days": 365,  # How far from the target date to search
-        "archive_search_rate": 1,  # CDX calls per second
-        "archive_memento_rate": 4,  # Memento (content) calls per second
-        "archive_retries": 3,  # Retries before giving up
-        "archive_backoff": 2,  # Exponential backoff base, seconds
-        "archive_render_settle_ms": 1500,  # Settle before an archived screenshot
-        "archive_screenshot_timeout": 15000,  # Screenshot timeout, ms
-        # Recover bot-walled pages from archive.org. DataDome and Cloudflare
-        # fingerprint headless Chromium itself, so this is the only way to get
-        # those pages without evading anyone.
-        "archive_fallback": True,
-        # How stale a capture may be and still stand in for the live page.
-        # Corpus builds can widen this; the live API should not.
-        "archive_max_age_days": 365,
-        # Resource types the browser does not load.
-        "block_resources": ["media", "video", "font", "websocket", "manifest"],
-        # Retry settings
-        # User agent for HTTP requests
-        # Identify ourselves and give operators a way to ask us to stop. The previous
-        # value impersonated Chrome on macOS, which is dishonest, contradicts this
-        # project's stated no-evasion position in blocking.py, and does not even work:
-        # DataDome and Cloudflare fingerprint TLS and HTTP/2, not the UA string.
-        # The version comes from the installed metadata, not a literal. A hardcoded
-        # "0.13" here would be wrong the moment anything else ships, and a crawler whose
-        # UA misstates its version is worse than one that omits it.
-        "user_agent": _default_user_agent(),
-        # Refuse URLs and responses that are not web pages (content_validation.py).
-        "enable_content_validation": True,
-        # Allowed content types (MIME types)
-        "allowed_content_types": [
-            "text/html",
-            "application/xhtml+xml",
-            "application/xml",
-            "text/xml",
-            "text/plain",
-        ],
-        # Dangerous file extensions to block by default
-        # Note: These are for file downloads in URL paths, not domain extensions
-        # Examples: "site.com/malware.exe" (blocked), "cnn.com" (allowed)
-        "blocked_extensions": [
-            ".exe",
-            ".msi",
-            ".scr",
-            ".bat",
-            ".cmd",
-            ".com",
-            ".pif",
-            ".vbs",
-            ".jar",
-            ".app",
-            ".dmg",
-            ".pkg",
-            ".deb",
-            ".rpm",
-            ".run",
-            ".bin",
-            ".elf",
-            ".so",
-            ".dll",
-            ".dylib",
-        ],
-        # Suspicious URL patterns for detecting non-HTML content
-        # These patterns match file downloads in paths, not domain names
-        "suspicious_url_patterns": [
-            r".*\/[^\/]*\.(exe|msi|scr|bat|cmd|pif|vbs|jar)(\?.*)?$",  # Executable files in path
-            r".*\.com\/.*\.(exe|msi|scr|bat|cmd|pif|vbs|jar)(\?.*)?$",  # Executable after .com domain
-            r".*\/download\/.*\.(zip|rar|7z|tar\.gz|tgz)(\?.*)?$",  # Archive downloads
-            r".*\/attachment\/.*",  # Forced download attachments
-            r".*[?&](download|attachment)=.*",  # Download parameters
-        ],
-        # A page whose Content-Length says it is larger is refused (content_too_large).
-        "max_page_bytes": 5 * 1024 * 1024,
-    }
+    Each can be set as an environment variable, ``PIEDOMAINS_`` plus the name in upper
+    case (``PIEDOMAINS_ARCHIVE_FALLBACK=false``); lists and dicts take JSON, except
+    ``allow_hosts``, which takes a comma-separated list.
+    """
 
-    def __init__(self, config_dict: dict[str, Any] | None = None):
-        """Initialize configuration.
+    model_config = SettingsConfigDict(
+        env_prefix="PIEDOMAINS_", extra="forbid", validate_assignment=True
+    )
 
-        Args:
-            config_dict: Optional configuration overrides
-        """
-        self._config = self.DEFAULT_CONFIG.copy()
+    # Network timeouts, seconds.
+    http_timeout: Annotated[float, Field(gt=0)] = 10
 
-        # Override with environment variables
-        self._load_from_environment()
+    # Playwright settings.
+    playwright_timeout: Annotated[int, Field(gt=0)] = 30000  # milliseconds
+    playwright_headless: bool = True
+    playwright_viewport: dict[str, int] = {"width": 1280, "height": 1024}
+    # Device pixel ratio for screenshots. 1 because the image model reads
+    # 224px: capturing 4x the pixels only to discard them would quadruple
+    # every cached file and risk train/serve skew against a corpus captured
+    # at 1x. Raise it when the screenshot is the deliverable rather than
+    # model input.
+    screenshot_scale: Annotated[float, Field(gt=0)] = 1
+    # Wait for the DOM, settle briefly, then race a capped network-quiet
+    # window. `networkidle` alone loses whole sites (see fetchers.py).
+    settle_ms: Annotated[int, Field(ge=0)] = 1500
+    network_quiet_ms: Annotated[int, Field(ge=0)] = 3000
 
-        # Override with provided config
-        if config_dict:
-            self._config.update(config_dict)
+    # Minimum usable tokens before a label is meaningful.
+    min_tokens: Annotated[int, Field(ge=0)] = 30
+    # Tokens the text model reads; it was trained at this length.
+    text_max_length: Annotated[int, Field(gt=0)] = 256
+    # A local model directory or Hub repo id; empty means the published model.
+    text_model: str = ""
+    image_model: str = ""
+    # Probability floor for the `categories` list. The label set is not mutually
+    # exclusive -- `shopping` says what a site does and `automobile` says what it is
+    # about, and a car dealership is both -- so the argmax alone throws away a true
+    # answer on genuinely ambiguous sites. Emitting every label above this floor
+    # raises the chance of covering the right one from 79.7% to 86.6% on held-out
+    # data, at 1.35 labels per domain: 65% still get exactly one.
+    #
+    # 0.05 would reach 90.1% but at 1.86 labels each, which is mostly noise.
+    multilabel_threshold: Annotated[float, Field(ge=0, le=1)] = 0.10
+    # Measured across 188 cached homepages, both through the minimal cleaner:
+    #
+    #   legacy       median 1,349 tokens, 0/188 under the floor
+    #   trafilatura  median   251 tokens, 1/188 under the floor
+    #
+    # trafilatura keeps ~29% of the words and costs one page. What it removes is
+    # boilerplate, and that matters much more now that term frequency survives
+    # cleaning: on deadspin.com the legacy extractor yields 264 gambling tokens
+    # (7.2% of the page) against trafilatura's 7 (1.1%). Under the old deduplicating
+    # cleaner both collapsed to one; with frequency restored, 264 would dominate --
+    # which is how a sports site came to be classified `gamble` at 0.98.
+    #
+    # It also fits the model. At max_length=256 legacy's extra ~1,100 words are
+    # truncated away regardless, and truncation keeps the *first* 256 tokens: nav,
+    # header and cookie banners. trafilatura's median fits with nothing dropped.
+    extractor: Literal["trafilatura", "legacy"] = "trafilatura"
+    # Drop tokens that are entirely punctuation. Off, because measurement said so:
+    # trained both ways on otherwise identical corpora, dropping them lowered Curlie
+    # agreement 0.543 -> 0.523 and held-out macro-F1 0.7267 -> 0.7134. Structural
+    # punctuation carries signal about page type. Flipping this requires a retrain --
+    # the model is fitted to whichever form it saw.
+    strip_punctuation: bool = False
+    # Minimal extracts, collapses whitespace and lowercases, and nothing else. Legacy
+    # is what shipped through v0.11.0: it deduplicated tokens twice, sorted them
+    # alphabetically and stripped every non-ASCII character, so the model saw an
+    # alphabetised set of words with no term frequency, no order and no non-Latin
+    # script -- 73% of words discarded across 14 real pages. Harmless for the 2022
+    # bag-of-embeddings model, actively wrong for a contextual multilingual encoder.
+    # Kept so v0.11.0 stays reproducible.
+    text_cleaning: Literal["minimal", "legacy"] = "minimal"
+    # Legacy-only. Keep only words in NLTK's `words` corpus. Off, because it discards
+    # 39.8% of tokens on *English* pages -- it is a Webster's-era list with
+    # no brand names and no inflected forms, so bbc.com loses `america`,
+    # `american`, `accuses` and `acclaimed` along with `afrique`. It also
+    # made the model multilingual in name only. Kept as a flag so v0.8.0's
+    # numbers can be reproduced.
+    filter_non_english: bool = False
 
-    def _load_from_environment(self):
-        """Load configuration from environment variables."""
-        env_mappings = {
-            "PIEDOMAINS_HTTP_TIMEOUT": ("http_timeout", int),
-            "PIEDOMAINS_USER_AGENT": ("user_agent", str),
-            # Comma-separated. The type was the string "csv", which is not callable, so
-            # setting this variable crashed.
-            "PIEDOMAINS_ALLOW_HOSTS": (
-                "allow_hosts",
-                lambda x: [h.strip() for h in x.split(",") if h.strip()],
-            ),
-            "PIEDOMAINS_PROXY_SERVER": ("proxy_server", str),
-            "PIEDOMAINS_EXTRACTOR": ("extractor", str),
-            "PIEDOMAINS_MULTILABEL_THRESHOLD": ("multilabel_threshold", float),
-            "PIEDOMAINS_FILTER_NON_ENGLISH": (
-                "filter_non_english",
-                lambda x: x.lower() in ("true", "1", "yes"),
-            ),
-            "PIEDOMAINS_ENABLE_CONTENT_VALIDATION": (
-                "enable_content_validation",
-                lambda x: x.lower() in ("true", "1", "yes"),
-            ),
-        }
+    # Parallel processing.
+    max_parallel: Annotated[int, Field(ge=1)] = 4
 
-        for env_var, (config_key, type_func) in env_mappings.items():
-            env_value = os.environ.get(env_var)
-            if env_value is not None:
-                try:
-                    self._config[config_key] = type_func(env_value)
-                except (ValueError, TypeError) as e:
-                    logger.warning(
-                        f"Invalid value for {env_var}: {env_value}. Using default. Error: {e}"
-                    )
+    # Live-path politeness. The archive path has had rate limits since it was
+    # written; the live path had none.
+    obey_robots: bool = True
+    crawl_delay: Annotated[float, Field(ge=0)] = 1.0
+    max_crawl_delay: Annotated[float, Field(ge=0)] = 30.0
+    max_concurrent_fetches: Annotated[int, Field(ge=1)] = 8
 
-    def get(self, key: str, default: Any = None) -> Any:
-        """Get configuration value.
+    # Refuse destinations that are not on the public internet. The flag exists
+    # because classifying an intranet corpus is a real need, and a documented
+    # switch beats someone monkeypatching the module.
+    check_addresses: bool = True
+    allow_hosts: Annotated[list[str], NoDecode] = []
+    address_cache_ttl: Annotated[float, Field(ge=0)] = 300.0
+    dns_timeout: Annotated[float, Field(gt=0)] = 5.0
+    # Route the browser, and robots.txt, through an egress proxy, e.g. Stripe's
+    # Smokescreen (https://github.com/stripe/smokescreen). This is the only thing that
+    # closes the redirect and DNS-rebinding gaps the in-process address check cannot:
+    # the browser issues a fresh CONNECT for every hop and every subresource, so the
+    # proxy re-checks each one against its own ACL. Empty means direct.
+    proxy_server: str = ""
+
+    # Archive.org. Rate limiting, retries and backoff are handled by the wayback
+    # session rather than hand-rolled sleeps.
+    archive_max_parallel: Annotated[int, Field(ge=1)] = 2  # Concurrent snapshot fetches
+    # How far from the target date to search.
+    archive_window_days: Annotated[int, Field(ge=0)] = 365
+    archive_search_rate: Annotated[float, Field(gt=0)] = 1  # CDX calls per second
+    archive_memento_rate: Annotated[float, Field(gt=0)] = (
+        4  # Memento (content) calls per second
+    )
+    archive_retries: Annotated[int, Field(ge=0)] = 3  # Retries before giving up
+    archive_backoff: Annotated[float, Field(ge=0)] = (
+        2  # Exponential backoff base, seconds
+    )
+    archive_render_settle_ms: Annotated[int, Field(ge=0)] = (
+        1500  # Settle before a screenshot
+    )
+    archive_screenshot_timeout: Annotated[int, Field(gt=0)] = (
+        15000  # Screenshot timeout, ms
+    )
+    # Recover bot-walled pages from archive.org. DataDome and Cloudflare
+    # fingerprint headless Chromium itself, so this is the only way to get
+    # those pages without evading anyone.
+    archive_fallback: bool = True
+    # How stale a capture may be and still stand in for the live page.
+    # Corpus builds can widen this; the live API should not.
+    archive_max_age_days: Annotated[int, Field(ge=0)] = 365
+
+    # Resource types the browser does not load.
+    block_resources: list[str] = ["media", "video", "font", "websocket", "manifest"]
+
+    # Identify ourselves and give operators a way to ask us to stop. The previous
+    # value impersonated Chrome on macOS, which is dishonest, contradicts this
+    # project's stated no-evasion position in blocking.py, and does not even work:
+    # DataDome and Cloudflare fingerprint TLS and HTTP/2, not the UA string.
+    # The version comes from the installed metadata, not a literal. A hardcoded
+    # "0.13" here would be wrong the moment anything else ships, and a crawler whose
+    # UA misstates its version is worse than one that omits it.
+    user_agent: str = Field(default_factory=_default_user_agent)
+
+    # Refuse URLs and responses that are not web pages (content_validation.py).
+    enable_content_validation: bool = True
+    allowed_content_types: list[str] = [
+        "text/html",
+        "application/xhtml+xml",
+        "application/xml",
+        "text/xml",
+        "text/plain",
+    ]
+    # File downloads in URL paths, not domain extensions: "site.com/malware.exe" is
+    # blocked, "cnn.com" is not.
+    blocked_extensions: list[str] = [
+        ".exe",
+        ".msi",
+        ".scr",
+        ".bat",
+        ".cmd",
+        ".com",
+        ".pif",
+        ".vbs",
+        ".jar",
+        ".app",
+        ".dmg",
+        ".pkg",
+        ".deb",
+        ".rpm",
+        ".run",
+        ".bin",
+        ".elf",
+        ".so",
+        ".dll",
+        ".dylib",
+    ]
+    # Patterns that mark a URL as a download rather than a page.
+    suspicious_url_patterns: list[str] = [
+        r".*\/[^\/]*\.(exe|msi|scr|bat|cmd|pif|vbs|jar)(\?.*)?$",
+        r".*\/download\/.*\.(zip|rar|7z|tar\.gz|tgz)(\?.*)?$",
+        r".*\/attachment\/.*",
+        r".*[?&](download|attachment)=.*",
+    ]
+    # A page larger than this is refused (content_too_large).
+    max_page_bytes: Annotated[int, Field(gt=0)] = 5 * 1024 * 1024
+
+    @field_validator("allow_hosts", mode="before")
+    @classmethod
+    def _split_hosts(cls, value: Any) -> Any:
+        """Read ``PIEDOMAINS_ALLOW_HOSTS=a.internal,b.internal`` as a list.
 
         Args:
-            key: Configuration key
-            default: Default value if key not found
+            value: A comma-separated string, or already a list.
 
         Returns:
-            Any: Configuration value, or ``default`` when the key is absent.
+            Any: The list of hosts, blanks dropped.
         """
-        return self._config.get(key, default)
-
-    def set(self, key: str, value: Any):
-        """Set configuration value.
-
-        Args:
-            key: Configuration key
-            value: Configuration value
-        """
-        self._config[key] = value
-
-    def update(self, config_dict: dict[str, Any]):
-        """Update multiple configuration values.
-
-        Args:
-            config_dict: Configuration updates
-        """
-        self._config.update(config_dict)
-
-    @property
-    def http_timeout(self) -> int:
-        """HTTP request timeout in seconds."""
-        return self._config["http_timeout"]
-
-    @property
-    def user_agent(self) -> str:
-        """User agent string for HTTP requests."""
-        return self._config["user_agent"]
-
-    @property
-    def enable_content_validation(self) -> bool:
-        """Whether content validation is enabled."""
-        return self._config["enable_content_validation"]
-
-    @property
-    def allowed_content_types(self) -> list:
-        """List of allowed MIME types."""
-        return self._config["allowed_content_types"]
-
-    @property
-    def blocked_extensions(self) -> list:
-        """List of blocked file extensions."""
-        return self._config["blocked_extensions"]
-
-    @property
-    def suspicious_url_patterns(self) -> list:
-        """List of regex patterns for suspicious URLs."""
-        return self._config["suspicious_url_patterns"]
+        if isinstance(value, str):
+            return [h.strip() for h in value.split(",") if h.strip()]
+        return value
 
 
-# Global configuration instance
-_global_config = None
+_global_config: Config | None = None
 
 
 def get_config() -> Config:
-    """Get global configuration instance.
+    """The settings in effect, read from the environment on first use.
 
     Returns:
-        Config: Global configuration instance
+        Config: The global settings.
     """
     global _global_config
     if _global_config is None:
@@ -321,21 +251,28 @@ def get_config() -> Config:
     return _global_config
 
 
-def set_config(config: Config):
-    """Set global configuration instance.
+def set_config(config: Config) -> None:
+    """Replace the settings in effect.
 
     Args:
-        config: Configuration instance to set as global
+        config: The settings to use from now on.
     """
     global _global_config
     _global_config = config
 
 
-def configure(**kwargs: Any):
-    """Configure global settings.
+def configure(**settings: Any) -> None:
+    """Change settings in effect, by name.
 
     Args:
-        **kwargs: Configuration key-value pairs
+        **settings: Setting names and their new values.
+
+    Raises:
+        ValueError: When a name is not a setting or a value is invalid.
     """
     config = get_config()
-    config.update(kwargs)
+    unknown = sorted(set(settings) - set(Config.model_fields))
+    if unknown:
+        raise ValueError(f"not a piedomains setting: {', '.join(unknown)}")
+    for name, value in settings.items():
+        setattr(config, name, value)

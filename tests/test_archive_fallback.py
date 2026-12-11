@@ -182,7 +182,7 @@ class TestFallbackTriggers(unittest.TestCase):
     def test_disabled_by_config(self):
         fetcher = PlaywrightFetcher()
         with (
-            patch.dict(fetcher.config._config, {"archive_fallback": False}),
+            patch.object(fetcher.config, "archive_fallback", False),
             patch.object(ArchiveFetcher, "fetch_single") as archive,
         ):
             out = run(fetcher._archive_fallback(blocked()))

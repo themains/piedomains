@@ -1,10 +1,10 @@
-"""
-Test configuration management.
-"""
+"""Settings: typed, validated, and read from the environment."""
 
 import os
 import unittest
 from unittest.mock import patch
+
+from pydantic import ValidationError
 
 from piedomains.config import Config, configure, get_config, set_config
 
@@ -13,66 +13,55 @@ class TestConfig(unittest.TestCase):
     """Test configuration functionality."""
 
     def setUp(self):
-        """Set up test fixtures."""
-        # Store original config
         self.original_config = get_config()
 
     def tearDown(self):
-        """Clean up test fixtures."""
-        # Restore original config
         set_config(self.original_config)
 
     def test_default_config_values(self):
-        """Test default configuration values."""
-        config = Config()
-
-        self.assertEqual(config.get("http_timeout"), 10)
-        self.assertEqual(config.get("playwright_timeout"), 30000)
-        self.assertEqual(config.get("playwright_headless"), True)
-        self.assertEqual(config.get("max_parallel"), 4)
-
-    def test_config_properties(self):
-        """Test configuration property access."""
         config = Config()
 
         self.assertEqual(config.http_timeout, 10)
+        self.assertEqual(config.playwright_timeout, 30000)
+        self.assertTrue(config.playwright_headless)
+        self.assertEqual(config.max_parallel, 4)
+
+    def test_config_properties(self):
+        self.assertEqual(Config().http_timeout, 10)
 
     def test_config_override(self):
-        """Test configuration override with dictionary."""
-        override_config = {
-            "http_timeout": 20,
-            "batch_size": 100,
-            "custom_setting": "test_value",
-        }
-
-        config = Config(override_config)
-
-        self.assertEqual(config.get("http_timeout"), 20)
-        self.assertEqual(config.get("batch_size"), 100)
-        self.assertEqual(config.get("custom_setting"), "test_value")
-        # Default values should still be present
-        self.assertEqual(config.get("playwright_timeout"), 30000)
+        """Overrides are typed; a name that is not a setting is an error."""
+        config = Config(http_timeout=20)
+        self.assertEqual(config.http_timeout, 20)
+        self.assertEqual(config.playwright_timeout, 30000)
+        with self.assertRaises(ValidationError):
+            Config(custom_setting="test_value")
 
     def test_config_set_and_get(self):
-        """Test setting and getting configuration values."""
+        """Assignment is validated: a wrong type or an out-of-range value raises."""
         config = Config()
-
-        config.set("test_key", "test_value")
-        self.assertEqual(config.get("test_key"), "test_value")
-
-        # Test with default value
-        self.assertEqual(config.get("nonexistent_key", "default"), "default")
+        config.http_timeout = 15
+        self.assertEqual(config.http_timeout, 15)
+        for name, value in [
+            ("http_timeout", "soon"),
+            ("http_timeout", 0),
+            ("multilabel_threshold", 1.5),
+            ("extractor", "readability"),
+        ]:
+            with (
+                self.subTest(name=name, value=value),
+                self.assertRaises(ValidationError),
+            ):
+                setattr(config, name, value)
 
     def test_config_update(self):
-        """Test updating configuration with multiple values."""
-        config = Config()
-
-        updates = {"http_timeout": 15, "new_setting": "new_value"}
-
-        config.update(updates)
-
-        self.assertEqual(config.get("http_timeout"), 15)
-        self.assertEqual(config.get("new_setting"), "new_value")
+        """configure() changes several settings and refuses a misspelled one."""
+        set_config(Config())
+        configure(http_timeout=15, crawl_delay=0)
+        self.assertEqual(get_config().http_timeout, 15)
+        self.assertEqual(get_config().crawl_delay, 0)
+        with self.assertRaisesRegex(ValueError, "archive_falback"):
+            configure(archive_falback=False)
 
     @patch.dict(
         os.environ,
@@ -80,44 +69,34 @@ class TestConfig(unittest.TestCase):
             "PIEDOMAINS_HTTP_TIMEOUT": "25",
             "PIEDOMAINS_ALLOW_HOSTS": "intranet.example, 10.0.0.5",
             "PIEDOMAINS_USER_AGENT": "Custom Agent",
+            "PIEDOMAINS_ARCHIVE_FALLBACK": "false",
+            # Read by the logging module, not a setting: must not be refused.
+            "PIEDOMAINS_LOG_LEVEL": "WARNING",
         },
     )
     def test_environment_variable_loading(self):
-        """Test loading configuration from environment variables."""
         config = Config()
 
-        self.assertEqual(config.get("http_timeout"), 25)
-        self.assertEqual(config.get("user_agent"), "Custom Agent")
-        self.assertEqual(config.get("allow_hosts"), ["intranet.example", "10.0.0.5"])
+        self.assertEqual(config.http_timeout, 25)
+        self.assertEqual(config.user_agent, "Custom Agent")
+        self.assertEqual(config.allow_hosts, ["intranet.example", "10.0.0.5"])
+        self.assertFalse(config.archive_fallback)
 
     @patch.dict(os.environ, {"PIEDOMAINS_HTTP_TIMEOUT": "invalid_number"})
     def test_invalid_environment_variable(self):
-        """Test handling of invalid environment variable values."""
-        with patch("piedomains.config.logger.warning") as mock_warning:
-            config = Config()
-            # Should fall back to default value
-            self.assertEqual(config.get("http_timeout"), 10)
-            # Should log warning
-            mock_warning.assert_called()
+        """An invalid value raises; it used to log a warning and use the default."""
+        with self.assertRaises(ValidationError):
+            Config()
 
     def test_global_config_functions(self):
-        """Test global configuration functions."""
-        # Test get_config returns same instance
-        config1 = get_config()
-        config2 = get_config()
-        self.assertIs(config1, config2)
+        self.assertIs(get_config(), get_config())
 
-        # Test set_config
-        new_config = Config({"test_global": "test_value"})
+        new_config = Config(http_timeout=42)
         set_config(new_config)
-        retrieved_config = get_config()
-        self.assertIs(retrieved_config, new_config)
-        self.assertEqual(retrieved_config.get("test_global"), "test_value")
+        self.assertIs(get_config(), new_config)
 
-        # Test configure function
-        configure(test_configure="configure_value", http_timeout=99)
-        self.assertEqual(get_config().get("test_configure"), "configure_value")
-        self.assertEqual(get_config().get("http_timeout"), 99)
+        configure(http_timeout=99)
+        self.assertEqual(get_config().http_timeout, 99)
 
     def test_user_agent_property(self):
         """The crawler identifies itself and offers a way to be contacted.
@@ -149,7 +128,7 @@ class TestScreenshotScale(unittest.TestCase):
 
     def test_scale_defaults_to_one(self):
         """1x because the model reads 224px; 4x the pixels would only be discarded."""
-        self.assertEqual(get_config().get("screenshot_scale"), 1)
+        self.assertEqual(get_config().screenshot_scale, 1)
 
     def test_scale_reaches_the_browser_context(self):
         from piedomains.fetchers import BaseFetcher
@@ -160,12 +139,12 @@ class TestScreenshotScale(unittest.TestCase):
         from piedomains.fetchers import BaseFetcher
 
         config = get_config()
-        original = config.get("screenshot_scale")
+        original = config.screenshot_scale
         try:
-            config.set("screenshot_scale", 2)
+            config.screenshot_scale = 2
             self.assertEqual(BaseFetcher()._context_kwargs()["device_scale_factor"], 2)
         finally:
-            config.set("screenshot_scale", original)
+            config.screenshot_scale = original
 
     def test_every_context_setting_comes_from_one_place(self):
         """A missing key here means one capture path diverges from the others."""
@@ -205,7 +184,7 @@ class TestEverySettingIsRead(unittest.TestCase):
         )
         unread = [
             key
-            for key in Config()._config
+            for key in Config.model_fields
             if not _re.search(rf"[\"']{key}[\"']|\.{key}\b", code)
         ]
         self.assertEqual(unread, [])
@@ -220,6 +199,6 @@ def test_each_fetcher_uses_its_own_parallelism_setting(tmp_path):
     explicit = DataCollector(
         cache_dir=str(tmp_path), archive_date="20200101", max_parallel=7
     )
-    assert live.fetcher.max_parallel == get_config().get("max_parallel")
-    assert archive.fetcher.max_parallel == get_config().get("archive_max_parallel")
+    assert live.fetcher.max_parallel == get_config().max_parallel
+    assert archive.fetcher.max_parallel == get_config().archive_max_parallel
     assert explicit.fetcher.max_parallel == 7

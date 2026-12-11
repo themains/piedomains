@@ -71,6 +71,7 @@ dependencies = [
     "trafilatura>=2.0",
     "warcio>=1.8.2",
     "idna>=3.10",
+    "pydantic-settings>=2.6",
 ]
 version = "0.16.0"
 

@@ -257,7 +257,7 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
         from piedomains.fetchers import PlaywrightFetcher
         from piedomains.outcomes import ErrorCode
 
-        original = get_config().get("check_addresses", True)
+        original = get_config().check_addresses
         try:
             # The address guard would refuse a loopback literal long before robots got a
             # say, which would make this pass for the wrong reason.

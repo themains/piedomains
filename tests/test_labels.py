@@ -73,7 +73,7 @@ class TestConfiguredThreshold(unittest.TestCase):
         """0.10 buys 86.6% recall at 1.35 labels per domain on held-out data."""
         from piedomains.config import get_config
 
-        self.assertEqual(get_config().get("multilabel_threshold"), 0.10)
+        self.assertEqual(get_config().multilabel_threshold, 0.10)
 
 
 class TestProjection(unittest.TestCase):

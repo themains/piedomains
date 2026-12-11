@@ -86,7 +86,7 @@ def test_an_allowed_host_matches_however_it_was_spelled():
     from piedomains.config import configure, get_config
     from piedomains.fetchers import PlaywrightFetcher
 
-    original = get_config().get("allow_hosts")
+    original = get_config().allow_hosts
     configure(allow_hosts=["Bücher.example", "::1"])
     try:
         guard = PlaywrightFetcher()._address_guard()

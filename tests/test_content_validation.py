@@ -55,7 +55,7 @@ class TestResponseCheck(unittest.TestCase):
                 self.assertEqual(refused[0], ErrorCode.CONTENT_TYPE_REJECTED)
 
     def test_a_page_over_the_limit_is_too_large(self):
-        config = Config({"max_page_bytes": 1000})
+        config = Config(**{"max_page_bytes": 1000})
         headers = {"content-type": "text/html", "content-length": "1001"}
         refused = response_refusal(headers, config)
         self.assertIsNotNone(refused)
@@ -64,7 +64,7 @@ class TestResponseCheck(unittest.TestCase):
         self.assertIsNone(response_refusal(headers, config))
 
     def test_switching_validation_off_allows_everything(self):
-        config = Config({"enable_content_validation": False})
+        config = Config(**{"enable_content_validation": False})
         self.assertIsNone(url_refusal("https://example.com/setup.exe", config))
         self.assertIsNone(response_refusal({"content-type": "image/png"}, config))
 
@@ -135,7 +135,7 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
         keys = ("check_addresses", "archive_fallback", "crawl_delay")
-        original = {k: get_config().get(k) for k in keys}
+        original = {k: getattr(get_config(), k) for k in keys}
         self.addCleanup(configure, **original)
         # A loopback server needs the address guard off; a refusal must not be
         # recovered from archive.org over the network.
@@ -164,7 +164,7 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
     def test_a_page_with_no_length_header_is_still_measured(self):
         from piedomains.config import configure, get_config
 
-        self.addCleanup(configure, max_page_bytes=get_config().get("max_page_bytes"))
+        self.addCleanup(configure, max_page_bytes=get_config().max_page_bytes)
         configure(max_page_bytes=100_000)
         result = self._fetch("/big")
         self.assertFalse(result.success)
@@ -173,7 +173,7 @@ class TestTheBrowserResponseDecides(unittest.TestCase):
     def test_a_page_that_fakes_its_size_is_still_measured(self):
         from piedomains.config import configure, get_config
 
-        self.addCleanup(configure, max_page_bytes=get_config().get("max_page_bytes"))
+        self.addCleanup(configure, max_page_bytes=get_config().max_page_bytes)
         configure(max_page_bytes=100_000)
         result = self._fetch("/liar")
         self.assertFalse(result.success)

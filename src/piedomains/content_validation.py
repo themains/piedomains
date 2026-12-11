@@ -30,13 +30,13 @@ def url_refusal(url: str, config: Config) -> str | None:
     Returns:
         str | None: The reason, or None when the URL may be fetched.
     """
-    if not config.get("enable_content_validation", True):
+    if not config.enable_content_validation:
         return None
     path = urlsplit(url if "://" in url else f"https://{url}").path.lower()
-    for ext in config.get("blocked_extensions", []):
+    for ext in config.blocked_extensions:
         if path.endswith(ext.lower()):
             return f"the path names a {ext} file, not a web page"
-    for pattern in config.get("suspicious_url_patterns", []):
+    for pattern in config.suspicious_url_patterns:
         if re.match(pattern, url, re.IGNORECASE):
             return f"the URL looks like a download ({pattern})"
     return None
@@ -56,17 +56,17 @@ def response_refusal(
         tuple[ErrorCode, str] | None: The code and reason, or None when the
         response is a page to read.
     """
-    if not config.get("enable_content_validation", True):
+    if not config.enable_content_validation:
         return None
     content_type = headers.get("content-type", "").split(";")[0].strip().lower()
-    allowed = [t.lower() for t in config.get("allowed_content_types", [])]
+    allowed = [t.lower() for t in config.allowed_content_types]
     # No Content-Type is common on small sites; the browser sniffs it as HTML.
     if content_type and content_type not in allowed:
         return (
             ErrorCode.CONTENT_TYPE_REJECTED,
             f"served {content_type}, not a web page",
         )
-    limit = int(config.get("max_page_bytes", 5 * 1024 * 1024))
+    limit = config.max_page_bytes
     length = headers.get("content-length", "")
     if length.isdigit() and int(length) > limit:
         return (
