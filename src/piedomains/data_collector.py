@@ -10,7 +10,6 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .blocking import detect_block
 from .config import get_config
 from .fetchers import get_fetcher
 from .piedomains_logging import get_logger
@@ -152,29 +151,6 @@ class DataCollector:
             return f"{domain_name}@{self.archive_date}"
         return domain_name
 
-    @staticmethod
-    def _usable_cache(
-        use_cache: bool, html_file: Path, image_file: Path, domain_name: str
-    ) -> bool:
-        """Whether a cached capture can be reused.
-
-        0.16.0 cached archived bot-challenge pages as content; the live path never
-        cached a block. Such a capture is refetched rather than classified.
-
-        Args:
-            use_cache: Whether the caller allows reuse.
-            html_file: Cached HTML.
-            image_file: Cached screenshot.
-            domain_name: Domain, for the block detector.
-
-        Returns:
-            bool: True when both files exist and the HTML is not a block page.
-        """
-        if not (use_cache and html_file.exists() and image_file.exists()):
-            return False
-        html = html_file.read_text(encoding="utf-8", errors="replace")
-        return not detect_block(html, domain=domain_name)
-
     def _collect_single_domain(self, domain: str, use_cache: bool) -> dict:
         """Collect data for a single domain.
 
@@ -194,7 +170,7 @@ class DataCollector:
         image_file = self.images_dir / f"{stem}.png"
 
         # Check cache first if enabled
-        if self._usable_cache(use_cache, html_file, image_file, domain_name):
+        if use_cache and html_file.exists() and image_file.exists():
             logger.info(f"Using cached data for {domain_name}")
             return {
                 "url": domain,
@@ -409,7 +385,7 @@ class DataCollector:
             html_file = self.html_dir / f"{stem}.html"
             image_file = self.images_dir / f"{stem}.png"
 
-            if self._usable_cache(use_cache, html_file, image_file, domain_name):
+            if use_cache and html_file.exists() and image_file.exists():
                 cached_results.append(
                     {
                         "url": domain,

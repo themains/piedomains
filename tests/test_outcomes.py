@@ -134,9 +134,29 @@ class TestClassifyException(unittest.TestCase):
             ),
             "Unexpected status 503 for https://example.org/": ErrorCode.HTTP_ERROR,
         }
+        # Chromium's code wins over whatever the URL says, quotes and all.
+        cases[
+            "Page.goto: net::ERR_NAME_NOT_RESOLVED at "
+            "https://x.test/O'Reilly/unsupported_protocol"
+        ] = ErrorCode.DNS_ERROR
         for message, expected in cases.items():
             with self.subTest(message=message[:50]):
                 self.assertEqual(classify_exception(RuntimeError(message)), expected)
+
+    def test_an_http_library_error_is_read_by_its_status(self):
+        """httpx says "Client error '403 Forbidden' for url '...'": no "status"."""
+
+        class StatusError(Exception):
+            def __init__(self, code):
+                super().__init__(
+                    f"Client error '{code} Forbidden' for url 'https://example.org/'"
+                )
+                self.response = type("Response", (), {"status_code": code})()
+
+        for code in (403, 503):
+            with self.subTest(code=code):
+                exc = StatusError(code)
+                self.assertEqual(classify_exception(exc), ErrorCode.HTTP_ERROR)
 
     def test_protocol_and_cipher_mismatches_are_tls_errors(self):
         """The server and client share no protocol or cipher: retrying cannot help."""

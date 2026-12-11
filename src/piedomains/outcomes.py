@@ -199,8 +199,21 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     if isinstance(exc, FileNotFoundError):
         return ErrorCode.MISSING_INPUT_PATH
 
+    # httpx and requests attach the response; its status is the fact, and their
+    # messages put it beside URLs that are stripped below.
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(status, int) and 400 <= status < 600:
+        return ErrorCode.HTTP_ERROR
+
     name = type(exc).__name__.lower()
     text = _URL.sub(" ", f"{name} {exc}".lower())
+
+    # Chromium names network failures net::ERR_*; Playwright passes them through
+    # in the message. Only names whose meaning is unambiguous, and ahead of the
+    # text rules, because the failing URL can contain anything.
+    for marker, code in _CHROMIUM_NET_ERRORS.items():
+        if marker in text:
+            return code
 
     # Checked before the generic text rules: requests reports a certificate
     # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which
@@ -218,12 +231,6 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     # Any other SSL failure says nothing about whether it will recur.
     if _is_ssl_error(exc):
         return ErrorCode.CONNECTION_ERROR
-    # Chromium names network failures net::ERR_*; Playwright passes them
-    # through in the message. Only names whose meaning is unambiguous.
-    for marker, code in _CHROMIUM_NET_ERRORS.items():
-        if marker in text:
-            return code
-
     if "timeout" in text:
         return ErrorCode.TIMEOUT
     if "name or service not known" in text or "nodename nor servname" in text:
