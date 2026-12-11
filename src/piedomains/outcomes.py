@@ -18,6 +18,7 @@ Example:
 
 from __future__ import annotations
 
+import re
 import socket
 import ssl
 from datetime import UTC, datetime
@@ -119,7 +120,22 @@ _TLS_MARKERS: tuple[str, ...] = (
     "net::err_ssl_version_or_cipher_mismatch",
     "net::err_ssl_unrecognized_name_alert",
     "net::err_bad_ssl_client_auth_cert",
+    # The client and server share no protocol version or cipher. Python's ssl names
+    # these by OpenSSL reason; Chromium's equivalent is the version_or_cipher marker.
+    "no_shared_cipher",
+    "tlsv1_alert_protocol_version",
+    "unsupported_protocol",
+    "no_protocols_available",
 )
+
+#: URLs in an error message. A path that spells an error name
+#: (`/docs/certificate_verify_failed`) must not decide the code.
+# URLs and request paths in a message name the page, not the failure: a path
+# ending /certificate_verify_failed must not read as a TLS error. requests prints
+# the path without a scheme ("with url: /path"); JSON quotes the URL. An
+# apostrophe is part of a path (/O'Reilly/), so only a double quote ends one.
+_URL = re.compile(r"\b(?:https?|wss?)://[^\s\"<>]+|\burl: /\S*")
+_HTTP_STATUS = re.compile(r"\b(?:status|http)(?: code)?:? [1-5]\d\d\b")
 
 #: TLS failures that are often transient (a reset or a middlebox mid-handshake),
 #: kept retryable rather than frozen into a permanent verdict.
@@ -184,8 +200,23 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     if isinstance(exc, FileNotFoundError):
         return ErrorCode.MISSING_INPUT_PATH
 
+    # httpx and requests attach the response; its status is the fact, and their
+    # messages put it beside URLs that are stripped below.
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 429:
+        return ErrorCode.ARCHIVE_RATE_LIMITED
+    if isinstance(status, int) and 100 <= status < 600 and not 200 <= status < 300:
+        return ErrorCode.HTTP_ERROR
+
     name = type(exc).__name__.lower()
-    text = f"{name} {exc}".lower()
+    text = _URL.sub(" ", f"{name} {exc}".lower())
+
+    # Chromium names network failures net::ERR_*; Playwright passes them through
+    # in the message. Only names whose meaning is unambiguous, and ahead of the
+    # text rules, because the failing URL can contain anything.
+    for marker, code in _CHROMIUM_NET_ERRORS.items():
+        if marker in text:
+            return code
 
     # Checked before the generic text rules: requests reports a certificate
     # failure as "HTTPSConnectionPool(...) (Caused by SSLError(...))", which
@@ -203,12 +234,6 @@ def classify_exception(exc: BaseException) -> ErrorCode:
     # Any other SSL failure says nothing about whether it will recur.
     if _is_ssl_error(exc):
         return ErrorCode.CONNECTION_ERROR
-    # Chromium names network failures net::ERR_*; Playwright passes them
-    # through in the message. Only names whose meaning is unambiguous.
-    for marker, code in _CHROMIUM_NET_ERRORS.items():
-        if marker in text:
-            return code
-
     if "timeout" in text:
         return ErrorCode.TIMEOUT
     if "name or service not known" in text or "nodename nor servname" in text:
@@ -221,7 +246,7 @@ def classify_exception(exc: BaseException) -> ErrorCode:
         return ErrorCode.NO_ARCHIVE_SNAPSHOT
     if "connection" in text:
         return ErrorCode.CONNECTION_ERROR
-    if "status" in text and "http" in text:
+    if _HTTP_STATUS.search(text):
         return ErrorCode.HTTP_ERROR
     return ErrorCode.UNKNOWN
 
