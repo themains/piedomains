@@ -640,3 +640,47 @@ def test_the_fetcher_reads_an_upper_case_scheme():
     assert with_scheme("Http://a.example") == "http://a.example"
     assert with_scheme("a.example") == "https://a.example"
     assert with_scheme("ftp://a.example") == "https://ftp://a.example"
+
+
+def test_copied_metadata_prefers_its_own_capture(web, tmp_path):
+    """Another cache may hold a different capture of the same page."""
+    import shutil
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    DataCollector(cache_dir=str(tmp_path / "a")).collect(
+        ["shop.example"], collection_id="saved"
+    )
+    other = DataCollector(cache_dir=str(tmp_path / "b"))
+    shutil.copytree(tmp_path / "a" / "html", other.html_dir, dirs_exist_ok=True)
+    for f in other.html_dir.iterdir():
+        f.write_text(f"<html><body><p>{_words('news')}</p></body></html>")
+    shutil.copy(
+        tmp_path / "a" / "metadata" / "collection_saved.json", other.metadata_dir
+    )
+    collection = other.load_collection("saved")
+    row = classifier.classify_from_collection(collection, method="text")[0]
+    assert row["category"] == "shopping"
+
+
+def test_copied_relative_metadata_finds_files_from_the_working_directory(
+    web, tmp_path, monkeypatch
+):
+    import json
+    import shutil
+
+    from piedomains import DataCollector
+
+    classifier, _ = web
+    monkeypatch.chdir(tmp_path)
+    first = DataCollector(cache_dir="captures")
+    first.collect(["news.example"], collection_id="saved")
+    record = first.metadata_dir / "collection_saved.json"
+    data = json.loads(record.read_text())
+    data["config"]["cache_dir"] = "captures"
+    other = DataCollector(cache_dir="catalog")
+    (other.metadata_dir / record.name).write_text(json.dumps(data))
+    shutil.rmtree(tmp_path / "catalog" / "html", ignore_errors=True)
+    collection = other.load_collection("saved")
+    assert classifier.classify_from_collection(collection)[0]["category"] == "news"
