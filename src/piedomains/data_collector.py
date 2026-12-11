@@ -14,7 +14,7 @@ from pathlib import Path
 from .config import get_config
 from .fetchers import FetchResult, get_fetcher
 from .piedomains_logging import get_logger
-from .urls import domain_of, page_key, with_scheme
+from .urls import domain_of, page_url
 
 logger = get_logger()
 
@@ -114,10 +114,10 @@ class DataCollector:
         # "https://a.com" are one page), then one entry per input, in input order.
         by_page: dict[str, dict] = {}
         for domain in domains:
-            page = page_key(domain)
+            page = page_url(domain)
             if page not in by_page:
                 by_page[page] = self._collect_single_domain(domain, use_cache)
-        collected_domains = [{**by_page[page_key(d)], "url": d} for d in domains]
+        collected_domains = [{**by_page[page_url(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -165,7 +165,7 @@ class DataCollector:
         """
         # Hosts are case-insensitive; `NEWS.example` and `news.example` are one site.
         stem = domain_of(url).lower()
-        page = page_key(url)
+        page = page_url(url)
         # The site root over https keeps the bare stem; any other page gets a hash of
         # its full identity, so pages that differ only by scheme, a trailing slash or
         # a fragment route never share files.
@@ -371,7 +371,7 @@ class DataCollector:
 
         _, image_file, _ = self._paths(domain)
         try:
-            result = self.fetcher.fetch_both(with_scheme(domain), str(image_file))
+            result = self.fetcher.fetch_both(page_url(domain), str(image_file))
         except Exception as e:
             logger.error(f"Exception during data collection for {domain}: {e}")
             return self._failure_entry(domain, domain_name, str(e))
@@ -416,7 +416,7 @@ class DataCollector:
         # then give every input its page's entry.
         first: dict[str, str] = {}
         for domain in domains:
-            first.setdefault(page_key(domain), domain)
+            first.setdefault(page_url(domain), domain)
         unique = list(first.values())
         all_results = []
 
@@ -441,8 +441,8 @@ class DataCollector:
                         )
                     )
 
-        by_page = {page_key(e["url"]): e for e in all_results}
-        all_results = [{**by_page[page_key(d)], "url": d} for d in domains]
+        by_page = {page_url(e["url"]): e for e in all_results}
+        all_results = [{**by_page[page_url(d)], "url": d} for d in domains]
 
         # Create collection metadata
         metadata = {
@@ -493,7 +493,7 @@ class DataCollector:
         by_page: dict[str, dict] = {}
         first_input: dict[str, str] = {}
         for domain in domains:
-            page = page_key(domain)
+            page = page_url(domain)
             if page in by_page or page in first_input:
                 continue
             name = domain_of(domain)
@@ -511,7 +511,7 @@ class DataCollector:
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
-                        [with_scheme(first_input[p]) for p in pages],
+                        [page_url(first_input[p]) for p in pages],
                         [str(self._paths(first_input[p])[1]) for p in pages],
                     )
                 )
@@ -530,7 +530,7 @@ class DataCollector:
                 )
 
         # One entry per input occurrence, in input order, each its own dict.
-        return [{**by_page[page_key(d)], "url": d} for d in domains]
+        return [{**by_page[page_url(d)], "url": d} for d in domains]
 
     def load_collection(self, collection_id: str) -> dict:
         """Load previously saved collection metadata.
