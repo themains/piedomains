@@ -324,7 +324,8 @@ def build_report(
         by_reason[code] = by_reason.get(code, 0) + 1
         stage = row.get("stage") or Stage.INFER.value
         by_stage[stage] = by_stage.get(stage, 0) + 1
-        missing.append(row.get("domain") or row.get("url") or "")
+        # The input as given: two pages of one site are two inputs.
+        missing.append(row.get("url") or row.get("domain") or "")
 
     failed = len(missing)
     report: dict[str, Any] = {

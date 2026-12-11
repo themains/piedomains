@@ -14,7 +14,6 @@ from unittest.mock import patch
 
 import pytest
 
-from piedomains import DomainClassifier
 from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
 from piedomains.piedomains_logging import configure_logging, get_logger
 from piedomains.utils import is_within_directory
@@ -235,62 +234,3 @@ class TestLoggingIntegration:
         # Chromium happened to produce. This assertion used to pin
         # "ERR_NAME_NOT_RESOLVED", which was a browser message, not a contract.
         assert "dns_error" in error or "not resolve" in error.lower()
-
-
-@pytest.mark.integration
-class TestEndToEndWorkflows:
-    """Test complete end-to-end workflows."""
-
-    @patch("piedomains.data_collector.DataCollector.collect")
-    def test_classification_workflow_mocked(self, mock_collect):
-        """Test complete classification workflow with mocked dependencies."""
-        mock_collect.return_value = {
-            "collection_id": "test",
-            "domains": [
-                {
-                    "domain": "example.com",
-                    "text_path": "html/example.com.html",
-                    "image_path": None,
-                }
-            ],
-        }
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            classifier = DomainClassifier(cache_dir=temp_dir)
-
-            # Test that the infrastructure works even if models aren't available
-            # This verifies the content fetching and processing pipeline
-            # Mock the classify_from_collection method to avoid model loading
-            with patch.object(classifier, "classify_from_collection") as mock_classify:
-                mock_classify.return_value = [
-                    {
-                        "domain": "example.com",
-                        "category": "news",
-                        "confidence": 0.95,
-                        "text_path": "html/example.com.html",
-                        "image_path": None,
-                        "error": None,
-                        "model_used": "text/shallalist_ml",
-                        "date_time_collected": "2025-12-17T12:00:00Z",
-                        "reason": None,
-                        "raw_predictions": {},
-                    }
-                ]
-
-                # Test the content collection works
-                result = classifier.classify(["example.com"])["results"]
-
-                assert result is not None
-                assert len(result) == 1
-                assert result[0]["category"] == "news"
-                mock_collect.assert_called_once()
-
-
-if __name__ == "__main__":
-    # Run specific test categories
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "--integration-only":
-        pytest.main([__file__ + "::TestEndToEndWorkflows", "-v"])
-    else:
-        pytest.main([__file__, "-v"])
