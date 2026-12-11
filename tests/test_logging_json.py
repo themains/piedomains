@@ -59,12 +59,7 @@ class TestJsonFormatter(unittest.TestCase):
             record = self._emit(domain="foo.com")
             self.assertEqual(record["run_id"], "abc123")
         finally:
-            plog.clear_context()
-
-    def test_clear_context_removes_bound_fields(self):
-        plog.bind_context(run_id="abc123")
-        plog.clear_context()
-        self.assertNotIn("run_id", self._emit())
+            plog.bind_context(run_id=None)
 
     def test_binding_none_unbinds_a_single_field(self):
         plog.bind_context(run_id="abc123")
@@ -72,7 +67,7 @@ class TestJsonFormatter(unittest.TestCase):
         try:
             self.assertNotIn("run_id", self._emit())
         finally:
-            plog.clear_context()
+            plog.bind_context(run_id=None)
 
     def test_exception_info_is_captured(self):
         stream = StringIO()

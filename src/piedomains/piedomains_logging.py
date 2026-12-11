@@ -111,11 +111,6 @@ def bind_context(**fields: object) -> None:
             _context[key] = value
 
 
-def clear_context() -> None:
-    """Remove all bound context fields."""
-    _context.clear()
-
-
 def get_logger(name: str | None = None) -> logging.Logger:
     """Get a logger instance for piedomains with proper configuration.
 
@@ -266,77 +261,3 @@ def configure_logging(
         f"Logging configured: console_level={logging.getLevelName(level)}, "
         f"format={console_format}"
     )
-
-
-def set_level(level: str | int) -> None:
-    """Change the logging level for all existing piedomains loggers.
-
-    Args:
-        level: New logging level. Can be string ('DEBUG', 'INFO', etc.)
-                                or logging constant (logging.INFO, etc.).
-
-    Example:
-        >>> set_level("DEBUG")  # Enable debug logging
-        >>> set_level(logging.WARNING)  # Only warnings and errors
-    """
-    if isinstance(level, str):
-        level = getattr(logging, level.upper(), logging.INFO)
-
-    logger = logging.getLogger("piedomains")
-    for handler in logger.handlers:
-        if handler.get_name() == _CONSOLE:
-            handler.setLevel(level)
-            break
-
-    logger.debug(f"Console logging level changed to {logging.getLevelName(level)}")
-
-
-def get_effective_level() -> str:
-    """Get the current effective logging level for console output.
-
-    Returns:
-        str: Current logging level name (e.g., 'INFO', 'DEBUG', 'WARNING').
-
-    Example:
-        >>> current_level = get_effective_level()
-        >>> print(f"Current log level: {current_level}")
-        Current log level: INFO
-    """
-    logger = logging.getLogger("piedomains")
-    for handler in logger.handlers:
-        if handler.get_name() == _CONSOLE:
-            return logging.getLevelName(handler.level)
-
-    return "INFO"  # Default fallback
-
-
-def disable_logging() -> None:
-    """Disable all piedomains logging output.
-
-    This is useful for testing or when running in quiet mode.
-    Use configure_logging() to re-enable logging.
-
-    Example:
-        >>> disable_logging()  # Silence all piedomains logs
-        >>> # ... run operations silently ...
-        >>> configure_logging()  # Re-enable logging
-    """
-    logger = logging.getLogger("piedomains")
-    logger.setLevel(logging.CRITICAL + 1)  # Level higher than any message
-
-
-def is_debug_enabled() -> bool:
-    """Check if DEBUG level logging is currently enabled.
-
-    Returns:
-        bool: True if DEBUG logging is enabled, False otherwise.
-
-    Example:
-        >>> if is_debug_enabled():
-        ...     logger.debug("This will only run if debug is enabled")
-    """
-    logger = logging.getLogger("piedomains")
-    for handler in logger.handlers:
-        if isinstance(handler, logging.StreamHandler):
-            return handler.level <= logging.DEBUG
-    return False

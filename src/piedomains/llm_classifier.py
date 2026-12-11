@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import time
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
@@ -114,26 +113,17 @@ class LLMClassifier:
             raise ValueError("LLM response contained no message content")
         return str(content)
 
-    def _make_request(self, prompt: str, domain: str) -> dict[str, Any]:
-        """Make a simple text request to the LLM."""
-        response_text = self._make_llm_request(prompt)
-        result = parse_llm_response(response_text)
-        result["domain"] = domain
-        return result
-
     def _make_request_with_messages(
         self, messages: list[dict[str, Any]], domain: str
     ) -> dict[str, Any]:
         """Make a request with custom message format (for multimodal)."""
         try:
-            start_time = time.time()
-
             response = litellm.completion(
                 **self.config.to_litellm_params(), messages=messages
             )
 
             # Update usage stats
-            self._update_usage_stats(response, time.time() - start_time)
+            self._update_usage_stats(response)
 
             response_text = self._response_text(response)
             result = parse_llm_response(response_text)
@@ -148,15 +138,13 @@ class LLMClassifier:
     def _make_llm_request(self, prompt: str) -> str:
         """Make a request to the LLM and return response text."""
         try:
-            start_time = time.time()
-
             response = litellm.completion(
                 **self.config.to_litellm_params(),
                 messages=[{"role": "user", "content": prompt}],
             )
 
             # Update usage stats
-            self._update_usage_stats(response, time.time() - start_time)
+            self._update_usage_stats(response)
 
             return self._response_text(response)
 
@@ -164,7 +152,7 @@ class LLMClassifier:
             self.usage_stats["errors"] += 1
             raise e
 
-    def _update_usage_stats(self, response: Any, duration: float) -> None:
+    def _update_usage_stats(self, response: Any) -> None:
         """Update usage statistics."""
         self.usage_stats["total_requests"] += 1
 
@@ -231,16 +219,6 @@ class LLMClassifier:
         except Exception as e:
             logger.error(f"Error encoding image {image_path}: {e}")
             return None
-
-    def _create_error_result(self, domain: str, error_msg: str) -> dict[str, Any]:
-        """Create an error result dictionary."""
-        return {
-            "domain": domain,
-            "category": "unknown",
-            "confidence": 0.0,
-            "reasoning": f"Error: {error_msg}",
-            "error": error_msg,
-        }
 
     def get_usage_stats(self) -> dict[str, Any]:
         """Get current usage statistics."""

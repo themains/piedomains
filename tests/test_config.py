@@ -74,15 +74,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.get("http_timeout"), 15)
         self.assertEqual(config.get("new_setting"), "new_value")
 
-    def test_config_to_dict(self):
-        """Test converting configuration to dictionary."""
-        config = Config({"test_key": "test_value"})
-        config_dict = config.to_dict()
-
-        self.assertIsInstance(config_dict, dict)
-        self.assertEqual(config_dict["test_key"], "test_value")
-        self.assertIn("http_timeout", config_dict)
-
     @patch.dict(
         os.environ,
         {

@@ -24,7 +24,6 @@ class LLMConfig:
         temperature: Temperature for response generation
         categories: List of classification categories
         cost_limit_usd: Maximum cost limit in USD
-        usage_tracking: Whether to track API usage
     """
 
     provider: str
@@ -35,7 +34,6 @@ class LLMConfig:
     temperature: float = 0.1
     categories: list[str] | None = None
     cost_limit_usd: float = 10.0
-    usage_tracking: bool = True
 
     def __post_init__(self) -> None:
         """Validate and set defaults after initialization."""

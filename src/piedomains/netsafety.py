@@ -191,23 +191,6 @@ class AddressGuard:
         self._verdicts[host] = (verdict, time.monotonic() + self.ttl)
         return verdict
 
-    async def allows_url(self, url: str) -> str | None:
-        """Address-only check for a URL, tolerating IP-literal hosts.
-
-        Used for subresources, where a literal public address is unusual but legal and
-        blocking it would break a page for no security gain.
-
-        Args:
-            url: The URL about to be requested.
-
-        Returns:
-            str | None: ``None`` when safe, otherwise an :class:`ErrorCode` value.
-        """
-        host = urlsplit(url).hostname
-        if not host:
-            return None
-        return await self.check_host(host)
-
 
 async def check_url(url: str, *, guard: AddressGuard) -> str | None:
     """Full entry-point check for a URL we are about to fetch.

@@ -8,9 +8,9 @@ Tests are designed to work with real services but include appropriate
 mocking for CI environments.
 """
 
+import logging
 import os
 import tempfile
-from unittest.mock import patch
 
 import pytest
 
@@ -21,6 +21,23 @@ from tests.conftest import skip_if_no_browser, skip_in_ci
 # Configure test logging
 configure_logging(level="DEBUG", console_format="simple")
 logger = get_logger(__name__)
+
+
+@pytest.fixture
+def no_archive_fallback():
+    """Keep an unresolvable name from falling back to archive.org over the network.
+
+    What these tests check is how the live fetch reports the failure.
+
+    Yields:
+        None: The archive fallback is off for the test.
+    """
+    from piedomains.config import configure, get_config
+
+    original = get_config().get("archive_fallback")
+    configure(archive_fallback=False)
+    yield
+    configure(archive_fallback=original)
 
 
 class TestInfrastructureIntegration:
@@ -36,26 +53,6 @@ class TestInfrastructureIntegration:
         archive_fetcher = ArchiveFetcher(target_date="20200101")
         assert isinstance(archive_fetcher, ArchiveFetcher)
         assert archive_fetcher.target_date == "20200101"
-
-    @skip_if_no_browser()
-    @patch("piedomains.fetchers.PlaywrightFetcher.fetch_screenshot")
-    def test_screenshot_with_mocked_playwright(self, mock_screenshot):
-        """Test screenshot functionality with mocked Playwright."""
-        # Mock the screenshot function
-        mock_screenshot.return_value = (True, "")
-
-        fetcher = PlaywrightFetcher()
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            output_path = os.path.join(temp_dir, "test_screenshot.png")
-
-            success, error = fetcher.fetch_screenshot(
-                "https://example.com", output_path
-            )
-
-            assert success is True
-            assert error == ""
-            mock_screenshot.assert_called_once_with("https://example.com", output_path)
 
 
 class TestArchiveOrgIntegration:
@@ -115,7 +112,7 @@ class TestResourceManagement:
     """Test resource cleanup and management."""
 
     @skip_if_no_browser()
-    def test_playwright_cleanup_on_exception(self):
+    def test_playwright_cleanup_on_exception(self, no_archive_fallback):
         """Test Playwright is properly cleaned up even when exceptions occur."""
         fetcher = PlaywrightFetcher()
 
@@ -124,10 +121,11 @@ class TestResourceManagement:
 
             # Use a URL that will definitely fail - invalid domain
             # This tests real error handling without mocking
-            success, error = fetcher.fetch_screenshot(
+            result = fetcher.fetch_both(
                 "https://this-domain-definitely-does-not-exist-12345.invalid",
                 output_path,
             )
+            success, error = result.success, result.error_code or result.error
 
             assert success is False
             assert error is not None
@@ -142,11 +140,7 @@ class TestLoggingIntegration:
 
     def test_logging_configuration(self):
         """Test logging can be configured and used consistently."""
-        from piedomains.piedomains_logging import (
-            configure_logging,
-            get_effective_level,
-            get_logger,
-        )
+        from piedomains.piedomains_logging import configure_logging, get_logger
 
         # Test configuration
         configure_logging(level="DEBUG", console_format="detailed")
@@ -154,20 +148,21 @@ class TestLoggingIntegration:
         test_logger = get_logger(__name__)
         assert test_logger is not None
 
-        # Test level checking
-        current_level = get_effective_level()
-        assert current_level in ["DEBUG", "INFO", "WARNING", "ERROR"]
+        assert get_logger().getEffectiveLevel() == logging.DEBUG
 
     @skip_if_no_browser()
-    def test_error_logging_integration(self):
+    def test_error_logging_integration(self, no_archive_fallback):
         """Test that errors are properly logged across components."""
         # Test error logging in fetcher with invalid domain
         fetcher = PlaywrightFetcher()
 
         # Use a domain that will definitely fail
-        success, content, error = fetcher.fetch_html(
-            "https://invalid-domain-that-does-not-exist-12345.invalid"
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = fetcher.fetch_both(
+                "https://invalid-domain-that-does-not-exist-12345.invalid",
+                os.path.join(temp_dir, "shot.png"),
+            )
+        success, error = result.success, result.error_code or result.error
 
         # Should fail with this invalid domain
         assert success is False

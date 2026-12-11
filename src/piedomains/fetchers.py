@@ -1052,43 +1052,6 @@ class PlaywrightFetcher(BaseFetcher):
         return fetched
 
     # Synchronous wrapper methods for compatibility
-    def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
-        """Sync wrapper for HTML fetching."""
-        url = page_url(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url))
-            return result.success, result.html, result.error
-        finally:
-            loop.close()
-
-    def fetch_content(self, url: str, **kwargs) -> FetchResult:
-        """Sync wrapper for content fetching (alias for fetch_single)."""
-        url = page_url(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url))
-            return result
-        finally:
-            loop.close()
-
-    def fetch_screenshot(
-        self, url: str, output_path: str, **kwargs
-    ) -> tuple[bool, str]:
-        """Sync wrapper for screenshot."""
-        url = page_url(url)
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            result = loop.run_until_complete(self.fetch_single(url, output_path))
-            return result.success, result.error
-        finally:
-            loop.close()
 
 
 # archive.org answering 5xx says it is struggling, not that it has no capture. The
@@ -1459,19 +1422,6 @@ class ArchiveFetcher(BaseFetcher):
             else:
                 final.append(item)
         return final
-
-    def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
-        """Synchronously fetch archived HTML for one URL.
-
-        Args:
-            url: URL or bare domain to fetch.
-            **kwargs: Accepted for call-site compatibility; unused.
-
-        Returns:
-            tuple: ``(success, html, error)``.
-        """
-        result = self.fetch_both(url, "")
-        return result.success, result.html, result.error
 
 
 def get_fetcher(

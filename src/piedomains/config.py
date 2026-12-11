@@ -280,14 +280,6 @@ class Config:
         """
         self._config.update(config_dict)
 
-    def to_dict(self) -> dict[str, Any]:
-        """Get configuration as dictionary.
-
-        Returns:
-            dict[str, Any]: Configuration dictionary
-        """
-        return self._config.copy()
-
     @property
     def http_timeout(self) -> int:
         """HTTP request timeout in seconds."""
