@@ -53,6 +53,23 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
 )
 
 
+def with_scheme(url: str) -> str:
+    """The URL to fetch for a domain or URL input.
+
+    Schemes are case-insensitive: `HTTPS://a.com` is a URL, not a host named `HTTPS:`.
+
+    Args:
+        url: A domain or URL, as the caller gave it.
+
+    Returns:
+        str: An http(s) URL with a lower-case scheme.
+    """
+    scheme, sep, rest = url.partition("://")
+    if sep and scheme.lower() in ("http", "https"):
+        return f"{scheme.lower()}://{rest}"
+    return f"https://{url}"
+
+
 @dataclass
 class FetchResult:
     """Result from a single fetch operation."""
@@ -442,8 +459,7 @@ class BaseFetcher:
         Returns:
             FetchResult: The fetch outcome.
         """
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -776,9 +792,7 @@ class PlaywrightFetcher(BaseFetcher):
         self, url: str, screenshot_path: str | None = None
     ) -> FetchResult:
         """Fetch content from a single URL."""
-        # Normalize URL - add https:// if no protocol
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         # The order of these four is load-bearing, cheapest and most-refusing first.
         #
@@ -870,11 +884,7 @@ class PlaywrightFetcher(BaseFetcher):
         to_fetch: list[tuple[int, str, str]] = []
 
         for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
-            # Normalize URL - add https:// if no protocol
-            if not url.startswith(("http://", "https://")):
-                normalized_url = f"https://{url}"
-            else:
-                normalized_url = url
+            normalized_url = with_scheme(url)
 
             bad = await self._address_check(normalized_url)
             if bad is not None:
@@ -1022,9 +1032,7 @@ class PlaywrightFetcher(BaseFetcher):
     # Synchronous wrapper methods for compatibility
     def fetch_html(self, url: str, **kwargs) -> tuple[bool, str, str]:
         """Sync wrapper for HTML fetching."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1036,9 +1044,7 @@ class PlaywrightFetcher(BaseFetcher):
 
     def fetch_content(self, url: str, **kwargs) -> FetchResult:
         """Sync wrapper for content fetching (alias for fetch_single)."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -1052,9 +1058,7 @@ class PlaywrightFetcher(BaseFetcher):
         self, url: str, output_path: str, **kwargs
     ) -> tuple[bool, str]:
         """Sync wrapper for screenshot."""
-        # Normalize URL
-        if not url.startswith(("http://", "https://")):
-            url = f"https://{url}"
+        url = with_scheme(url)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
