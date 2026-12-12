@@ -23,6 +23,7 @@ from .logs import get_logger
 from .urls import domain_of, page_url, without_userinfo
 
 _SAFE_STEM = re.compile(r"[a-z0-9_\[][a-z0-9.\-_:\[\]]*")
+_MAX_STEM = 240
 logger = get_logger()
 
 
@@ -80,6 +81,9 @@ def cache_stem(url: str, archive_date: str | None = None) -> str:
     # a fragment route never share files.
     elif page != f"https://{stem}/":
         stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
+    # A host can have 253 characters and a file name 255, suffixes included.
+    if len(stem) > _MAX_STEM:
+        stem = "long_" + hashlib.sha256(page.encode()).hexdigest()[:24]
     if archive_date:
         stem += f"@{archive_date}"
     return stem

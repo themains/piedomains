@@ -87,11 +87,11 @@ def _redact_value(value: object) -> object:
 class _RedactFilter(logging.Filter):
     """Redact a record before any handler sees it, the caller's own included.
 
-    Attached to the loggers. The formatters redact again, which adds tracebacks.
+    Attached to the loggers. The package's formatters redact the finished line again.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        """Redact the message and every ``extra=`` field.
+        """Redact the message, every ``extra=`` field and the traceback.
 
         Args:
             record: The record being emitted.
@@ -106,6 +106,11 @@ class _RedactFilter(logging.Filter):
         for key, value in record.__dict__.items():
             if key not in _STANDARD_RECORD_FIELDS:
                 setattr(record, key, _redact_value(value))
+        if record.exc_info and not record.exc_text:
+            # Formatters print exc_text when it is set, rather than the exception.
+            record.exc_text = redact(
+                logging.Formatter().formatException(record.exc_info)
+            )
         return True
 
 
@@ -195,7 +200,8 @@ def bind_context(**fields: object) -> None:
         if value is None:
             _context.pop(key, None)
         else:
-            _context[key] = value
+            # Handlers read it after the loggers' filter has run.
+            _context[key] = _redact_value(value)
 
 
 def get_logger(name: str | None = None) -> logging.Logger:

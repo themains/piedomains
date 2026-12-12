@@ -17,6 +17,7 @@ tracking parameters and returns ``""`` on bad input; ``yarl`` drops an empty ``?
 through ``idna`` (UTS #46), the maintained IDNA library.
 """
 
+import ipaddress
 import re
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -53,7 +54,8 @@ def host_key(host: str) -> str:
         ValueError: When the host is not a valid name (an empty label, say).
     """
     host = host.strip().lower()
-    if ":" in host:  # IPv6
+    if ":" in host:  # IPv6, or not a host at all (`a.com:443`)
+        ipaddress.IPv6Address(host.strip("[]"))
         return host if host.startswith("[") else f"[{host}]"
     if _ASCII_HOST.fullmatch(host) and "xn--" not in host:  # IPv4 included
         return host
