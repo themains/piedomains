@@ -103,6 +103,10 @@ class LLMConfig:
 
         if not self.categories:
             raise ValueError("Categories list cannot be empty")
+        if isinstance(self.categories, str) or not all(
+            isinstance(c, str) and c.strip() for c in self.categories
+        ):
+            raise ValueError("categories must be a list of non-empty strings")
 
         if self.max_tokens <= 0:
             raise ValueError("max_tokens must be positive")

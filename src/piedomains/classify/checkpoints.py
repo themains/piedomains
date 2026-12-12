@@ -20,9 +20,20 @@ from typing import Any
 
 from ..logs import get_logger
 
-__all__ = ["eager_config", "read_labels", "read_sidecar", "read_temperature"]
+__all__ = [
+    "ModelLoadError",
+    "eager_config",
+    "read_labels",
+    "read_sidecar",
+    "read_temperature",
+    "resolve_model",
+]
 
 logger = get_logger()
+
+
+class ModelLoadError(RuntimeError):
+    """A model's files could not be found, downloaded or read."""
 
 
 def resolve_model(
