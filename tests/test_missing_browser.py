@@ -7,10 +7,12 @@ from PIL import Image
 from playwright.async_api import Error as PlaywrightError
 
 from piedomains import DataCollector, DomainClassifier
-from piedomains.fetch import FetchResult, PlaywrightFetcher, live
+from piedomains.fetch import FetchResult, PlaywrightFetcher, base, live
 
 NOT_INSTALLED = "BrowserType.launch: Executable doesn't exist at /x/chrome\nbox"
 NO_LIBRARIES = "BrowserType.launch: Host system is missing dependencies to run browsers"
+CRASHED = "BrowserType.launch: Target page, context or browser has been closed"
+SLOW = "BrowserType.launch: Timeout 180000ms exceeded."
 
 
 @pytest.fixture
@@ -59,16 +61,28 @@ def _cache_a_page(collector, monkeypatch, url):
 
 
 @pytest.mark.parametrize("collect", ["collect", "collect_batch"])
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        (NOT_INSTALLED, "browser_missing"),
+        (CRASHED, "unknown"),
+        (SLOW, "timeout"),
+    ],
+)
 def test_only_the_pages_that_need_the_browser_fail(
-    tmp_path, monkeypatch, launch_fails, collect
+    tmp_path, monkeypatch, launch_fails, collect, message, code
 ):
+    async def ask_archive(*_):
+        raise AssertionError("the site did not fail, so the archive is not asked")
+
+    monkeypatch.setattr(PlaywrightFetcher, "_archive_fallback", ask_archive)
     collector = DataCollector(cache_dir=str(tmp_path))
     _cache_a_page(collector, monkeypatch, "cached.example")
-    launch_fails(NOT_INSTALLED)
+    launch_fails(message)
     inputs = ["new.example", "cached.example", "intranet.example"]
     entries = getattr(collector, collect)(inputs)["domains"]
     assert [(e["url"], e["fetch_success"], e["error_code"]) for e in entries] == [
-        ("new.example", False, "browser_missing"),
+        ("new.example", False, code),
         ("cached.example", True, None),
         ("intranet.example", False, "private_address"),
     ]
@@ -90,6 +104,28 @@ def test_the_row_says_what_to_run(tmp_path, launch_fails, message, command):
 
 
 def test_another_launch_failure_is_not_called_a_missing_browser(tmp_path, launch_fails):
-    launch_fails("BrowserType.launch: Target page, context or browser has been closed")
+    launch_fails(CRASHED)
     (row,) = DomainClassifier(str(tmp_path)).classify(["new.example"])["results"]
     assert row["error_code"] == "unknown" and "has been closed" in row["error"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "python", "quoted"),
+    [
+        (
+            "win32",
+            r"C:\Program Files\Py\python.exe",
+            r'"C:\Program Files\Py\python.exe"',
+        ),
+        ("darwin", "/opt/my python/bin/python", "'/opt/my python/bin/python'"),
+        ("linux", "/usr/bin/python3", "/usr/bin/python3"),
+    ],
+)
+def test_the_command_is_quoted_for_the_systems_shell(
+    monkeypatch, platform, python, quoted
+):
+    monkeypatch.setattr(base.sys, "platform", platform)
+    monkeypatch.setattr(base.sys, "executable", python)
+    assert base._playwright_command("install chromium") == (
+        f"{quoted} -m playwright install chromium"
+    )
