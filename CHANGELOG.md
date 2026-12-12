@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A missing browser is named. Each page that needed it fails with a new code,
+  `browser_missing`, and the command that installs it; the code was `unknown`. This
+  happens after an upgrade that brings a new Playwright, which needs its own Chromium
+  build. The other pages in the batch keep their own results: cached pages and refused
+  inputs used to fail along with it.
+
 ## [0.17.0] - 2026-12-12
 
 ### Fixed

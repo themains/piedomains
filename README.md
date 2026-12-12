@@ -48,11 +48,17 @@ from piedomains.config import configure
 configure(text_revision="main", image_revision="main")  # the newest published
 ```
 
-Live pages render in headless Chromium, so install the browser once:
+Live pages render in headless Chromium. Install it once, and again after an upgrade
+that brings a new Playwright, because each Playwright version runs only its own
+Chromium build:
 
 ```bash
-playwright install chromium
+python -m playwright install chromium
 ```
+
+Use the Python that has piedomains: a `playwright` command from somewhere else can
+install the wrong build. If the browser is missing, live pages fail with the code
+`browser_missing` and the command to run.
 
 The text of archived pages comes over plain HTTP. Only their screenshots need the
 browser; without it, text classification of archived pages still works.
@@ -181,10 +187,10 @@ Retry only what is worth retrying:
 retry = [r["url"] for r in run["results"] if r.get("retryable")]
 ```
 
-`error_code` is a closed set of 22 values, safe to group on: `invalid_domain`,
+`error_code` is a closed set of 23 values, safe to group on: `invalid_domain`,
 `dns_error`, `private_address`, `connection_error`, `tls_error`, `timeout`,
 `http_error`, `robots_blocked`, `content_type_rejected`, `content_too_large`,
-`no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
+`browser_missing`, `no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
 `missing_input_path`, `missing_screenshot`, `model_load_error`, `model_error`,
 `llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`.
 `cannot_classify` means the live site failed and archive.org has no capture

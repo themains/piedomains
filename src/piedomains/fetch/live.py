@@ -10,11 +10,34 @@ from ..inputs import positive_count
 from ..logs import get_logger
 from ..outcomes import ErrorCode
 from ..urls import domain_of, page_url
-from .base import _ARCHIVE_RECOVERABLE, BaseFetcher, FetchResult
+from .base import (
+    _ARCHIVE_RECOVERABLE,
+    BaseFetcher,
+    BrowserMissingError,
+    FetchResult,
+)
 from .blocking import detect_block, is_thin
 from .content_checks import response_refusal, url_refusal
 
 logger = get_logger()
+
+
+def _browser_missing(url: str, exc: BrowserMissingError) -> FetchResult:
+    """The result for a page no browser could be started for.
+
+    Args:
+        url: The page.
+        exc: What is not installed, and the command that installs it.
+
+    Returns:
+        FetchResult: A failure with the ``browser_missing`` code.
+    """
+    return FetchResult(
+        url=url,
+        success=False,
+        error=str(exc),
+        error_code=ErrorCode.BROWSER_MISSING.value,
+    )
 
 
 class PlaywrightFetcher(BaseFetcher):
@@ -469,13 +492,27 @@ class PlaywrightFetcher(BaseFetcher):
                 error_code=ErrorCode.ROBOTS_BLOCKED.value,
             )
 
+        try:
+            result = await self._load(url, screenshot_path)
+        except BrowserMissingError as exc:
+            return _browser_missing(url, exc)
+
+        # Outside the browser block on purpose: the fallback launches its own
+        # browser for the archived screenshot, and nesting them is needless.
+        return await self._archive_fallback(result, screenshot_path)
+
+    async def _load(self, url: str, screenshot_path: str | None) -> FetchResult:
+        """Load one page in a browser of its own.
+
+        Args:
+            url: The page, already checked and allowed.
+            screenshot_path: Where its screenshot goes, if one is wanted.
+
+        Returns:
+            FetchResult: What the page gave.
+        """
         async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=self.config.playwright_headless,
-                # No automation-hiding flag: blocking.py states this project detects bot
-                # walls and falls back to archive.org rather than evading them.
-                args=[],
-            )
+            browser = await self._launch(p)
 
             context = await browser.new_context(
                 **self._proxy_kwargs(),
@@ -493,10 +530,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             await context.close()
             await browser.close()
-
-        # Outside the browser block on purpose: the fallback launches its own
-        # browser for the archived screenshot, and nesting them is needless.
-        return await self._archive_fallback(result, screenshot_path)
+        return result
 
     async def fetch_batch(
         self, urls: list[str], screenshot_paths: list[str]
@@ -565,13 +599,39 @@ class PlaywrightFetcher(BaseFetcher):
             f"with {self.max_parallel} parallel workers"
         )
 
+        try:
+            fetched = await self._load_all(to_fetch)
+        except BrowserMissingError as exc:
+            # The other inputs keep their own verdicts, and the caller its cached pages.
+            logger.error(f"No page can be loaded: {exc}")
+            fetched = [_browser_missing(url, exc) for _, url, _ in to_fetch]
+
+        failed = [
+            (index, result, shot)
+            for (index, _, shot), result in zip(to_fetch, fetched, strict=True)
+        ]
+        await self._recover_into(slots, failed + unresolved)
+        results = [r for r in slots if r is not None]
+
+        logger.info(
+            f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
+        )
+        return results
+
+    async def _load_all(
+        self, to_fetch: list[tuple[int, str, str]]
+    ) -> list[FetchResult]:
+        """Load a batch of pages in one browser, ``max_parallel`` at a time.
+
+        Args:
+            to_fetch: ``(slot index, url, screenshot path)`` for each page, already
+                checked and allowed.
+
+        Returns:
+            list[FetchResult]: One result per page, in order.
+        """
         async with async_playwright() as p:
-            browser = await p.chromium.launch(
-                headless=self.config.playwright_headless,
-                # No automation-hiding flag: blocking.py states this project detects bot
-                # walls and falls back to archive.org rather than evading them.
-                args=[],
-            )
+            browser = await self._launch(p)
 
             # max_parallel workers, each with its own context, each loading one page
             # at a time: so max_parallel is the number of pages in flight, and a
@@ -618,18 +678,7 @@ class PlaywrightFetcher(BaseFetcher):
             for closable in (*contexts, browser):
                 with contextlib.suppress(Exception):
                     await closable.close()
-
-        failed = [
-            (index, result, shot)
-            for (index, _, shot), result in zip(to_fetch, fetched, strict=True)
-        ]
-        await self._recover_into(slots, failed + unresolved)
-        results = [r for r in slots if r is not None]
-
-        logger.info(
-            f"Batch fetch complete. Success: {sum(r.success for r in results)}/{len(results)}"
-        )
-        return results
+        return fetched
 
     async def _recover_into(
         self, slots: list[FetchResult | None], items: list[tuple[int, FetchResult, str]]
