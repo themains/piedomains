@@ -201,7 +201,8 @@ def _validate_classification_result(
 
 def _parse_text_response(text: str, allowed: list[str]) -> dict[str, Any]:
     """Parse non-JSON text response."""
-    text = text.strip()
+    # One line ending, so `$` below means the end of a line in any reply.
+    text = "\n".join(text.strip().splitlines())
 
     # Prose counts only where it gives its answer outright: the label alone, or a line
     # that reads "Category: <label>" and nothing more of the name ("News Media" is not

@@ -336,3 +336,27 @@ def test_a_zero_day_window_searches_the_whole_day():
     assert asked["from_date"] <= _capture("2024010200").timestamp
     assert _capture("2024010223").timestamp < asked["to_date"]
     assert asked["to_date"] < _capture("2024010300").timestamp
+
+
+@pytest.mark.parametrize("collect", ["collect", "collect_batch"])
+def test_two_first_fetches_of_a_page_share_the_copy_saved_first(tmp_path, collect):
+    """The slower caller overwrote the files under the faster one's entry."""
+    slow, fast = DataCollector(str(tmp_path)), DataCollector(str(tmp_path))
+    saved = []
+
+    def slow_fetch(url, shot):
+        saved.extend(fast.collect(["a.example"])["domains"])  # finishes meanwhile
+        return _answer("archive")(url, shot)
+
+    async def slow_batch(urls, shots):
+        return [slow_fetch(u, s) for u, s in zip(urls, shots, strict=True)]
+
+    with (
+        patch.object(fast.fetcher, "fetch_both", _answer("live")),
+        patch.object(slow.fetcher, "fetch_both", slow_fetch),
+        patch.object(slow.fetcher, "fetch_batch", slow_batch),
+    ):
+        (late,) = getattr(slow, collect)(["a.example"])["domains"]
+    for entry in (*saved, late):
+        assert entry["source"] == "live"
+        assert _files(tmp_path, entry) == ["live", "live"]

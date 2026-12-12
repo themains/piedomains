@@ -322,8 +322,8 @@ cache/html/cnn.com@20150101.html   # 2015 snapshot
 ```
 
 The cache holds one copy of each page and date. Refreshing a page
-(`use_cache=False`) replaces the files an earlier collection points to, so do not
-refresh the same pages from two processes sharing a cache directory.
+(`use_cache=False`, or a page cached without its text or screenshot) replaces the
+files an earlier collection points to, so do not refresh the same pages from two processes sharing a cache directory.
 
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,

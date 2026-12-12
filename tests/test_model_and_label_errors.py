@@ -167,6 +167,7 @@ def test_a_label_comes_back_as_the_caller_spelled_it(llm):
         ("The category is child-safe.", "child-safe"),
         ("1. **Category:** News - local paper", "news"),
         ("Not classified as real.\nCategory: news", "news"),
+        ("Category: news\r\nConfidence: 0.8", "news"),
     ],
 )
 def test_an_answer_in_prose_is_read(reply, expected):
@@ -184,6 +185,7 @@ def test_an_answer_in_prose_is_read(reply, expected):
         "Category: News Media",
         "Category: News or Sports",
         "Category: News\nCategory: Sports",
+        "Category: News\r\nCategory: Sports",
         "I would not use category: News",
         "I could not open the page.",
     ],
