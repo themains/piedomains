@@ -11,6 +11,7 @@ from ..fetch.blocking import is_thin
 from ..logs import get_logger
 from ..outcomes import ErrorCode, Stage
 from .checkpoints import (
+    ModelLoadError,
     eager_config,
     read_labels,
     read_temperature,
@@ -88,7 +89,7 @@ class TextClassifier:
         the fitted temperature.
 
         Raises:
-            RuntimeError: If the model cannot be loaded. Deliberately fatal --
+            ModelLoadError: If the model cannot be loaded. Deliberately fatal --
                 this used to substitute a model returning all zeros, so every
                 domain came back as ``adv`` at confidence 0.0, indistinguishable
                 from a real prediction.
@@ -125,7 +126,7 @@ class TextClassifier:
 
         except Exception as e:
             logger.error(f"Failed to load text models: {e}")
-            raise RuntimeError(
+            raise ModelLoadError(
                 f"Could not load the text classification model: {e}"
             ) from e
 
@@ -248,7 +249,15 @@ class TextClassifier:
             result["stage"] = Stage.PROCESS.value
             return
 
-        predictions = self._predict_text(self._model_input(domain, text))
+        try:
+            predictions = self._predict_text(self._model_input(domain, text))
+        except Exception as e:
+            # One page's failure is that row's error, not the run's.
+            logger.error(f"Text classification failed for {domain}: {e}")
+            result["error"] = f"Classification error: {e}"
+            result["error_code"] = ErrorCode.MODEL_ERROR.value
+            result["stage"] = Stage.INFER.value
+            return
         result["category"] = predictions.get("text_label")
         result["confidence"] = predictions.get("text_prob")
         result["categories"] = predictions.get("text_categories") or []
@@ -413,7 +422,7 @@ class TextClassifier:
             dict: ``text_label``, ``text_prob``, the full ``text_domain_probs``
             distribution, and ``text_categories`` -- every label above the
             configured threshold. Model errors propagate: the caller records them
-            on the row, where returning empties here left a failed row with no error.
+            on the row as ``model_error``.
         """
         import torch  # pyright: ignore[reportMissingImports]
 

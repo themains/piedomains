@@ -37,6 +37,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the category `unknown`. A provider failure, or a reply that cannot be read, is
   `llm_error` with no category; it was `unknown`, counted as classified. Image mode finds
   screenshots by the collection's relative paths, and never asks on a domain name alone.
+- `custom_instructions` reaches the model. `classify_by_llm` and
+  `classify_by_llm_multimodal` accepted it and ignored it. It can say how to choose but
+  cannot add a category.
+- An LLM answer outside the configured `categories` is `llm_error` with no category; it
+  was returned as if it were one of them. Case is ignored, and the label comes back as
+  configured. A prose reply counts only where it gives a category as its answer, not
+  where it mentions one. `categories` must be a list of non-empty strings.
+- A model that cannot be loaded gives each fetched page a `model_load_error` row, and
+  failed fetches keep their own reason; `classify()` raised and returned nothing. Calling
+  `TextClassifier` or `ImageClassifier` directly still raises, now a `ModelLoadError`.
+  A model that fails on one page is `model_error`. Both codes were documented and never
+  used.
 - `configure(...)` applies every setting it is given or, if one is invalid, none. A
   viewport without a positive width and height, a pattern that does not compile and an
   infinite timeout are refused. `network_quiet_ms=0` skips the wait for a quiet network;
@@ -152,6 +164,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `parse_llm_response` takes the allowed categories as a second argument.
 - A model's version is a setting: `text_revision` and `image_revision` take a Hugging
   Face commit, tag or branch (`"main"` for the newest). Empty, the default, is the commit
   this release was tested with. They replace the `latest` argument, which loaded that
@@ -205,7 +218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (use `classify.constants.classes`), and the logging helpers `clear_context`,
   `set_level`, `get_effective_level`, `disable_logging` and `is_debug_enabled` (use
   `configure_logging` or the standard `logging` module). `LLMConfig(usage_tracking=...)`,
-  which nothing read.
+  which nothing read. `get_custom_prompt`: the two prompt functions take
+  `custom_instructions`.
 - The modules `piedomain` (the legacy engine; only its URL parser was still used),
   `context_managers`, `http_client` and `utils` (with `safe_extract`). Turning an input into a
   URL and a domain now lives in one module, `urls`, instead of five places. Only the

@@ -83,8 +83,12 @@ class ErrorCode(StrEnum):
     EMPTY_TEXT = "empty_text"
     MISSING_INPUT_PATH = "missing_input_path"
     MISSING_SCREENSHOT = "missing_screenshot"
+    #: The page was fetched, but the model's files could not be found or loaded. Every
+    #: fetched page in the run has it.
     MODEL_LOAD_ERROR = "model_load_error"
+    #: The loaded model failed on this page.
     MODEL_ERROR = "model_error"
+    #: The provider call failed, or its reply named no configured category.
     LLM_ERROR = "llm_error"
     #: An anti-bot challenge or interstitial was served instead of the page.
     BOT_BLOCKED = "bot_blocked"

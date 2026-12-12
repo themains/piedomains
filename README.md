@@ -354,9 +354,12 @@ classifier.configure_llm(
 )
 run = classifier.classify_by_llm(["example.com"])
 run = classifier.classify_by_llm(
-    ["site.com"], custom_instructions="Classify by educational value"
+    ["site.com"], custom_instructions="A marketplace for used goods is shopping."
 )
 ```
+
+An answer outside `categories` is a failed row with `llm_error`.
+`custom_instructions` can say how to choose, but cannot add a label.
 
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_API_KEY` in the
 environment.

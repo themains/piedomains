@@ -25,7 +25,12 @@ from typing import Any
 from ..config import get_config
 from ..extract.screenshot import resize_for_model
 from ..logs import get_logger
-from .checkpoints import read_labels, read_temperature, resolve_model
+from .checkpoints import (
+    ModelLoadError,
+    read_labels,
+    read_temperature,
+    resolve_model,
+)
 from .constants import classes
 from .labels import project, top_labels
 
@@ -76,7 +81,7 @@ class ImageClassifier:
         """Load the classifier, its preprocessor, labels and temperature.
 
         Raises:
-            RuntimeError: If the model cannot be loaded. Deliberately fatal — the
+            ModelLoadError: If the model cannot be loaded. Deliberately fatal — the
                 predecessor substituted a model returning zeros, so every domain came
                 back as a confident-looking wrong answer.
         """
@@ -113,7 +118,7 @@ class ImageClassifier:
             )
         except Exception as e:
             logger.error(f"Failed to load image model: {e}")
-            raise RuntimeError(
+            raise ModelLoadError(
                 f"Could not load the screenshot classification model: {e}"
             ) from e
 
@@ -206,6 +211,7 @@ class ImageClassifier:
             # it made the combined path drop the screenshot model for every domain.
             logger.error(f"Screenshot classification failed for {domain}: {e}")
             result["error"] = f"Classification error: {e}"
+            result["error_code"] = ErrorCode.MODEL_ERROR.value
             result["stage"] = Stage.INFER.value
             return result
         if scores is None:

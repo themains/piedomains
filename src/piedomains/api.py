@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from .classify.checkpoints import ModelLoadError
 from .classify.labels import top_labels
 
 # LLM imports happen lazily when needed
@@ -27,6 +28,7 @@ from .outcomes import (
     annotate,
     build_report,
     classify_exception,
+    failure,
 )
 
 logger = get_logger()
@@ -406,7 +408,9 @@ class DomainClassifier:
             provider: LLM provider ('openai', 'anthropic', 'google', etc.)
             model: Model name ('gpt-4o', 'claude-3-5-sonnet-20241022', 'gemini-1.5-pro')
             api_key: API key for the provider (or set via environment variable)
-            categories: Custom classification categories
+            categories: The only labels the LLM may answer with, matched without regard to
+                case; an answer outside them is an ``llm_error``. Defaults to a short
+                general list.
             **kwargs: Additional LLMConfig parameters (temperature, max_tokens, etc.)
 
         Example:
@@ -444,7 +448,9 @@ class DomainClassifier:
 
         Args:
             domains: List of domain names to classify. A single string raises ``TypeError``.
-            custom_instructions: Optional custom classification instructions
+            custom_instructions: Guidance added to the prompt on how to choose, such as
+                "prefer news over politics". It cannot add a category: an answer outside
+                the configured ``categories`` is an ``llm_error``.
             use_cache: Whether to use cached content (default: True)
             mode: LLM mode - "text", "image", or "multimodal" (default: "text")
 
@@ -486,7 +492,9 @@ class DomainClassifier:
 
         # Step 2: Perform LLM classification on collected data
         return self._llm_classifier.classify_from_data(
-            collection_data=collection_data, mode=mode
+            collection_data=collection_data,
+            mode=mode,
+            custom_instructions=custom_instructions,
         )
 
     def classify_by_llm_multimodal(
@@ -499,7 +507,9 @@ class DomainClassifier:
 
         Args:
             domains: List of domain names to classify. A single string raises ``TypeError``.
-            custom_instructions: Optional custom classification instructions
+            custom_instructions: Guidance added to the prompt on how to choose, such as
+                "prefer news over politics". It cannot add a category: an answer outside
+                the configured ``categories`` is an ``llm_error``.
             use_cache: Whether to use cached content (default: True)
 
         Returns:
@@ -647,25 +657,22 @@ class DomainClassifier:
         if not fetched:
             # Nothing to classify; loading a model here only adds a way to fail.
             return self._maybe_write([_row_for(e, None) for e in entries], output_file)
-        if method == "text":
-            from .classify.text import TextClassifier
-
-            rows = TextClassifier(cache_dir=cache_dir).classify_from_data(pages, None)
-        elif method == "images":
-            from .classify.image import ImageClassifier
-
-            rows = ImageClassifier(cache_dir=cache_dir).classify_from_data(pages, None)
-        elif method == "combined":
-            rows = self._classify_combined(pages, cache_dir)
-        else:  # method == "llm"; other values rejected by the guard above
-            llm = self._llm_classifier
-            if llm is None:
-                raise RuntimeError("LLM not configured. Call configure_llm() first.")
-            envelope = {
-                **collection_data,
-                "config": {**collection_data.get("config", {}), "cache_dir": cache_dir},
-            }
-            rows = [self._llm_row(llm, envelope, entry) for entry in fetched]
+        try:
+            rows = self._classify_pages(pages, method, cache_dir)
+        except ModelLoadError as e:
+            # The pages were fetched and the failed fetches have their own reasons; an
+            # exception here would lose both.
+            load_failure = failure(ErrorCode.MODEL_LOAD_ERROR, Stage.INFER, str(e))
+            rows = [
+                {
+                    "text_path": entry.get("text_path"),
+                    "image_path": entry.get("image_path"),
+                    "date_time_collected": entry.get("date_time_collected"),
+                    "category": None,
+                    **load_failure,
+                }
+                for entry in fetched
+            ]
         if len(rows) != len(fetched):
             raise RuntimeError(
                 f"{method} classification returned {len(rows)} rows "
@@ -678,6 +685,39 @@ class DomainClassifier:
             for entry in entries
         ]
         return self._maybe_write(results, output_file)
+
+    def _classify_pages(self, pages: dict, method: str, cache_dir: str) -> list[dict]:
+        """Run one method's models over the fetched pages.
+
+        Args:
+            pages: The collection envelope, fetched pages only.
+            method: "text", "images", "combined" or "llm".
+            cache_dir: Directory the collection's paths are relative to.
+
+        Returns:
+            list[dict]: One result row per page, in order.
+
+        Raises:
+            RuntimeError: If the LLM method is asked for before ``configure_llm``.
+        """
+        if method == "text":
+            from .classify.text import TextClassifier
+
+            return TextClassifier(cache_dir=cache_dir).classify_from_data(pages)
+        if method == "images":
+            from .classify.image import ImageClassifier
+
+            return ImageClassifier(cache_dir=cache_dir).classify_from_data(pages)
+        if method == "combined":
+            return self._classify_combined(pages, cache_dir)
+        llm = self._llm_classifier
+        if llm is None:
+            raise RuntimeError("LLM not configured. Call configure_llm() first.")
+        envelope = {
+            **pages,
+            "config": {**pages.get("config", {}), "cache_dir": cache_dir},
+        }
+        return [self._llm_row(llm, envelope, entry) for entry in pages["domains"]]
 
     @staticmethod
     def _llm_row(llm: Any, collection: dict, entry: dict) -> dict:

@@ -8,8 +8,26 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _instructions(custom_instructions: str | None) -> str:
+    """The caller's guidance as a prompt section, or nothing when there is none.
+
+    Args:
+        custom_instructions: The caller's guidance.
+
+    Returns:
+        str: A section ending in a blank line, or an empty string.
+    """
+    if not custom_instructions or not custom_instructions.strip():
+        return ""
+    return f"Additional instructions: {custom_instructions.strip()}\n\n"
+
+
 def get_classification_prompt(
-    domain: str, content: str, categories: list[str], max_content_length: int = 8000
+    domain: str,
+    content: str,
+    categories: list[str],
+    max_content_length: int = 8000,
+    custom_instructions: str | None = None,
 ) -> str:
     """Generate classification prompt for text-only analysis.
 
@@ -18,6 +36,7 @@ def get_classification_prompt(
         content: Extracted text content from the domain
         categories: List of available categories
         max_content_length: Maximum length of content to include
+        custom_instructions: The caller's guidance on how to choose
 
     Returns:
         Formatted prompt string
@@ -37,7 +56,7 @@ Content from the domain:
 
 Available categories: {categories_str}
 
-Please classify this domain into ONE of the provided categories. Consider:
+{_instructions(custom_instructions)}Please classify this domain into ONE of the provided categories. Consider:
 1. The domain name itself
 2. The actual content and topics discussed
 3. The primary purpose and audience of the website
@@ -65,6 +84,7 @@ def get_multimodal_prompt(
     categories: list[str] | None = None,
     has_screenshot: bool = False,
     max_content_length: int = 6000,
+    custom_instructions: str | None = None,
 ) -> str:
     """Generate classification prompt for multimodal analysis (text + image).
 
@@ -74,6 +94,7 @@ def get_multimodal_prompt(
         categories: List of available categories
         has_screenshot: Whether a screenshot image is provided
         max_content_length: Maximum length of content to include
+        custom_instructions: The caller's guidance on how to choose
 
     Returns:
         Formatted prompt string
@@ -110,9 +131,8 @@ Available categories: {categories_str}"""
 
         prompt += f"\n\nText content from the domain:\n{content}"
 
-    prompt += """
-
-Please classify this domain into ONE of the provided categories. Consider:
+    prompt += f"\n\n{_instructions(custom_instructions)}"
+    prompt += """Please classify this domain into ONE of the provided categories. Consider:
 1. The domain name itself
 2. The visual design and layout (if screenshot provided)
 3. The actual text content (if provided)
@@ -133,46 +153,6 @@ Example response:
 Your response:"""
 
     return prompt
-
-
-def get_custom_prompt(
-    domain: str,
-    content: str | None = None,
-    categories: list[str] | None = None,
-    custom_instructions: str | None = None,
-    has_screenshot: bool = False,
-) -> str:
-    """Generate a custom classification prompt.
-
-    Args:
-        domain: Domain name to classify
-        content: Extracted text content (optional)
-        categories: List of available categories
-        custom_instructions: Custom classification instructions
-        has_screenshot: Whether a screenshot image is provided
-
-    Returns:
-        Formatted prompt string
-    """
-    base_prompt = get_multimodal_prompt(
-        domain=domain,
-        content=content,
-        categories=categories,
-        has_screenshot=has_screenshot,
-    )
-
-    if custom_instructions:
-        # Insert custom instructions before the final response format
-        parts = base_prompt.split("Please classify this domain")
-        if len(parts) == 2:
-            base_prompt = (
-                parts[0]
-                + f"\nAdditional instructions: {custom_instructions}\n\n"
-                + "Please classify this domain"
-                + parts[1]
-            )
-
-    return base_prompt
 
 
 def get_batch_prompt(

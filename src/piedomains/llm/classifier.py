@@ -143,11 +143,13 @@ class LLMClassifier:
 
         Returns:
             dict: ``domain``, ``category``, ``confidence``, ``reasoning``, ``error`` and
-            ``error_code``. A request that fails, or a reply that cannot be read, has no
-            category and is an ``llm_error``.
+            ``error_code``. A request that fails, or a reply that names no configured
+            category, has no category and is an ``llm_error``.
         """
         try:
-            parsed = parse_llm_response(self._complete(content))
+            parsed = parse_llm_response(
+                self._complete(content), self.config.categories or _DEFAULT_CATEGORIES
+            )
         except Exception as e:
             logger.error(f"LLM classification failed for {domain}: {e}")
             self.usage_stats["errors"] += 1
@@ -264,13 +266,17 @@ class LLMClassifier:
         }
 
     def classify_text(
-        self, domains: list[str], content_dict: dict[str, str]
+        self,
+        domains: list[str],
+        content_dict: dict[str, str],
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using text content with LLM.
 
         Args:
             domains: List of domain names
             content_dict: Dict mapping domain to text content
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             list[dict]: One dict per domain with keys: domain, category,
@@ -288,7 +294,10 @@ class LLMClassifier:
                 )
                 continue
             prompt = get_classification_prompt(
-                domain, text, self.config.categories or _DEFAULT_CATEGORIES
+                domain,
+                text,
+                self.config.categories or _DEFAULT_CATEGORIES,
+                custom_instructions=custom_instructions,
             )
             results.append(self._answer(domain, prompt))
         return results
@@ -298,6 +307,7 @@ class LLMClassifier:
         domains: list[str],
         content_dict: dict[str, str],
         screenshot_dict: dict[str, str],
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using screenshots, with text content where there is any.
 
@@ -305,6 +315,7 @@ class LLMClassifier:
             domains: List of domain names
             content_dict: Dict mapping domain to text content
             screenshot_dict: Dict mapping domain to screenshot path
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             list[dict]: One dict per domain, as from ``classify_text``. Without a
@@ -331,6 +342,7 @@ class LLMClassifier:
                 text,
                 self.config.categories or _DEFAULT_CATEGORIES,
                 has_screenshot=image is not None,
+                custom_instructions=custom_instructions,
             )
             parts = [
                 {"type": "text", "text": prompt},
@@ -346,6 +358,7 @@ class LLMClassifier:
         image_path: str | None,
         mode: str,
         cache_dir: str,
+        custom_instructions: str | None,
     ) -> dict:
         """Classify one page from its saved files.
 
@@ -355,6 +368,7 @@ class LLMClassifier:
             image_path: Its screenshot, absolute or relative to ``cache_dir``.
             mode: "text", "image", or "multimodal".
             cache_dir: Directory relative paths are under.
+            custom_instructions: Guidance added to the prompt on how to choose
 
         Returns:
             dict: The result-row fields the model's answer decides.
@@ -384,11 +398,13 @@ class LLMClassifier:
             text = TextProcessor.process_html_to_text(html)
 
         if mode == "text":
-            (answer,) = self.classify_text([domain], {domain: text})
+            (answer,) = self.classify_text(
+                [domain], {domain: text}, custom_instructions
+            )
         else:
             shot = str(Path(cache_dir) / str(image_path))
             (answer,) = self.classify_multimodal(
-                [domain], {domain: text}, {domain: shot}
+                [domain], {domain: text}, {domain: shot}, custom_instructions
             )
         return {
             "category": answer["category"],
@@ -404,6 +420,7 @@ class LLMClassifier:
         output_file: str | None = None,
         mode: str = "text",
         cache_dir: str = "cache",
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using files from collected data paths.
 
@@ -413,6 +430,7 @@ class LLMClassifier:
             mode: Classification mode - "text", "image", or "multimodal"
             cache_dir: Directory the ``text_path``/``image_path`` entries are
                 relative to
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -457,7 +475,14 @@ class LLMClassifier:
 
             try:
                 result.update(
-                    self._classify_files(domain, text_path, image_path, mode, cache_dir)
+                    self._classify_files(
+                        domain,
+                        text_path,
+                        image_path,
+                        mode,
+                        cache_dir,
+                        custom_instructions,
+                    )
                 )
                 result["categories"] = _one_category(result)
             except Exception as e:
@@ -491,7 +516,11 @@ class LLMClassifier:
         return results
 
     def classify_from_data(
-        self, collection_data: dict, output_file: str | None = None, mode: str = "text"
+        self,
+        collection_data: dict,
+        output_file: str | None = None,
+        mode: str = "text",
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using collection metadata from DataCollector.
 
@@ -499,6 +528,7 @@ class LLMClassifier:
             collection_data: Collection metadata dict from DataCollector.collect()
             output_file: Optional path to save JSON results
             mode: Classification mode - "text", "image", or "multimodal"
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -546,4 +576,6 @@ class LLMClassifier:
         # Extract cache_dir from collection config for path resolution
         cache_dir = collection_data.get("config", {}).get("cache_dir", "cache")
 
-        return self.classify_from_paths(valid_domains, output_file, mode, cache_dir)
+        return self.classify_from_paths(
+            valid_domains, output_file, mode, cache_dir, custom_instructions
+        )
