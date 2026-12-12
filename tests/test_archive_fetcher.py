@@ -166,8 +166,9 @@ class TestCacheKeySeparation(unittest.TestCase):
 class TestScreenshotReporting(unittest.TestCase):
     """A failed screenshot must not be advertised as a usable path."""
 
-    def _collect(self, screenshot_path):
+    def _collect(self, captured):
         import tempfile
+        from pathlib import Path
         from unittest.mock import MagicMock
 
         from piedomains.collection import DataCollector
@@ -175,27 +176,33 @@ class TestScreenshotReporting(unittest.TestCase):
 
         collector = DataCollector(cache_dir=tempfile.mkdtemp(), archive_date="20100101")
         collector.fetcher = MagicMock()
-        collector.fetcher.fetch_both.return_value = FetchResult(
-            url="https://cnn.com",
-            success=True,
-            html="<html><body>news</body></html>",
-            text="news",
-            screenshot_path=screenshot_path,
-            snapshot_timestamp="20100101041727",
-        )
+
+        def fetch(url, shot):
+            if captured:
+                Path(shot).write_bytes(b"png")
+            return FetchResult(
+                url=url,
+                success=True,
+                html="<html><body>news</body></html>",
+                text="news",
+                screenshot_path=shot if captured else "",
+                snapshot_timestamp="20100101041727",
+            )
+
+        collector.fetcher.fetch_both.side_effect = fetch
         return collector._collect_single_domain("cnn.com", use_cache=False)
 
     def test_captured_screenshot_is_reported(self):
-        row = self._collect("/tmp/whatever/cnn.com@20100101.png")
+        row = self._collect(captured=True)
         self.assertIsNotNone(row["image_path"])
 
     def test_failed_screenshot_reports_none_not_a_dead_path(self):
-        row = self._collect("")
+        row = self._collect(captured=False)
         self.assertTrue(row["fetch_success"])
         self.assertIsNone(row["image_path"])
 
     def test_snapshot_timestamp_is_surfaced_in_collection(self):
-        row = self._collect("/tmp/whatever/cnn.com@20100101.png")
+        row = self._collect(captured=True)
         self.assertEqual(row["snapshot_timestamp"], "20100101041727")
 
 

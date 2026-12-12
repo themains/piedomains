@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+from .urls import without_userinfo
+
 
 def _read_domains(args: argparse.Namespace) -> list[str]:
     """Collect domains from positional arguments or an input file.
@@ -147,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     for reason, count in report["by_reason"].items():
         sys.stderr.write(f"  {reason}: {count}\n")
     if report["missing"]:
-        preview = ", ".join(report["missing"][:10])
+        preview = ", ".join(without_userinfo(m) for m in report["missing"][:10])
         more = (
             "" if len(report["missing"]) <= 10 else f" (+{len(report['missing']) - 10})"
         )

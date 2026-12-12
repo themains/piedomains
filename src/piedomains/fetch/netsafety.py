@@ -26,8 +26,9 @@ into ``127.0.0.1`` and the address check catches it. A parse-only guard is bypas
 may prefer a different record than the one we looked at, so "the first address was global"
 proves nothing about the connection that actually happens.
 
-The page URL and every request the page itself makes (images, scripts, frames) are
-checked; the second through the browser's route handler.
+On a live page, the page URL and the http(s) requests the page itself makes (images,
+scripts, frames) are checked, the second through the browser's route handler. Rendering
+an archived page for its screenshot is not: it loads from archive.org.
 
 What this does **not** protect against, and each of these is real:
 
@@ -41,7 +42,8 @@ What this does **not** protect against, and each of these is real:
 3. **Split-horizon or round-robin DNS**, even with no attacker involved.
 4. **Public hosts that proxy to internal resources.** An address says nothing about an open
    proxy at a global one.
-5. **Service-worker requests**, which ``page.route`` does not intercept.
+5. **Service-worker and WebSocket connections, and popups**, which ``page.route`` does
+   not intercept. Service workers are blocked; the other two are not.
 
 **The control that does cover all of these already exists, and you should use it.** Set
 ``proxy_server`` (or ``PIEDOMAINS_PROXY_SERVER``) to an egress proxy such as Stripe's
@@ -195,15 +197,18 @@ class AddressGuard:
         return verdict
 
 
-async def check_url(url: str, *, guard: AddressGuard) -> str | None:
+async def check_url(
+    url: str, *, guard: AddressGuard, allow_ip: bool = False
+) -> str | None:
     """Full entry-point check for a URL we are about to fetch.
 
-    Stricter than :meth:`AddressGuard.allows_url`: a bare IP literal is refused outright,
-    because a domain classifier has nothing to say about one.
+    A bare IP literal is refused outright, because a domain classifier has nothing to say
+    about one, unless ``allow_ip``; a private one is refused either way.
 
     Args:
         url: The URL to check.
         guard: The guard holding the exemptions and the verdict cache.
+        allow_ip: Accept a globally routable IP literal, as for a page's own images.
 
     Returns:
         str | None: ``None`` when safe, otherwise an :class:`ErrorCode` value.
@@ -217,13 +222,15 @@ async def check_url(url: str, *, guard: AddressGuard) -> str | None:
         return ErrorCode.INVALID_DOMAIN.value
     if host in guard.allow_hosts:
         return None
-    if host.endswith(HOST_DENY_SUFFIXES) or "." not in host:
-        return ErrorCode.INVALID_DOMAIN.value
     try:
         ipaddress.ip_address(host)
     except ValueError:
         pass
     else:
+        if allow_ip:
+            return await guard.check_host(host)
+        return ErrorCode.INVALID_DOMAIN.value
+    if host.endswith(HOST_DENY_SUFFIXES) or "." not in host:
         return ErrorCode.INVALID_DOMAIN.value
 
     return await guard.check_host(host)

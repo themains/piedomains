@@ -2,6 +2,9 @@
 or parse an oversized archived page."""
 
 import asyncio
+import contextlib
+import io
+import json
 import logging
 import threading
 import unittest
@@ -11,7 +14,7 @@ from unittest.mock import patch
 
 from piedomains.config import configure, get_config
 from piedomains.fetch import ArchiveFetcher, FetchResult, PlaywrightFetcher
-from piedomains.logs import _RedactFilter
+from piedomains.logs import bind_context, configure_logging, redact
 from piedomains.outcomes import ErrorCode
 
 from .conftest import skip_if_no_browser
@@ -109,33 +112,52 @@ class TestWhatIsNotSentToArchiveOrg(unittest.TestCase):
 
 
 class TestCredentialsAreRedactedInLogs(unittest.TestCase):
+    def _lines(self, log, style="default"):
+        """What configure_logging's own console handler writes."""
+        self.addCleanup(configure_logging, force_reconfigure=True)
+        self.addCleanup(bind_context, owner=None)
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            configure_logging(console_format=style, force_reconfigure=True)
+            log(logging.getLogger("piedomains"))
+        return stream.getvalue()
+
     def test_user_and_password_are_replaced(self):
-        record = logging.LogRecord(
-            "piedomains",
-            logging.WARNING,
-            __file__,
-            1,
-            "fetch failed for %s",
-            ("https://user:hunter2@shop.example/x",),
-            None,
+        out = self._lines(
+            lambda log: log.warning("failed: %s", "https://user:hunter2@shop.example/x")
         )
-        _RedactFilter().filter(record)
-        self.assertEqual(
-            record.getMessage(), "fetch failed for https://***@shop.example/x"
-        )
+        self.assertIn("failed: https://***@shop.example/x", out)
+
+    def test_every_part_of_a_line_is_covered(self):
+        url = "https://user:hunter2@shop.example/x"
+
+        def log(logger):
+            bind_context(owner=url)
+            try:
+                raise RuntimeError(url)
+            except RuntimeError:
+                logger.exception("failed", extra={"domain": url})
+            logger.warning("failed: user:hunter2@shop.example")
+            logger.warning("failed: https://user:hunt@hunter2@shop.example/")
+
+        for style in ("json", "default"):
+            with self.subTest(style=style):
+                out = self._lines(log, style)
+                self.assertNotIn("hunter2", out)
+                self.assertIn("***@shop.example", out)
+                if style == "json":
+                    (first, *_) = [json.loads(line) for line in out.splitlines()]
+                    self.assertEqual(first["domain"], "https://***@shop.example/x")
 
     def test_a_plain_url_is_untouched(self):
-        record = logging.LogRecord(
-            "piedomains",
-            logging.INFO,
-            __file__,
-            1,
+        for text in (
             "see https://shop.example/a@b",
-            (),
-            None,
-        )
-        _RedactFilter().filter(record)
-        self.assertEqual(record.getMessage(), "see https://shop.example/a@b")
+            "no file html/paper.example@20100101.html",
+            "fetched https://shop.example/?mail=a@b.example at 10:30",
+            "ask reader@shop.example",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text), text)
 
 
 class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):

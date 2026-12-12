@@ -6,6 +6,7 @@ raises instead of silently falling back to a default, and every default lives he
 rather than at each call site.
 """
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator
@@ -39,7 +40,10 @@ class Config(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="PIEDOMAINS_", extra="forbid", validate_assignment=True
+        env_prefix="PIEDOMAINS_",
+        extra="forbid",
+        validate_assignment=True,
+        allow_inf_nan=False,
     )
 
     # Network timeouts, seconds.
@@ -223,6 +227,45 @@ class Config(BaseSettings):
     # A page larger than this is refused (content_too_large).
     max_page_bytes: Annotated[int, Field(gt=0)] = 5 * 1024 * 1024
 
+    @field_validator("playwright_viewport")
+    @classmethod
+    def _check_viewport(cls, value: dict[str, int]) -> dict[str, int]:
+        """Require exactly a positive width and height, which is what Chromium takes.
+
+        Args:
+            value: The viewport.
+
+        Returns:
+            dict[str, int]: The viewport, unchanged.
+
+        Raises:
+            ValueError: If a side is missing, unknown or below 1.
+        """
+        if set(value) != {"width", "height"} or min(value.values()) < 1:
+            raise ValueError("must be {'width': W, 'height': H}, both at least 1")
+        return value
+
+    @field_validator("suspicious_url_patterns")
+    @classmethod
+    def _check_patterns(cls, value: list[str]) -> list[str]:
+        """Refuse a pattern that does not compile, rather than fail on the first URL.
+
+        Args:
+            value: Regular expressions.
+
+        Returns:
+            list[str]: The patterns, unchanged.
+
+        Raises:
+            ValueError: If one is not a valid regular expression.
+        """
+        for pattern in value:
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                raise ValueError(f"{pattern!r} is not a valid pattern: {e}") from e
+        return value
+
     @field_validator("allow_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value: Any) -> Any:
@@ -265,7 +308,7 @@ def set_config(config: Config) -> None:
 
 
 def configure(**settings: Any) -> None:
-    """Change settings in effect, by name.
+    """Change settings in effect, by name: all of them, or none if one is invalid.
 
     Args:
         **settings: Setting names and their new values.
@@ -277,5 +320,9 @@ def configure(**settings: Any) -> None:
     unknown = sorted(set(settings) - set(Config.model_fields))
     if unknown:
         raise ValueError(f"not a piedomains setting: {', '.join(unknown)}")
+    # Validated on a copy first, so a bad value leaves the settings as they were.
+    trial = config.model_copy()
     for name, value in settings.items():
-        setattr(config, name, value)
+        setattr(trial, name, value)
+    for name in settings:
+        setattr(config, name, getattr(trial, name))

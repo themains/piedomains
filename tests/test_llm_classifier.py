@@ -334,6 +334,8 @@ class TestClassifyFromPaths(unittest.TestCase):
                 "category": "news",
                 "confidence": 0.9,
                 "reasoning": "looks like news",
+                "error": None,
+                "error_code": None,
             }
         ]
         with patch.object(LLMClassifier, "classify_text", return_value=payload):
