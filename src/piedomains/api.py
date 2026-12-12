@@ -266,6 +266,7 @@ class DomainClassifier:
         domains: list[str],
         archive_date: str | datetime | None = None,
         use_cache: bool = True,
+        *,
         use_screenshots: bool = False,
     ) -> dict:
         """Classify domains from their page text.

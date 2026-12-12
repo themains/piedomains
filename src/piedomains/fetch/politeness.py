@@ -107,6 +107,7 @@ class RobotsCache:
         """
         import aiohttp
 
+        answered = False
         try:
             timeout = aiohttp.ClientTimeout(total=self.timeout)
             headers = {"User-Agent": self.user_agent}
@@ -122,6 +123,7 @@ class RobotsCache:
                     proxy=self.proxy or None,
                 ) as response,
             ):
+                answered = True
                 if response.status >= 500:
                     return None, False
                 if response.status >= 400:
@@ -137,6 +139,11 @@ class RobotsCache:
                         return None, False
                 return body.decode("utf-8", errors="replace"), True
         except Exception as exc:
+            # The host has rules and the transfer broke off: what is missing may forbid
+            # the page.
+            if answered:
+                logger.debug("robots.txt cut short for %s: %s", origin, exc)
+                return None, False
             # Fail *open* when the host itself is unreachable, and let the real fetch
             # report the accurate reason. Failing closed here would label an
             # unresolvable domain `robots_blocked`, which says the host refused us when

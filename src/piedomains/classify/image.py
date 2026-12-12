@@ -24,7 +24,10 @@ from typing import Any
 
 from ..config import get_config
 from ..extract.screenshot import resize_for_model
+from ..inputs import archive_date as valid_archive_date
+from ..inputs import input_list
 from ..logs import get_logger
+from ..urls import domain_of
 from .checkpoints import (
     ModelLoadError,
     read_labels,
@@ -69,7 +72,7 @@ class ImageClassifier:
             archive_date: Date for archive.org snapshots.
         """
         self.cache_dir = Path(cache_dir or "cache")
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
         self._model: Any = None
         self._processor: Any = None
         self._device: str = "cpu"
@@ -238,6 +241,7 @@ class ImageClassifier:
         Returns:
             list[dict]: One result row per domain.
         """
+        domains = input_list(domains)
         self.load_models()
         rows = []
         from ..collection import cache_stem
@@ -247,7 +251,8 @@ class ImageClassifier:
             # it. Named as the collector names it, archive date included.
             path = Path("images") / f"{cache_stem(domain, self.archive_date)}.png"
             exists = (self.cache_dir / path).exists()
-            rows.append(self._classify_one(domain, path if exists else None))
+            row = self._classify_one(domain_of(domain), path if exists else None)
+            rows.append({**row, "url": domain})
         return rows
 
     def classify_from_paths(

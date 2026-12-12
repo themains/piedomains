@@ -49,7 +49,7 @@ _context: dict[str, object] = {}
 # required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
 # match. Quotes do not end a match: they are allowed in a password.
 _USERINFO = re.compile(
-    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]*@"""
+    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://|(?<![^\s"'(\[=])//)[^/?#\s]*@"""
     r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s]*@"""
 )
 
@@ -82,6 +82,34 @@ def _redact_value(value: object) -> object:
     if value is None or isinstance(value, bool | int | float):
         return value
     return redact(str(value))
+
+
+class _RedactFilter(logging.Filter):
+    """Redact a record before any handler sees it, the caller's own included.
+
+    Attached to the loggers. The formatters redact again, which adds tracebacks.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """Redact the message and every ``extra=`` field.
+
+        Args:
+            record: The record being emitted.
+
+        Returns:
+            bool: Always True; the record is never dropped.
+        """
+        message = record.getMessage()
+        redacted = redact(message)
+        if redacted != message:
+            record.msg, record.args = redacted, ()
+        for key, value in record.__dict__.items():
+            if key not in _STANDARD_RECORD_FIELDS:
+                setattr(record, key, _redact_value(value))
+        return True
+
+
+_redact_filter = _RedactFilter()
 
 
 class _TextFormatter(logging.Formatter):
@@ -192,8 +220,11 @@ def get_logger(name: str | None = None) -> logging.Logger:
     if not _configured:
         configure_logging()
 
-    logger_name = name or "piedomains"
-    return logging.getLogger(logger_name)
+    logger = logging.getLogger(name or "piedomains")
+    # On each logger: a parent's filters do not see its children's records. Adding the
+    # same filter again does nothing.
+    logger.addFilter(_redact_filter)
+    return logger
 
 
 def configure_logging(

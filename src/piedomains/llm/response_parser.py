@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from ..logs import get_logger
+
+logger = get_logger(__name__)
 
 
 def _configured(category: str, allowed: list[str]) -> str | None:

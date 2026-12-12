@@ -29,7 +29,7 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 _ASCII_HOST = re.compile(r"(?=.{1,254}$)[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*\.?")
 _SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*")
 # A user name and password: everything up to the last `@` before the path.
-_USERINFO = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*://)?[^/?#]*@")
+_USERINFO = re.compile(r"^((?:[a-zA-Z][a-zA-Z0-9+.-]*:(?=/))?/*)[^/?#]*@")
 
 
 class _Parts(NamedTuple):
@@ -87,6 +87,9 @@ def _split(text: str) -> _Parts | None:
         host = host_key(parts.hostname)
         port = parts.port
     except ValueError:
+        return None
+    # Unencoded, a space in a password also hides it from log redaction.
+    if any(c.isspace() for c in parts.netloc):
         return None
     return _Parts(
         scheme=scheme,

@@ -29,7 +29,7 @@ def get_fetcher(
     Returns:
         BaseFetcher: Appropriate fetcher instance
     """
-    if archive_date:
+    if archive_date is not None:
         return ArchiveFetcher(archive_date, max_parallel)
     else:
         return PlaywrightFetcher(max_parallel)
