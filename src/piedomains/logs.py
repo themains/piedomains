@@ -45,7 +45,7 @@ _STANDARD_RECORD_FIELDS = frozenset(
 _context: dict[str, object] = {}
 
 
-# `https://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
+# `scheme://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
 # required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
 # match. Quotes do not end a match: they are allowed in a password.
 _USERINFO = re.compile(
@@ -61,7 +61,7 @@ def redact(text: str) -> str:
         text: A log line, or anything else about to be shown.
 
     Returns:
-        str: The text, with ``https://user:pw@host`` as ``https://***@host``.
+        str: The text, with ``scheme://user:pw@host`` as ``scheme://***@host``.
     """
     return _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
 
