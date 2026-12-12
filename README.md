@@ -54,7 +54,8 @@ Live pages render in headless Chromium, so install the browser once:
 playwright install chromium
 ```
 
-Archived pages are fetched over plain HTTP and need no browser.
+The text of archived pages comes over plain HTTP. Only their screenshots need the
+browser; without it, text classification of archived pages still works.
 
 ## What you get back
 
@@ -177,7 +178,7 @@ print(run["report"])
 Retry only what is worth retrying:
 
 ```python
-retry = [r["domain"] for r in run["results"] if r.get("retryable")]
+retry = [r["url"] for r in run["results"] if r.get("retryable")]
 ```
 
 `error_code` is a closed set of 22 values, safe to group on: `invalid_domain`,
@@ -283,7 +284,8 @@ configure(crawl_delay=2.0, archive_fallback=False)
 PIEDOMAINS_CRAWL_DELAY=2 PIEDOMAINS_ARCHIVE_FALLBACK=false classify_domains --file domains.txt
 ```
 
-A misspelled name or an invalid value raises an error rather than being ignored.
+An invalid value raises an error, as does a misspelled name in `configure()`. A
+misspelled environment variable is ignored.
 
 ## Historical analysis
 
@@ -334,8 +336,8 @@ run = classifier.classify_by_text(["news.google.com"])
 Screenshots are opt-in and weaker. The image checkpoint reports 0.501 accuracy
 on its own held-out split against the text checkpoint's 0.818, and lower still
 on pages captured from the web as it looks today. Four ways of combining the two
-were measured and all four came out worse than text alone, so the ensemble was
-built and not shipped. Reach for screenshots when there is no text to read,
+were measured and none was clearly better than text alone, so text is the default
+and the ensemble runs only if you ask for it. Reach for screenshots when there is no text to read,
 which is the case they exist for.
 
 ```python

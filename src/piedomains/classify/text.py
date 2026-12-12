@@ -8,8 +8,11 @@ from typing import Any
 
 from ..config import get_config
 from ..fetch.blocking import is_thin
+from ..inputs import archive_date as valid_archive_date
+from ..inputs import input_list
 from ..logs import get_logger
 from ..outcomes import ErrorCode, Stage
+from ..urls import domain_of
 from .checkpoints import (
     ModelLoadError,
     eager_config,
@@ -71,7 +74,7 @@ class TextClassifier:
             archive_date: Date for archive.org snapshots
         """
         self.cache_dir = Path(cache_dir or "cache")
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
         self._model: Any = None
         self._tokenizer: Any = None
         self._device: str = "cpu"
@@ -145,6 +148,7 @@ class TextClassifier:
             >>> print(results[0]["category"])
             news
         """
+        domains = input_list(domains)
         self.load_models()
 
         results = []
@@ -185,7 +189,7 @@ class TextClassifier:
 
         result = {
             "url": domain,
-            "domain": domain,
+            "domain": domain_of(domain),
             "text_path": f"html/{stem}.html",
             "image_path": f"images/{stem}.png",
             "date_time_collected": None,  # Would need to read from metadata if needed
@@ -210,7 +214,7 @@ class TextClassifier:
             from ..extract.text import TextProcessor
 
             processed_text = TextProcessor.process_html_to_text(html_content)
-            self._score_or_refuse(result, domain, processed_text)
+            self._score_or_refuse(result, result["domain"], processed_text)
 
         except FileNotFoundError:
             result["error"] = f"HTML file not found: {html_path}"

@@ -258,3 +258,13 @@ def _no_real_provider_keys(monkeypatch):
     """
     for name in [n for n in os.environ if n.endswith(("_API_KEY", "_API_TOKEN"))]:
         monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def _settings_do_not_leak():
+    """Put back the settings a test changed, so no later test runs under them."""
+    from piedomains.config import get_config, set_config
+
+    before = get_config().model_copy(deep=True)
+    yield
+    set_config(before)

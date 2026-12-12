@@ -230,7 +230,13 @@ class PlaywrightFetcher(BaseFetcher):
                 response = await page.goto(
                     url, wait_until="domcontentloaded", timeout=timeout
                 )
-            refused = response and response_refusal(response.headers, self.config)
+            # An error status is judged below whatever its content type: a JSON 503 is
+            # the server failing, which the archive can answer, not a file.
+            refused = (
+                response
+                and response.status < 400
+                and response_refusal(response.headers, self.config)
+            )
             if refused:
                 code, result.error = refused
                 result.error_code = code.value
@@ -587,8 +593,11 @@ class PlaywrightFetcher(BaseFetcher):
                 # One shared iterator: next() runs between awaits, so no two
                 # workers take the same URL.
                 for i, (_, url, screenshot_path) in pending:
-                    page = await context.new_page()
+                    # Nothing one page does, opening and closing included, may end the
+                    # worker: the rest of the batch would be lost with it.
+                    page = None
                     try:
+                        page = await context.new_page()
                         await self._configure_page(page)
                         fetched[i] = await self._extract_from_page(
                             page, url, screenshot_path
@@ -597,16 +606,18 @@ class PlaywrightFetcher(BaseFetcher):
                         logger.error(f"Task failed for {url}: {exc}")
                         fetched[i] = FetchResult(url=url, success=False, error=str(exc))
                     finally:
-                        await page.close()
+                        if page is not None:
+                            with contextlib.suppress(Exception):
+                                await page.close()
 
             logger.info(f"Fetching {len(to_fetch)} URLs on {len(contexts)} workers")
             await asyncio.gather(*(work(c) for c in contexts))
 
             # Cleanup
             logger.debug("Cleaning up browser contexts")
-            for context in contexts:
-                await context.close()
-            await browser.close()
+            for closable in (*contexts, browser):
+                with contextlib.suppress(Exception):
+                    await closable.close()
 
         failed = [
             (index, result, shot)

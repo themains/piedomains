@@ -63,16 +63,16 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import logging
 import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from ..logs import get_logger
 from ..outcomes import ErrorCode
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = ["AddressGuard", "check_url", "is_global_address"]
 

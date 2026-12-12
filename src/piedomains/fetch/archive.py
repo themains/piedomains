@@ -172,7 +172,22 @@ class ArchiveFetcher(BaseFetcher):
             )
         if not records:
             return None
-        return min(records, key=lambda r: abs(r.timestamp - self.target))
+        # Nearest day first: measured from midnight alone, 23:00 the day before beats
+        # noon on the day asked for.
+        return min(
+            records, key=lambda r: (self._days_away(r), abs(r.timestamp - self.target))
+        )
+
+    def _days_away(self, record: CdxRecord) -> int:
+        """Calendar days between a capture and the target date.
+
+        Args:
+            record: The capture.
+
+        Returns:
+            int: 0 for any time on the target day.
+        """
+        return abs((record.timestamp.date() - self.target.date()).days)
 
     def _fetch_html(self, url: str) -> tuple[CdxRecord | None, str, str]:
         """Retrieve the raw archived HTML for a URL.
@@ -190,10 +205,7 @@ class ArchiveFetcher(BaseFetcher):
 
         # Refuse a capture too far from the target rather than passing a page
         # from years ago off as the current site.
-        if (
-            self.max_age is not None
-            and abs(record.timestamp - self.target) > self.max_age
-        ):
+        if self.max_age is not None and self._days_away(record) > self.max_age.days:
             stamp = record.timestamp.strftime("%Y-%m-%d")
             return (
                 None,

@@ -53,9 +53,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   viewport without a positive width and height, a pattern that does not compile and an
   infinite timeout are refused. `network_quiet_ms=0` skips the wait for a quiet network;
   it waited without limit.
+- A host name may start with an underscore (`_svc.example`), and each archive date of
+  such a page has its own cache entry.
+- A JSON or file response with an error status is judged by the status (`http_error` or
+  `bot_blocked`) and tried on archive.org; it was `content_type_rejected`.
+- The capture used for an archive date is the nearest by calendar day, then by time. A
+  capture from late the day before could win over one from the day itself.
+- `TextClassifier.classify` and `ImageClassifier.classify` refuse a bare string and a
+  malformed `archive_date`, and report a URL's host as its `domain`. The text model was
+  given the whole URL where it was trained on the host name.
+- An `allow_hosts` entry that is not a host name is refused. One made every page
+  `private_address`.
 - A cache entry is used only if its record is complete and both its files are from the
   fetch on record. Two refreshes of one page at once could leave one's text with the
-  other's screenshot.
+  other's screenshot. Saving takes a lock file, `.lock`, in the cache directory.
 - The README gives the right Python floor (3.13) and all 22 error codes.
 - The http and https requests a live page makes itself (images, scripts, frames) go
   through the address check too. Only the page URL was checked, so a public page could
@@ -168,10 +179,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A model's version is a setting: `text_revision` and `image_revision` take a Hugging
   Face commit, tag or branch (`"main"` for the newest). Empty, the default, is the commit
   this release was tested with. They replace the `latest` argument, which loaded that
-  commit either way and is gone from every method. `classify()` had it before
-  `use_screenshots`, so pass that one by name.
-- New direct dependencies: `idna>=3.10` and `pydantic-settings>=2.14.1`. Both were
-  already installed by others.
+  commit either way and is gone from every method. `use_screenshots`,
+  which came after it in `classify()`, must now be passed by name.
+  `resolve_text_model` and `resolve_image_model` return the source and its revision.
+- New direct dependencies: `filelock>=3.20`, `idna>=3.10` and
+  `pydantic-settings>=2.14.1`. All were already installed by others.
 - Modules are grouped by pipeline stage, so imports change.
   `piedomains.fetchers` is now `piedomains.fetch`, split into `base`, `live` and
   `archive`, with `commoncrawl`, `netsafety`, `politeness`, `blocking` and

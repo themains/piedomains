@@ -72,6 +72,7 @@ dependencies = [
     "warcio>=1.8.2",
     "idna>=3.10",
     "pydantic-settings>=2.14.1",
+    "filelock>=3.20",
 ]
 version = "0.16.0"
 

@@ -30,14 +30,15 @@ in ``__init__`` -- a ``Lock`` bound to a dead loop raises when awaited from a ne
 from __future__ import annotations
 
 import asyncio
-import logging
 import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-logger = logging.getLogger(__name__)
+from ..logs import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = ["HostThrottle", "RobotsCache", "user_agent_token"]
 
@@ -107,6 +108,7 @@ class RobotsCache:
         """
         import aiohttp
 
+        answered = False
         try:
             timeout = aiohttp.ClientTimeout(total=self.timeout)
             headers = {"User-Agent": self.user_agent}
@@ -122,6 +124,7 @@ class RobotsCache:
                     proxy=self.proxy or None,
                 ) as response,
             ):
+                answered = True
                 if response.status >= 500:
                     return None, False
                 if response.status >= 400:
@@ -137,6 +140,11 @@ class RobotsCache:
                         return None, False
                 return body.decode("utf-8", errors="replace"), True
         except Exception as exc:
+            # The host has rules and the transfer broke off: what is missing may forbid
+            # the page.
+            if answered:
+                logger.debug("robots.txt cut short for %s: %s", origin, exc)
+                return None, False
             # Fail *open* when the host itself is unreachable, and let the real fetch
             # report the accurate reason. Failing closed here would label an
             # unresolvable domain `robots_blocked`, which says the host refused us when
@@ -155,7 +163,8 @@ class RobotsCache:
             tuple[Any, bool]: The parsed rules and whether the origin answered.
         """
         parts = urlsplit(url)
-        origin = f"{parts.scheme}://{parts.netloc}"
+        # Without any user name or password: robots.txt is public, and this is logged.
+        origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
 
         hit = self._cache.get(origin)
         if hit is not None and (time.monotonic() - hit.fetched_at) < self.ttl:

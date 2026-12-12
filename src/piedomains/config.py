@@ -12,6 +12,8 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from .urls import host_key
+
 
 def _default_user_agent() -> str:
     """Build the identifying user-agent.
@@ -283,6 +285,21 @@ class Config(BaseSettings):
         """
         if isinstance(value, str):
             return [h.strip() for h in value.split(",") if h.strip()]
+        return value
+
+    @field_validator("allow_hosts")
+    @classmethod
+    def _valid_hosts(cls, value: list[str]) -> list[str]:
+        """Refuse a name that is no host, which would fail every page's address check.
+
+        Args:
+            value: Host names or IP addresses.
+
+        Returns:
+            list[str]: The hosts, unchanged. An invalid one raises ``ValueError``.
+        """
+        for host in value:
+            host_key(host)
         return value
 
 
