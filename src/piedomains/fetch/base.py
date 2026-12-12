@@ -1,9 +1,14 @@
 """What every fetcher shares: the result record, settings, safety checks and the archive fallback."""
 
 import asyncio
+import shlex
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
+
+from playwright.async_api import Browser, Playwright
+from playwright.async_api import Error as PlaywrightError
 
 from ..config import get_config
 from ..logs import get_logger
@@ -55,6 +60,10 @@ class FetchResult:
     archive_error_code: str = ""
 
 
+class BrowserMissingError(RuntimeError):
+    """Chromium, or a system library it needs, is not installed."""
+
+
 class BaseFetcher:
     """Base class for content fetchers with security validation."""
 
@@ -64,6 +73,44 @@ class BaseFetcher:
     def __init__(self):
         """Initialize fetcher with the current settings."""
         self.config = get_config()
+
+    async def _launch(self, playwright: Playwright) -> Browser:
+        """Start Chromium.
+
+        Each Playwright version runs only its own Chromium build, so upgrading
+        Playwright leaves the installed one unusable until the new one is fetched.
+
+        Args:
+            playwright: The running Playwright driver.
+
+        Returns:
+            Browser: The browser.
+
+        Raises:
+            BrowserMissingError: If Chromium or a system library is not installed. The
+                message is the command to run, with this interpreter: a ``playwright``
+                on the path can be another version and install the wrong build.
+            PlaywrightError: If Chromium fails to start for any other reason.
+        """
+        try:
+            # No automation-hiding flag: blocking.py states this project detects bot
+            # walls and falls back to archive.org rather than evading them.
+            return await playwright.chromium.launch(
+                headless=self.config.playwright_headless
+            )
+        except PlaywrightError as exc:
+            run = f"{shlex.quote(sys.executable)} -m playwright"
+            if "Executable doesn't exist" in exc.message:
+                raise BrowserMissingError(
+                    "The Chromium this version of Playwright needs is not installed. "
+                    f"Run: {run} install chromium"
+                ) from exc
+            if "Host system is missing dependencies" in exc.message:
+                raise BrowserMissingError(
+                    "System libraries Chromium needs are not installed. "
+                    f"Run: {run} install-deps chromium"
+                ) from exc
+            raise
 
     def _proxy_kwargs(self) -> dict:
         """Proxy settings for a browser context, if one is configured.

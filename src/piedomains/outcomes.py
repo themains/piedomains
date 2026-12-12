@@ -78,6 +78,9 @@ class ErrorCode(StrEnum):
     ROBOTS_BLOCKED = "robots_blocked"
     CONTENT_TYPE_REJECTED = "content_type_rejected"
     CONTENT_TOO_LARGE = "content_too_large"
+    #: Chromium, or a system library it needs, is not installed here. Nothing is wrong
+    #: with the page, and every live page in the run has it; the message says what to run.
+    BROWSER_MISSING = "browser_missing"
     NO_ARCHIVE_SNAPSHOT = "no_archive_snapshot"
     ARCHIVE_RATE_LIMITED = "archive_rate_limited"
     EMPTY_TEXT = "empty_text"

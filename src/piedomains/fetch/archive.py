@@ -245,9 +245,7 @@ class ArchiveFetcher(BaseFetcher):
         timeout = self.config.playwright_timeout
         try:
             async with async_playwright() as p:
-                browser = await p.chromium.launch(
-                    headless=self.config.playwright_headless
-                )
+                browser = await self._launch(p)
                 try:
                     context = await browser.new_context(
                         **self._context_kwargs(), **self._proxy_kwargs()
