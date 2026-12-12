@@ -30,14 +30,15 @@ in ``__init__`` -- a ``Lock`` bound to a dead loop raises when awaited from a ne
 from __future__ import annotations
 
 import asyncio
-import logging
 import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-logger = logging.getLogger(__name__)
+from ..logs import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = ["HostThrottle", "RobotsCache", "user_agent_token"]
 
@@ -162,7 +163,8 @@ class RobotsCache:
             tuple[Any, bool]: The parsed rules and whether the origin answered.
         """
         parts = urlsplit(url)
-        origin = f"{parts.scheme}://{parts.netloc}"
+        # Without any user name or password: robots.txt is public, and this is logged.
+        origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
 
         hit = self._cache.get(origin)
         if hit is not None and (time.monotonic() - hit.fetched_at) < self.ttl:

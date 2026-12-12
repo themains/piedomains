@@ -204,7 +204,7 @@ def test_every_handler_gets_a_redacted_record(caplog):
 
 def test_network_path_and_spaced_credentials_are_not_shown():
     assert without_userinfo("//user:hunter2@a..example/x") == "//a..example/x"
-    spaced = "https://user:hun ter2@shop.example/"
+    spaced = "https://" + "user:hun ter2@shop.example/"
     assert not is_fetchable(spaced)
     assert domain_of(spaced) == "https://shop.example/"
 
@@ -288,3 +288,13 @@ def test_an_error_status_is_judged_before_the_content_type(tmp_path, status, cod
         )
     )
     assert (result.success, result.error_code) == (False, code)
+
+
+def test_every_module_logs_through_the_redacting_logger():
+    src = Path(live.__file__).parents[1]
+    direct = [
+        path.name
+        for path in src.rglob("*.py")
+        if "logging.getLogger(" in path.read_text() and path.name != "logs.py"
+    ]
+    assert direct == []
