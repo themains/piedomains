@@ -71,6 +71,10 @@ class Config(BaseSettings):
     # A local model directory or Hub repo id; empty means the published model.
     text_model: str = ""
     image_model: str = ""
+    # Which version of it: a Hub commit, tag or branch ("main" is the newest). Empty
+    # means the commit this release was tested with, or the newest of another model.
+    text_revision: str = ""
+    image_revision: str = ""
     # Probability floor for the `categories` list. The label set is not mutually
     # exclusive -- `shopping` says what a site does and `automobile` says what it is
     # about, and a car dealership is both -- so the argmax alone throws away a true

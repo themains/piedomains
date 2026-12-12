@@ -25,6 +25,28 @@ __all__ = ["eager_config", "read_labels", "read_sidecar", "read_temperature"]
 logger = get_logger()
 
 
+def resolve_model(
+    model: str, revision: str, *, published: str, pinned: str
+) -> tuple[str, str | None]:
+    """Decide which checkpoint, and which revision of it, to load.
+
+    Args:
+        model: A local directory or Hub repo id; empty means the published model.
+        revision: A Hub commit, tag or branch (``main`` is the newest); empty means the
+            pinned commit for the published model and the newest for any other.
+        published: Repo id of the published model.
+        pinned: Commit the published model loads at, so results reproduce.
+
+    Returns:
+        tuple[str, str | None]: The source, and its revision (``None`` for the Hub's
+        default, and for a local directory, which has none).
+    """
+    source = model or published
+    if revision:
+        return source, revision
+    return source, pinned if source == published else None
+
+
 def read_sidecar(
     source: str, filename: str, *, revision: str | None = None
 ) -> dict | None:

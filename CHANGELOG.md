@@ -20,8 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setting (default 60 seconds, as before). Separate lookups now share one rate limit, so
   `archive_search_rate` and `archive_memento_rate` hold across pages.
   `archive_max_age_days=0` means same-day captures only; it used to mean no limit.
-- `latest=True` loads the newest published revision of a model. It loaded the pinned
-  revision either way.
 - `configure(text_model=...)` and `configure(image_model=...)` win over
   `PIEDOMAINS_TEXT_MODEL` and `PIEDOMAINS_IMAGE_MODEL`, which are read once, with the
   other settings.
@@ -32,13 +30,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   list of domains belongs (`TypeError`), and `batch_size` or `max_parallel` below 1, an
   `archive_date` not in `YYYYMMDD` form, or a collection with no `domains` list
   (`ValueError`).
+- An input that names no http or https page on a valid host (`https://a..example`,
+  `ftp://files.example/a`) is `invalid_domain` before anything is fetched. Such an input
+  used to be rewritten into a URL on some other host (`https://ftp//files.example/a`).
+- LLM image and multimodal answers are used. Every reply was discarded and reported as
+  the category `unknown`. A provider failure, or a reply that cannot be read, is
+  `llm_error` with no category; it was `unknown`, counted as classified. Image mode finds
+  screenshots by the collection's relative paths, and never asks on a domain name alone.
+- `configure(...)` applies every setting it is given or, if one is invalid, none. A
+  viewport without a positive width and height, a pattern that does not compile and an
+  infinite timeout are refused. `network_quiet_ms=0` skips the wait for a quiet network;
+  it waited without limit.
+- A cache entry is used only if its record is complete and both its files are from the
+  fetch on record. Two refreshes of one page at once could leave one's text with the
+  other's screenshot.
 - The README gives the right Python floor (3.13) and all 22 error codes.
-- Requests a page makes itself (images, scripts, frames) go through the address check
-  too. Only the page URL was checked, so a public page could make the browser request
-  `http://169.254.169.254/` or an intranet host.
-- A URL's user name and password are redacted (`https://***@host/`) in log messages,
-  and such a URL, or one on an `allow_hosts` host, is not sent to archive.org on
-  fallback.
+- The http and https requests a live page makes itself (images, scripts, frames) go
+  through the address check too. Only the page URL was checked, so a public page could
+  make the browser request the cloud metadata address `169.254.169.254` or an intranet
+  host. Redirects, WebSockets and popups are not covered; `proxy_server` is the control
+  for those.
+- A URL's user name and password are redacted (`https://***@host/`) everywhere in a log
+  line, and from the CLI's summary on stderr. Result rows keep each input as given. On
+  fallback, such a URL, or one on an `allow_hosts` host, is not sent to archive.org.
 - An archived page over `max_page_bytes` is `content_too_large`, as a live one is; it
   was parsed whatever its size.
 - A URL is requested once, by the browser. A separate HEAD (or ranged GET) went
@@ -76,10 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also timed out became a permanent `cannot_classify`; it stays a retryable `timeout`.
   Other unexpected archive errors report `unknown` rather than claiming no capture.
 - An archived capture of a bot-challenge page is not classified as the site; it reports
-  `no_archive_snapshot`. A challenge page that
-  0.16.0 cached from the archive is still reused from the cache, and recollecting
-  with `use_cache=False` does not replace it, because the refused capture is not
-  written. Collect archive runs from 0.16.0 again into a fresh `cache_dir`.
+  `no_archive_snapshot`. Replaying a collection saved by 0.16.0 still reads the files it
+  names, challenge pages included; collect again to replace them.
 - archive.org answering 5xx is a retryable `connection_error`, from both the capture
   search and playback.
 - Error codes ignore URLs and request paths in the message: a DNS failure for a URL
@@ -90,7 +102,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Python `ssl` errors for a protocol or cipher mismatch (`NO_SHARED_CIPHER`,
   `TLSV1_ALERT_PROTOCOL_VERSION`, `UNSUPPORTED_PROTOCOL`) are `tls_error`, not a
   retryable `connection_error`, matching Chromium's equivalent.
-- `safe_extract(..., members=[])` extracts nothing; it extracted every member.
 - Every result row has every documented key, on every path. Fetch failures and
   screenshot results lacked `text_path`, `reason`, `raw_predictions` and others, so
   reading them raised `KeyError`. Rows also carry `source` and `snapshot_timestamp`.
@@ -129,9 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like `classify()`; its `output_file` holds the rows and a run report. The report's
   `missing` lists inputs as given, so two pages of one site are told apart.
 - A cache write that fails (a read-only file, a full disk) fails that page instead of
-  ending the run. A refresh drops the old fetch record before replacing any file, so
-  the cache never describes a new screenshot with an old fetch. A corrupt record is a
-  cache miss, not a crash.
+  ending the run; if only the fetch record cannot be written, the page succeeds and is
+  fetched again next time. A corrupt or incomplete record is a cache miss, not a crash.
 - Two pages of one site are fetched, cached and classified separately. The cache was
   keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
   and one prediction. A page other than the site root is now keyed by its path and
@@ -142,7 +152,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Modules are grouped by pipeline stage. Imports change; behavior does not.
+- A model's version is a setting: `text_revision` and `image_revision` take a Hugging
+  Face commit, tag or branch (`"main"` for the newest). Empty, the default, is the commit
+  this release was tested with. They replace the `latest` argument, which loaded that
+  commit either way and is gone from every method. `classify()` had it before
+  `use_screenshots`, so pass that one by name.
+- New direct dependencies: `idna>=3.10` and `pydantic-settings>=2.14.1`. Both were
+  already installed by others.
+- Modules are grouped by pipeline stage, so imports change.
   `piedomains.fetchers` is now `piedomains.fetch`, split into `base`, `live` and
   `archive`, with `commoncrawl`, `netsafety`, `politeness`, `blocking` and
   `content_checks` (was `content_validation`) beside them. `data_collector` is
@@ -157,25 +174,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes, `get_config().archive_fallback`; `Config.get`, `set` and `update` are
   gone, and `Config` takes keyword arguments. A misspelled setting name or an invalid
   value (`http_timeout="soon"`, `multilabel_threshold=1.5`) raises instead of being
-  stored, or, from the environment, logged and replaced by the default. Every setting
-  can be set as `PIEDOMAINS_<NAME>`. `text_max_length`, `text_model` and `image_model`
+  stored; an invalid value in the environment raises too, where it was logged and
+  replaced by the default. A misspelled or retired `PIEDOMAINS_` variable is still
+  ignored. Every setting can be set as `PIEDOMAINS_<NAME>`. `text_max_length`, `text_model` and `image_model`
   were read but had no default; they now do.
 - `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
-  `data/`.
+  `data/`. A collection records that directory as an absolute path, and
+  `load_collection` returns absolute file paths.
+- `fetch_batch(urls, screenshot_paths)` needs a path per URL; it took a `cache_dir`.
+- `classify_from_collection(..., output_file=...)` writes `results` and `report` for
+  every method. The text format's `inference_timestamp`, `model_used`, `total_domains`,
+  `successful` and `failed` are gone from the top level.
 
 ### Removed
 
 - The `content_safety_mode` setting (`PIEDOMAINS_CONTENT_SAFETY_MODE`) and
-  `content_length_limits`, replaced by `max_page_bytes`. `ContentValidator` and its
-  sandbox suggestions; `content_validation` now has `url_refusal` and
-  `response_refusal`.
-- Modules nothing in the package called: `piedomain` (the legacy engine and its
-  validators), `context_managers`, `http_client` and `utils`. Turning an input into a
+  `content_length_limits`, replaced by `max_page_bytes`. `ContentValidator`,
+  `ContentValidationResult` and the sandbox suggestions, replaced by `url_refusal` and
+  `response_refusal` in `fetch.content_checks`.
+- Settings that had no effect on fetching or classification, or whose only reader is
+  gone: `batch_size`, `block_media`, `html_extension`, `image_extension`, `image_size`,
+  `log_format`, `log_level`, `max_content_length`, `max_retries`, `model_cache_dir`,
+  `parallel_workers`, `retry_delay`, `sandbox_mode_required`, `webdriver_timeout` and
+  `webdriver_window_size`. `configure()` raises on them. `PIEDOMAINS_LOG_LEVEL` and
+  `PIEDOMAINS_LOG_FORMAT` still work; the logger reads them itself.
+- Methods and functions nothing in the package called: `PlaywrightFetcher.fetch_html`,
+  `fetch_content` and `fetch_screenshot`, `ArchiveFetcher.fetch_html` (use
+  `fetch_single`), `AddressGuard.allows_url` (use `check_host`), `Config.to_dict` (use
+  `model_dump`), `get_valid_categories`, `is_valid_category` and `get_category_count`
+  (use `classify.constants.classes`), and the logging helpers `clear_context`,
+  `set_level`, `get_effective_level`, `disable_logging` and `is_debug_enabled` (use
+  `configure_logging` or the standard `logging` module). `LLMConfig(usage_tracking=...)`,
+  which nothing read.
+- The modules `piedomain` (the legacy engine; only its URL parser was still used),
+  `context_managers`, `http_client` and `utils` (with `safe_extract`). Turning an input into a
   URL and a domain now lives in one module, `urls`, instead of five places. Only the
   scheme and host are normalized: a default port is dropped (`https://a.com:443` is
   `a.com`), and an international host is reported and cached in punycode
-  (`xn--bcher-kva.de`). The path, query and fragment are fetched exactly as typed. A
-  non-http(s) URL such as `ftp://...` is no longer rewritten to `https://ftp://...`.
+  (`xn--bcher-kva.de`). The path, query and fragment are fetched exactly as typed.
 - An input that names no valid host (`./foo/bar`) gets a hashed cache name; it could
   name a path inside the cache directory. `allow_hosts` entries match however they are
   spelled (`Bücher.de` matches the punycode host). A row's `domain` never includes a

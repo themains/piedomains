@@ -42,7 +42,7 @@ class PlaywrightFetcher(BaseFetcher):
                 await route.abort()
                 return
             # Every request the page makes, not only the page itself: a public page
-            # can embed <img src="http://169.254.169.254/...">. Verdicts are cached
+            # can embed an image from the metadata address 169.254.169.254. Verdicts are cached
             # per host. Redirect hops and service workers never reach this handler;
             # netsafety.py says what covers those.
             target = route.request.url

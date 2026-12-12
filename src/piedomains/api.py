@@ -205,7 +205,6 @@ class DomainClassifier:
         method: str,
         archive_date: str | datetime | None,
         use_cache: bool,
-        latest: bool,
     ) -> dict:
         """Collect, classify, annotate and report on a batch of domains.
 
@@ -217,7 +216,6 @@ class DomainClassifier:
             method: One of ``text``, ``images``, ``combined``, ``llm``.
             archive_date: Optional historical date for archive.org analysis.
             use_cache: Whether to reuse cached content.
-            latest: Whether to fetch the newest model artifacts.
 
         Returns:
             dict: ``{"results": [...], "report": {...}}``.
@@ -240,7 +238,7 @@ class DomainClassifier:
                 domains=domains, archive_date=archive_date, use_cache=use_cache
             )
             results = self.classify_from_collection(
-                collection_data=collection_data, method=method, latest=latest
+                collection_data=collection_data, method=method
             )
             if [r["url"] for r in results] != list(domains):
                 raise RuntimeError(
@@ -266,7 +264,6 @@ class DomainClassifier:
         domains: list[str],
         archive_date: str | datetime | None = None,
         use_cache: bool = True,
-        latest: bool = False,
         use_screenshots: bool = False,
     ) -> dict:
         """Classify domains from their page text.
@@ -297,7 +294,6 @@ class DomainClassifier:
             archive_date: For historical analysis.
                                                     Format: "YYYYMMDD" or datetime object
             use_cache: Whether to reuse cached content (default: True)
-            latest: Whether to download latest model versions (default: False)
             use_screenshots: Fuse the screenshot model in (default: False). See above for
                 what it is worth.
 
@@ -316,14 +312,13 @@ class DomainClassifier:
 
         """
         method = "combined" if use_screenshots else "text"
-        return self._run(domains, method, archive_date, use_cache, latest)
+        return self._run(domains, method, archive_date, use_cache)
 
     def classify_by_text(
         self,
         domains: list[str],
         archive_date: str | datetime | None = None,
         use_cache: bool = True,
-        latest: bool = False,
     ) -> dict:
         """Classify domains using only text content analysis.
 
@@ -334,7 +329,6 @@ class DomainClassifier:
             domains: List of domain names or URLs to classify. A single string raises ``TypeError``.
             archive_date: For historical analysis
             use_cache: Whether to reuse cached content (default: True)
-            latest: Whether to download latest model versions (default: False)
 
         Returns:
             dict: ``{"results": [...], "report": {...}}``. Result rows contain:
@@ -357,14 +351,13 @@ class DomainClassifier:
             >>> print(f"{result['domain']}: {result['category']} ({result['confidence']:.3f})")
             wikipedia.org: education (0.823)
         """
-        return self._run(domains, "text", archive_date, use_cache, latest)
+        return self._run(domains, "text", archive_date, use_cache)
 
     def classify_by_images(
         self,
         domains: list[str],
         archive_date: str | datetime | None = None,
         use_cache: bool = True,
-        latest: bool = False,
     ) -> dict:
         """Classify domains using only homepage screenshot analysis.
 
@@ -375,7 +368,6 @@ class DomainClassifier:
             domains: List of domain names or URLs to classify. A single string raises ``TypeError``.
             archive_date: For historical analysis
             use_cache: Whether to reuse cached content (default: True)
-            latest: Whether to download latest model versions (default: False)
 
         Returns:
             dict: ``{"results": [...], "report": {...}}``. Result rows contain:
@@ -398,7 +390,7 @@ class DomainClassifier:
             >>> print(f"{result['domain']}: {result['category']} ({result['confidence']:.3f})")
             instagram.com: socialnet (0.912)
         """
-        return self._run(domains, "images", archive_date, use_cache, latest)
+        return self._run(domains, "images", archive_date, use_cache)
 
     def configure_llm(
         self,
@@ -605,7 +597,6 @@ class DomainClassifier:
         collection_data: dict,
         method: str = "combined",
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Perform inference on previously collected content.
 
@@ -613,7 +604,6 @@ class DomainClassifier:
             collection_data: Collection metadata from collect_content()
             method: Classification method - "text", "images", "combined", or "llm"
             output_file: Path to save JSON results
-            latest: Whether to use latest model versions (default: False)
 
         Returns:
             list[dict]: Classification results in JSON format
@@ -660,17 +650,13 @@ class DomainClassifier:
         if method == "text":
             from .classify.text import TextClassifier
 
-            rows = TextClassifier(cache_dir=cache_dir).classify_from_data(
-                pages, None, latest
-            )
+            rows = TextClassifier(cache_dir=cache_dir).classify_from_data(pages, None)
         elif method == "images":
             from .classify.image import ImageClassifier
 
-            rows = ImageClassifier(cache_dir=cache_dir).classify_from_data(
-                pages, None, latest
-            )
+            rows = ImageClassifier(cache_dir=cache_dir).classify_from_data(pages, None)
         elif method == "combined":
-            rows = self._classify_combined(pages, cache_dir, latest)
+            rows = self._classify_combined(pages, cache_dir)
         else:  # method == "llm"; other values rejected by the guard above
             llm = self._llm_classifier
             if llm is None:
@@ -715,9 +701,7 @@ class DomainClassifier:
             return rows[0]
         return {"category": None, "error": "the LLM returned no result for this page"}
 
-    def _classify_combined(
-        self, collection_data: dict, cache_dir: str, latest: bool
-    ) -> list[dict]:
+    def _classify_combined(self, collection_data: dict, cache_dir: str) -> list[dict]:
         """Blend the text and screenshot models into one answer per domain.
 
         Both models' probabilities are calibrated by their own fitted temperature before
@@ -733,7 +717,6 @@ class DomainClassifier:
         Args:
             collection_data: The collection envelope, fetched pages only.
             cache_dir: Directory the collection's paths are relative to.
-            latest: Whether to re-resolve the models.
 
         Returns:
             list[dict]: One result row per page, in order.
@@ -742,12 +725,12 @@ class DomainClassifier:
         from .classify.text import TextClassifier
 
         text_classifier = TextClassifier(cache_dir=cache_dir)
-        text_rows = text_classifier.classify_from_data(collection_data, None, latest)
+        text_rows = text_classifier.classify_from_data(collection_data, None)
 
         try:
             from .classify.image import ImageClassifier, resolve_image_model
 
-            image_source, revision = resolve_image_model(latest)
+            image_source, revision = resolve_image_model()
             weights = load_fusion_weights(image_source, revision=revision)
             if weights is None:
                 logger.info(
@@ -757,9 +740,7 @@ class DomainClassifier:
                 return text_rows
 
             image_classifier = ImageClassifier(cache_dir=cache_dir)
-            image_rows = image_classifier.classify_from_data(
-                collection_data, None, latest
-            )
+            image_rows = image_classifier.classify_from_data(collection_data, None)
         except Exception as e:
             logger.warning(f"Screenshot model unavailable ({e}); returning text-only")
             return text_rows

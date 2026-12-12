@@ -39,7 +39,14 @@ pip install piedomains
 ```
 
 Python 3.13 or newer. Model weights download from
-Hugging Face on first use and cache locally.
+Hugging Face on first use and cache locally. Each release loads the versions it was
+tested with; to load another, name a Hugging Face commit, tag or branch:
+
+```python
+from piedomains.config import configure
+
+configure(text_revision="main", image_revision="main")  # the newest published
+```
 
 Live pages render in headless Chromium, so install the browser once:
 

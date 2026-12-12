@@ -10,7 +10,12 @@ from ..config import get_config
 from ..fetch.blocking import is_thin
 from ..logs import get_logger
 from ..outcomes import ErrorCode, Stage
-from .checkpoints import eager_config, read_labels, read_temperature
+from .checkpoints import (
+    eager_config,
+    read_labels,
+    read_temperature,
+    resolve_model,
+)
 from .constants import classes
 from .labels import project, top_labels
 
@@ -38,31 +43,20 @@ def _pick_device() -> str:
     return "cpu"
 
 
-def resolve_text_model(latest: bool = False) -> tuple[str, str | None]:
+def resolve_text_model() -> tuple[str, str | None]:
     """Decide which checkpoint, and which revision of it, to load.
 
-    The ``text_model`` setting (``PIEDOMAINS_TEXT_MODEL``) wins, so a freshly
-    trained model can be evaluated before it is published anywhere. Otherwise the
-    published model loads at a pinned commit, so results reproduce; ``latest``
-    loads its newest published revision instead.
-
-    Args:
-        latest: Load the newest published revision rather than the pinned one.
-
     Returns:
-        tuple[str, str | None]: A local path or Hub repo id, and the Hub revision
-        (``None`` for a local path, or for the newest revision).
+        tuple[str, str | None]: The ``text_model`` and ``text_revision`` settings, or
+        the published model at its pinned commit where they are empty.
     """
-    configured = get_config().text_model
-    if configured:
-        if latest:
-            logger.info(
-                "latest=True has no effect on the configured model %s", configured
-            )
-        return str(configured), None
-    if latest:
-        return DEFAULT_TEXT_MODEL, None
-    return DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
+    config = get_config()
+    return resolve_model(
+        config.text_model,
+        config.text_revision,
+        published=DEFAULT_TEXT_MODEL,
+        pinned=DEFAULT_TEXT_REVISION,
+    )
 
 
 class TextClassifier:
@@ -85,7 +79,7 @@ class TextClassifier:
         self._temperature: float = 1.0
         self._max_length: int = get_config().text_max_length
 
-    def load_models(self, latest: bool = False) -> None:
+    def load_models(self) -> None:
         """Load the classifier, its tokenizer, labels and temperature.
 
         The model is a HuggingFace sequence-classification checkpoint written by
@@ -93,16 +87,13 @@ class TextClassifier:
         ``labels.json`` giving class order, and a ``calibration.json`` holding
         the fitted temperature.
 
-        Args:
-            latest: Re-resolve the model even if one is already loaded.
-
         Raises:
             RuntimeError: If the model cannot be loaded. Deliberately fatal --
                 this used to substitute a model returning all zeros, so every
                 domain came back as ``adv`` at confidence 0.0, indistinguishable
                 from a real prediction.
         """
-        if self._model is not None and not latest:
+        if self._model is not None:
             return
 
         try:
@@ -111,7 +102,7 @@ class TextClassifier:
                 AutoTokenizer,
             )
 
-            source, revision = resolve_text_model(latest)
+            source, revision = resolve_text_model()
             self._tokenizer = AutoTokenizer.from_pretrained(source, revision=revision)
             self._model = AutoModelForSequenceClassification.from_pretrained(
                 source,
@@ -128,7 +119,7 @@ class TextClassifier:
             self._temperature = read_temperature(source, revision=revision)
 
             logger.info(
-                f"Loaded text model from {source} on {self._device}: "
+                f"Loaded text model from {source} ({revision or 'no pinned revision'}) on {self._device}: "
                 f"{len(self._labels)} classes, temperature {self._temperature:.3f}"
             )
 
@@ -138,12 +129,11 @@ class TextClassifier:
                 f"Could not load the text classification model: {e}"
             ) from e
 
-    def classify(self, domains: list[str], latest: bool = False) -> list[dict]:
+    def classify(self, domains: list[str]) -> list[dict]:
         """Classify domains using their cached HTML content.
 
         Args:
             domains: List of domain names to classify
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries
@@ -154,7 +144,7 @@ class TextClassifier:
             >>> print(results[0]["category"])
             news
         """
-        self.load_models(latest)
+        self.load_models()
 
         results = []
 
@@ -268,14 +258,12 @@ class TextClassifier:
         self,
         data_paths: list[dict],
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify domains using HTML files from collected data paths.
 
         Args:
             data_paths: List of dicts with domain data containing text_path, domain, etc.
             output_file: Optional path to save JSON results
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -287,7 +275,7 @@ class TextClassifier:
             >>> print(results[0]["category"])
             news
         """
-        self.load_models(latest)
+        self.load_models()
 
         results = []
 
@@ -376,14 +364,12 @@ class TextClassifier:
         self,
         collection_data: dict,
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify domains using collection metadata from DataCollector.
 
         Args:
             collection_data: Collection metadata dict from DataCollector.collect()
             output_file: Optional path to save JSON results
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -409,7 +395,7 @@ class TextClassifier:
             logger.warning("No valid domains with text data found in collection")
             return []
 
-        return self.classify_from_paths(valid_domains, output_file, latest)
+        return self.classify_from_paths(valid_domains, output_file)
 
     def _predict_text(self, text: str) -> dict:
         """Score one page of text.

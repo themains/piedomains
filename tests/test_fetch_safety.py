@@ -139,6 +139,9 @@ class TestCredentialsAreRedactedInLogs(unittest.TestCase):
                 logger.exception("failed", extra={"domain": url})
             logger.warning("failed: user:hunter2@shop.example")
             logger.warning("failed: https://user:hunt@hunter2@shop.example/")
+            logger.warning("""failed: https://user:hu'n"hunter2@shop.example/""")
+            logger.warning("""failed: user:hu'n"hunter2@shop.example""")
+            logger.warning("failed", extra={"pages": [{"url": url}]})
 
         for style in ("json", "default"):
             with self.subTest(style=style):

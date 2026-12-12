@@ -47,10 +47,10 @@ _context: dict[str, object] = {}
 
 # `https://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
 # required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
-# match. Quotes end a match, so one JSON field cannot run into the next.
+# match. Quotes do not end a match: they are allowed in a password.
 _USERINFO = re.compile(
-    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s"']*@"""
-    r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s"']*@"""
+    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]*@"""
+    r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s]*@"""
 )
 
 
@@ -64,6 +64,24 @@ def redact(text: str) -> str:
         str: The text, with ``https://user:pw@host`` as ``https://***@host``.
     """
     return _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
+
+
+def _redact_value(value: object) -> object:
+    """Redact every string in a JSON payload, however nested.
+
+    Args:
+        value: The payload or a part of it.
+
+    Returns:
+        object: The same structure, ready for ``json.dumps``.
+    """
+    if isinstance(value, dict):
+        return {redact(str(k)): _redact_value(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redact_value(v) for v in value]
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return redact(str(value))
 
 
 class _TextFormatter(logging.Formatter):
@@ -114,7 +132,8 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["exc_type"] = getattr(record.exc_info[0], "__name__", None)
             payload["exc"] = self.formatException(record.exc_info)
-        return redact(json.dumps(payload, default=str))
+        # Value by value: in the serialized line, one field could run into the next.
+        return json.dumps(_redact_value(payload))
 
 
 class _ContextFilter(logging.Filter):
