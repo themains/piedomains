@@ -62,7 +62,7 @@ class TestArchiveOrgIntegration:
     @skip_in_ci()
     def test_finds_closest_200_capture(self):
         """A real CDX lookup returns a status-200 capture near the target."""
-        from datetime import UTC, datetime
+        from datetime import date
 
         from piedomains.fetch import ArchiveFetcher
 
@@ -72,8 +72,8 @@ class TestArchiveOrgIntegration:
             pytest.skip("archive.org unavailable")
 
         assert record.statuscode == 200
-        # Should land within the configured search window of the target
-        delta = abs(record.timestamp - datetime(2010, 1, 1, tzinfo=UTC))
+        # The window covers whole days, so a capture late on the last day counts.
+        delta = abs(record.timestamp.date() - date(2010, 1, 1))
         assert delta <= fetcher.search_window
 
     @pytest.mark.archive
