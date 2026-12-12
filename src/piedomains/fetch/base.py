@@ -2,6 +2,7 @@
 
 import asyncio
 import shlex
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Browser, Playwright
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from ..config import get_config
 from ..logs import get_logger
@@ -60,8 +62,37 @@ class FetchResult:
     archive_error_code: str = ""
 
 
-class BrowserMissingError(RuntimeError):
-    """Chromium, or a system library it needs, is not installed."""
+class BrowserLaunchError(RuntimeError):
+    """Chromium did not start, so no page was asked for."""
+
+    def __init__(self, message: str, error_code: ErrorCode):
+        """Record why.
+
+        Args:
+            message: What happened, and the command that fixes it if one does.
+            error_code: The code for every page that needed this browser.
+        """
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def _playwright_command(arguments: str) -> str:
+    """A Playwright command for this interpreter, quoted for the system's shell.
+
+    A ``playwright`` on the path can be another version and install the wrong build.
+
+    Args:
+        arguments: What follows ``playwright``.
+
+    Returns:
+        str: The command.
+    """
+    python = (
+        subprocess.list2cmdline([sys.executable])
+        if sys.platform == "win32"
+        else shlex.quote(sys.executable)
+    )
+    return f"{python} -m playwright {arguments}"
 
 
 class BaseFetcher:
@@ -87,10 +118,7 @@ class BaseFetcher:
             Browser: The browser.
 
         Raises:
-            BrowserMissingError: If Chromium or a system library is not installed. The
-                message is the command to run, with this interpreter: a ``playwright``
-                on the path can be another version and install the wrong build.
-            PlaywrightError: If Chromium fails to start for any other reason.
+            BrowserLaunchError: If Chromium does not start.
         """
         try:
             # No automation-hiding flag: blocking.py states this project detects bot
@@ -99,18 +127,24 @@ class BaseFetcher:
                 headless=self.config.playwright_headless
             )
         except PlaywrightError as exc:
-            run = f"{shlex.quote(sys.executable)} -m playwright"
             if "Executable doesn't exist" in exc.message:
-                raise BrowserMissingError(
+                raise BrowserLaunchError(
                     "The Chromium this version of Playwright needs is not installed. "
-                    f"Run: {run} install chromium"
+                    f"Run: {_playwright_command('install chromium')}",
+                    ErrorCode.BROWSER_MISSING,
                 ) from exc
             if "Host system is missing dependencies" in exc.message:
-                raise BrowserMissingError(
+                raise BrowserLaunchError(
                     "System libraries Chromium needs are not installed. "
-                    f"Run: {run} install-deps chromium"
+                    f"Run: {_playwright_command('install-deps chromium')}",
+                    ErrorCode.BROWSER_MISSING,
                 ) from exc
-            raise
+            # By type, not by reading the message: it is a log full of local paths, and
+            # the message rules are for failures of a site.
+            slow = isinstance(exc, PlaywrightTimeoutError)
+            raise BrowserLaunchError(
+                str(exc), ErrorCode.TIMEOUT if slow else ErrorCode.UNKNOWN
+            ) from exc
 
     def _proxy_kwargs(self) -> dict:
         """Proxy settings for a browser context, if one is configured.

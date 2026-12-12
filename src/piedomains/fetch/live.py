@@ -13,7 +13,7 @@ from ..urls import domain_of, page_url
 from .base import (
     _ARCHIVE_RECOVERABLE,
     BaseFetcher,
-    BrowserMissingError,
+    BrowserLaunchError,
     FetchResult,
 )
 from .blocking import detect_block, is_thin
@@ -22,21 +22,18 @@ from .content_checks import response_refusal, url_refusal
 logger = get_logger()
 
 
-def _browser_missing(url: str, exc: BrowserMissingError) -> FetchResult:
+def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
     """The result for a page no browser could be started for.
 
     Args:
         url: The page.
-        exc: What is not installed, and the command that installs it.
+        exc: Why the browser did not start.
 
     Returns:
-        FetchResult: A failure with the ``browser_missing`` code.
+        FetchResult: A failure with the launch's own code.
     """
     return FetchResult(
-        url=url,
-        success=False,
-        error=str(exc),
-        error_code=ErrorCode.BROWSER_MISSING.value,
+        url=url, success=False, error=str(exc), error_code=exc.error_code.value
     )
 
 
@@ -494,8 +491,8 @@ class PlaywrightFetcher(BaseFetcher):
 
         try:
             result = await self._load(url, screenshot_path)
-        except BrowserMissingError as exc:
-            return _browser_missing(url, exc)
+        except BrowserLaunchError as exc:
+            return _not_loaded(url, exc)
 
         # Outside the browser block on purpose: the fallback launches its own
         # browser for the archived screenshot, and nesting them is needless.
@@ -601,16 +598,19 @@ class PlaywrightFetcher(BaseFetcher):
 
         try:
             fetched = await self._load_all(to_fetch)
-        except BrowserMissingError as exc:
+        except BrowserLaunchError as exc:
             # The other inputs keep their own verdicts, and the caller its cached pages.
+            # Not the archive's to answer: the launch failed, not the sites.
             logger.error(f"No page can be loaded: {exc}")
-            fetched = [_browser_missing(url, exc) for _, url, _ in to_fetch]
-
-        failed = [
-            (index, result, shot)
-            for (index, _, shot), result in zip(to_fetch, fetched, strict=True)
-        ]
-        await self._recover_into(slots, failed + unresolved)
+            for index, url, _ in to_fetch:
+                slots[index] = _not_loaded(url, exc)
+            await self._recover_into(slots, unresolved)
+        else:
+            loaded = [
+                (index, result, shot)
+                for (index, _, shot), result in zip(to_fetch, fetched, strict=True)
+            ]
+            await self._recover_into(slots, loaded + unresolved)
         results = [r for r in slots if r is not None]
 
         logger.info(
