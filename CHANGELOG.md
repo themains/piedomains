@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-12
+
 ### Fixed
 - A missing browser is named. Each page that needed it fails with a new code,
   `browser_missing`, and the command that installs it; the code was `unknown`. This
