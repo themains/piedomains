@@ -136,7 +136,7 @@ class _Encoded(dict):
         return self
 
 
-def _text_model_load(self, latest=False):
+def _text_model_load(self):
     import torch
 
     def tokenizer(text, **_):
@@ -177,7 +177,7 @@ def web(tmp_path):
         patch("piedomains.classify.text.TextClassifier.load_models", _text_model_load),
         patch(
             "piedomains.classify.image.ImageClassifier.load_models",
-            lambda self, latest=False: None,
+            lambda self: None,
         ),
         patch("piedomains.classify.image.ImageClassifier.predict_proba", _image_scores),
         patch(

@@ -36,7 +36,13 @@ class TestModelResolution(unittest.TestCase):
     def setUp(self):
         from piedomains.config import configure
 
-        self.addCleanup(configure, text_model="", image_model="")
+        self.addCleanup(
+            configure,
+            text_model="",
+            image_model="",
+            text_revision="",
+            image_revision="",
+        )
 
     def test_defaults_to_the_pinned_published_model(self):
         self.assertEqual(
@@ -46,10 +52,25 @@ class TestModelResolution(unittest.TestCase):
             resolve_image_model(), (DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_REVISION)
         )
 
-    def test_latest_loads_the_newest_published_revision(self):
-        """It used to load the pinned commit either way, so it did nothing."""
-        self.assertEqual(resolve_text_model(latest=True), (DEFAULT_TEXT_MODEL, None))
-        self.assertEqual(resolve_image_model(latest=True), (DEFAULT_IMAGE_MODEL, None))
+    def test_any_published_revision_can_be_asked_for(self):
+        from piedomains.config import configure
+
+        configure(text_revision="v2", image_revision="main")
+        self.assertEqual(resolve_text_model(), (DEFAULT_TEXT_MODEL, "v2"))
+        self.assertEqual(resolve_image_model(), (DEFAULT_IMAGE_MODEL, "main"))
+
+    def test_the_revision_reaches_the_hub(self):
+        from piedomains.classify.text import TextClassifier
+        from piedomains.config import configure
+
+        configure(text_revision="v2")
+        with (
+            patch("transformers.AutoTokenizer.from_pretrained") as load,
+            self.assertRaises(RuntimeError),
+        ):
+            load.side_effect = OSError("offline")
+            TextClassifier().load_models()
+        load.assert_called_once_with(DEFAULT_TEXT_MODEL, revision="v2")
 
     def test_the_setting_wins(self):
         """A freshly trained model has to be loadable before it is published."""
@@ -57,7 +78,9 @@ class TestModelResolution(unittest.TestCase):
 
         configure(text_model="models/text-v3", image_model="models/image-v2")
         self.assertEqual(resolve_text_model(), ("models/text-v3", None))
-        self.assertEqual(resolve_image_model(latest=True), ("models/image-v2", None))
+        self.assertEqual(resolve_image_model(), ("models/image-v2", None))
+        configure(image_model="someone/else", image_revision="abc123")
+        self.assertEqual(resolve_image_model(), ("someone/else", "abc123"))
 
     def test_the_environment_variable_reaches_the_setting(self):
         from piedomains.config import Config

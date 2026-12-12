@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from ..config import get_config
 from ..logs import get_logger
 from ..outcomes import ErrorCode
-from ..urls import domain_of, host_key, page_url
+from ..urls import domain_of, host_key, is_fetchable, page_url
 
 logger = get_logger()
 
@@ -275,21 +275,30 @@ class BaseFetcher:
             )
         return self._address_guard_state
 
-    async def _address_check(self, url: str) -> str | None:
-        """Whether this URL resolves somewhere we may fetch.
+    async def _address_check(
+        self, url: str, *, subresource: bool = False
+    ) -> str | None:
+        """Whether this URL names a page, and resolves somewhere we may fetch.
 
         Args:
             url: The URL about to be fetched.
+            subresource: The page asked for this, not the caller. A public IP address
+                is then allowed: nothing to classify, but a normal place for an image.
 
         Returns:
             str | None: ``None`` when safe, otherwise an :class:`ErrorCode` value.
         """
+        # Not a question of safety, so asked even with the address check off.
+        if not is_fetchable(url):
+            return ErrorCode.INVALID_DOMAIN.value
         if not self.config.check_addresses:
             return None
         from .netsafety import check_url
 
         try:
-            return await check_url(url, guard=self._address_guard())
+            return await check_url(
+                url, guard=self._address_guard(), allow_ip=subresource
+            )
         except Exception:  # a broken guard must not silently allow
             return ErrorCode.PRIVATE_ADDRESS.value
 

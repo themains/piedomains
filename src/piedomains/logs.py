@@ -45,6 +45,63 @@ _STANDARD_RECORD_FIELDS = frozenset(
 _context: dict[str, object] = {}
 
 
+# `scheme://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
+# required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
+# match. Quotes do not end a match: they are allowed in a password.
+_USERINFO = re.compile(
+    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/?#\s]*@"""
+    r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s]*@"""
+)
+
+
+def redact(text: str) -> str:
+    """Replace the user name and password of every URL in a text with ``***``.
+
+    Args:
+        text: A log line, or anything else about to be shown.
+
+    Returns:
+        str: The text, with ``scheme://user:pw@host`` as ``scheme://***@host``.
+    """
+    return _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
+
+
+def _redact_value(value: object) -> object:
+    """Redact every string in a JSON payload, however nested.
+
+    Args:
+        value: The payload or a part of it.
+
+    Returns:
+        object: The same structure, ready for ``json.dumps``.
+    """
+    if isinstance(value, dict):
+        return {redact(str(k)): _redact_value(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redact_value(v) for v in value]
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    return redact(str(value))
+
+
+class _TextFormatter(logging.Formatter):
+    """A text format with credentials redacted from the finished line.
+
+    Redacting the line, not the message, covers tracebacks and ``extra=`` fields too.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Render a record and redact it.
+
+        Args:
+            record: The record to render.
+
+        Returns:
+            str: The line.
+        """
+        return redact(super().format(record))
+
+
 class JsonFormatter(logging.Formatter):
     """Render log records as one JSON object per line.
 
@@ -75,7 +132,8 @@ class JsonFormatter(logging.Formatter):
         if record.exc_info:
             payload["exc_type"] = getattr(record.exc_info[0], "__name__", None)
             payload["exc"] = self.formatException(record.exc_info)
-        return json.dumps(payload, default=str)
+        # Value by value: in the serialized line, one field could run into the next.
+        return json.dumps(_redact_value(payload))
 
 
 class _ContextFilter(logging.Filter):
@@ -93,28 +151,6 @@ class _ContextFilter(logging.Filter):
         for key, value in _context.items():
             if not hasattr(record, key):
                 setattr(record, key, value)
-        return True
-
-
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]+@")
-
-
-class _RedactFilter(logging.Filter):
-    """Replace a URL's user name and password with ``***`` in every message."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        """Redact credentials from the formatted message.
-
-        Args:
-            record: The record being emitted.
-
-        Returns:
-            bool: Always True; the record is never dropped.
-        """
-        message = record.getMessage()
-        redacted = _USERINFO.sub(r"\1***@", message)
-        if redacted != message:
-            record.msg, record.args = redacted, ()
         return True
 
 
@@ -234,7 +270,7 @@ def configure_logging(
     if console_format == "json":
         console_formatter: logging.Formatter = JsonFormatter()
     elif console_format in format_map:
-        console_formatter = logging.Formatter(format_map[console_format])
+        console_formatter = _TextFormatter(format_map[console_format])
     else:
         raise ValueError(
             f"Invalid format style: {console_format}. "
@@ -256,7 +292,6 @@ def configure_logging(
     console_handler.setLevel(level)
     console_handler.setFormatter(console_formatter)
     console_handler.addFilter(_ContextFilter())
-    console_handler.addFilter(_RedactFilter())
     logger.addHandler(console_handler)
 
     # File handler (optional)
@@ -268,8 +303,7 @@ def configure_logging(
 
             file_handler = logging.FileHandler(file_path)
             file_handler.setLevel(file_level)
-            file_handler.setFormatter(logging.Formatter(DETAILED_FORMAT))
-            file_handler.addFilter(_RedactFilter())
+            file_handler.setFormatter(_TextFormatter(DETAILED_FORMAT))
             logger.addHandler(file_handler)
 
             logger.info(f"File logging enabled: {file_path}")

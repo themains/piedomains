@@ -48,11 +48,16 @@ class TestDataCollector(unittest.TestCase):
             url="https://example.com",
             success=True,
             html="<html><head><title>Test</title></head><body>Test content</body></html>",
-            screenshot_path=str(Path(self.temp_dir) / "images" / "example.com.png"),
             title="Test Site",
             error=None,
         )
-        mock_fetcher.fetch_both.return_value = mock_result
+
+        def fetch(_url, shot):
+            Path(shot).write_bytes(b"png")
+            mock_result.screenshot_path = shot
+            return mock_result
+
+        mock_fetcher.fetch_both.side_effect = fetch
 
         # Create collector with mocked fetcher
         collector = DataCollector(cache_dir=self.temp_dir)
@@ -350,23 +355,24 @@ class TestScreenshotWithoutText(unittest.TestCase):
         from piedomains.fetch import FetchResult
         from piedomains.outcomes import ErrorCode
 
-        shot = Path(self.temp_dir) / "images" / "espn.com.png"
-        shot.parent.mkdir(parents=True, exist_ok=True)
-        shot.write_bytes(b"not really a png")
-
         mock_fetcher = MagicMock()
         mock_get_fetcher.return_value = mock_fetcher
+
         # What the fetcher now returns for a page below the token floor: the
         # screenshot, no HTML or text, and the reason.
-        mock_fetcher.fetch_both.return_value = FetchResult(
-            url="https://espn.com",
-            success=True,
-            html="",
-            text="",
-            screenshot_path=str(shot),
-            error="page rendered only 11 words, below the 30-word floor",
-            error_code=ErrorCode.THIN_CONTENT.value,
-        )
+        def fetch(url, shot):
+            Path(shot).write_bytes(b"not really a png")
+            return FetchResult(
+                url=url,
+                success=True,
+                html="",
+                text="",
+                screenshot_path=shot,
+                error="page rendered only 11 words, below the 30-word floor",
+                error_code=ErrorCode.THIN_CONTENT.value,
+            )
+
+        mock_fetcher.fetch_both.side_effect = fetch
 
         row = DataCollector(cache_dir=self.temp_dir).collect(
             ["espn.com"], save_metadata=False

@@ -27,7 +27,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
 
 from ..inputs import archive_date, positive_count
 from ..logs import get_logger
-from ..urls import domain_of, page_url
+from ..urls import domain_of, is_fetchable, page_url
 from .base import BaseFetcher, FetchResult
 from .blocking import detect_block, is_thin
 
@@ -294,6 +294,10 @@ class ArchiveFetcher(BaseFetcher):
 
         url = page_url(url)
         result = FetchResult(url=url, success=False, source="archive")
+        if not is_fetchable(url):
+            result.error = "not an http or https URL on a valid host"
+            result.error_code = ErrorCode.INVALID_DOMAIN.value
+            return result
         try:
             record, html, why = await asyncio.to_thread(self._fetch_html, url)
         except RateLimitError as e:
@@ -378,7 +382,7 @@ class ArchiveFetcher(BaseFetcher):
             logger.warning(
                 f"{url}: {result.error}",
                 extra={
-                    "domain": url,
+                    "domain": domain_of(url),
                     "stage": "fetch",
                     "error_code": ErrorCode.THIN_CONTENT.value,
                     "snapshot_timestamp": result.snapshot_timestamp,

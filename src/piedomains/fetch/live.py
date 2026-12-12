@@ -42,12 +42,12 @@ class PlaywrightFetcher(BaseFetcher):
                 await route.abort()
                 return
             # Every request the page makes, not only the page itself: a public page
-            # can embed <img src="http://169.254.169.254/...">. Verdicts are cached
+            # can embed an image from the metadata address 169.254.169.254. Verdicts are cached
             # per host. Redirect hops and service workers never reach this handler;
             # netsafety.py says what covers those.
             target = route.request.url
             if target.startswith(("http://", "https://")) and (
-                await self._address_check(target)
+                await self._address_check(target, subresource=True)
             ):
                 await route.abort()
                 return
@@ -247,8 +247,10 @@ class PlaywrightFetcher(BaseFetcher):
             quiet = self.config.network_quiet_ms
             await page.wait_for_timeout(settle)
             # A chatty page never going quiet is fine -- we already have the DOM.
-            with contextlib.suppress(Exception):
-                await page.wait_for_load_state("networkidle", timeout=quiet)
+            # Playwright reads a timeout of 0 as "wait forever", so 0 skips the wait.
+            if quiet:
+                with contextlib.suppress(Exception):
+                    await page.wait_for_load_state("networkidle", timeout=quiet)
 
             # Content-Length can be absent or false, so measure what actually loaded,
             # cheaply in the page first. The navigation timeout already

@@ -11,16 +11,44 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from .config import get_config
 from .fetch import FetchResult, get_fetcher
 from .inputs import archive_date as valid_archive_date
 from .inputs import input_list, positive_count
 from .logs import get_logger
-from .urls import domain_of, page_url
+from .urls import domain_of, page_url, without_userinfo
 
 _SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
 logger = get_logger()
+
+
+# What a fetch record keeps: everything about the fetch, nothing about the input.
+_RECORD_FIELDS = (
+    "text_path",
+    "image_path",
+    "source",
+    "snapshot_timestamp",
+    "date_time_collected",
+    "fetch_success",
+    "error",
+    "error_code",
+    "title",
+    "meta_description",
+)
+
+
+def _sha256(path: Path) -> str:
+    """Checksum a file.
+
+    Args:
+        path: The file.
+
+    Returns:
+        str: Its SHA-256, in hex.
+    """
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def cache_stem(url: str, archive_date: str | None = None) -> str:
@@ -241,10 +269,34 @@ class DataCollector:
         except (OSError, ValueError):
             # Missing, unreadable or truncated: a miss, not a crash.
             return None
-        if not isinstance(saved, dict) or not saved.get("fetch_success"):
+        if not self._describes(saved, html_file, image_file):
             return None
+        saved = {k: saved[k] for k in _RECORD_FIELDS}
         logger.info(f"Using cached data for {domain_name}")
         return {**saved, "url": url, "domain": domain_name, "cached": True}
+
+    def _describes(self, saved: Any, html_file: Path, image_file: Path) -> bool:
+        """Whether a fetch record is complete and is about the files now on disk.
+
+        Two refreshes of one page can overlap and leave one's HTML beside the other's
+        screenshot. The checksums say whether both files came from the fetch on record.
+
+        Args:
+            saved: The parsed record.
+            html_file: The page's cached HTML.
+            image_file: The page's cached screenshot.
+
+        Returns:
+            bool: False for a partial record, or files from another fetch.
+        """
+        if not isinstance(saved, dict) or not saved.get("fetch_success"):
+            return False
+        if not all(k in saved for k in (*_RECORD_FIELDS, "sha256")):
+            return False
+        try:
+            return saved["sha256"] == [_sha256(html_file), _sha256(image_file)]
+        except OSError:
+            return False
 
     @staticmethod
     def _failure_entry(
@@ -288,29 +340,41 @@ class DataCollector:
             url: The caller's input for this domain.
             domain_name: Parsed domain name.
             result: What the fetcher returned.
-            screenshot: Where the screenshot was written, or ``None`` if none was.
+            screenshot: This fetch's own screenshot file, moved into the cache here,
+                or ``None`` if none was written.
 
         Returns:
             dict: The entry, with every field present.
         """
         if not result.success:
-            logger.warning(f"Failed to fetch data for {url}: {result.error}")
+            logger.warning(
+                f"Failed to fetch data for {without_userinfo(url)}: {result.error}"
+            )
             return self._failure_entry(
                 url, domain_name, result.error, result.error_code
             )
 
         html_file, image_file, record = self._paths(url)
         try:
+            # Checksums of what this fetch produced, taken before the files reach their
+            # shared names, where an overlapping refresh can replace them.
+            html = result.html.encode("utf-8", errors="replace")
+            sums = [
+                hashlib.sha256(html).hexdigest(),
+                _sha256(screenshot) if screenshot else None,
+            ]
             # A refresh that yields less than the cached copy must not leave the old
             # files behind.
-            if result.html:
-                html_file.write_text(result.html, encoding="utf-8")
+            if html:
+                html_file.write_bytes(html)
             else:
                 html_file.unlink(missing_ok=True)
             if screenshot is None:
                 image_file.unlink(missing_ok=True)
+            else:
+                screenshot.replace(image_file)
         except OSError as e:
-            logger.error(f"Could not save {url} to the cache: {e}")
+            logger.error(f"Could not save {without_userinfo(url)} to the cache: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not save to cache: {e}"
             )
@@ -324,7 +388,7 @@ class DataCollector:
                 str(html_file.relative_to(self.cache_dir)) if result.html else None
             ),
             "image_path": (
-                str(screenshot.relative_to(self.cache_dir)) if screenshot else None
+                str(image_file.relative_to(self.cache_dir)) if screenshot else None
             ),
             # "live" or "archive": a bot-walled page recovered from archive.org is not
             # the site as it stands today, and the caller has to be able to see that.
@@ -341,24 +405,24 @@ class DataCollector:
             "title": result.title or None,
             "meta_description": result.meta_description or None,
         }
-        saved = {k: v for k, v in entry.items() if k not in ("url", "domain", "cached")}
+        saved = {k: entry[k] for k in _RECORD_FIELDS} | {"sha256": sums}
         try:
-            partial = record.with_suffix(".json.partial")
+            partial = record.with_suffix(f".{uuid.uuid4().hex}.partial")
             partial.write_text(json.dumps(saved), encoding="utf-8")
             partial.replace(record)
         except OSError as e:
             # The files are written and the entry is right; only the next cache hit
             # is lost, and it becomes a fetch.
-            logger.warning(f"Could not save the fetch record for {url}: {e}")
+            logger.warning(
+                f"Could not save the fetch record for {without_userinfo(url)}: {e}"
+            )
         return entry
 
     def _invalidate(self, url: str, domain_name: str) -> dict | None:
         """Drop a page's fetch record before its files are replaced.
 
-        The fetcher writes the screenshot straight to its cache path. If the record
-        survived a refresh that then failed, the next cache hit described the new
-        screenshot with the old fetch: archived HTML, an old capture time, and a
-        live screenshot. With the record gone first, any failure is a cache miss.
+        A refresh that fails, or is interrupted between one file and the next, is then
+        a cache miss rather than an old copy served as if the refresh had worked.
 
         Args:
             url: The caller's input.
@@ -370,7 +434,7 @@ class DataCollector:
         try:
             self._paths(url)[2].unlink(missing_ok=True)
         except OSError as e:
-            logger.error(f"Could not update the cache for {url}: {e}")
+            logger.error(f"Could not update the cache for {without_userinfo(url)}: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not update the cache: {e}"
             )
@@ -392,16 +456,32 @@ class DataCollector:
         if failure := self._invalidate(domain, domain_name):
             return failure
 
-        _, image_file, _ = self._paths(domain)
+        shot = self._private_screenshot(domain)
         try:
-            result = self.fetcher.fetch_both(page_url(domain), str(image_file))
+            result = self.fetcher.fetch_both(page_url(domain), str(shot))
+            # The fetcher writes where it is told; it reports an empty path when the
+            # capture failed.
+            written = shot if result.screenshot_path and shot.exists() else None
+            return self._entry_from_result(domain, domain_name, result, written)
         except Exception as e:
-            logger.error(f"Exception during data collection for {domain}: {e}")
+            logger.error(
+                f"Exception during data collection for {without_userinfo(domain)}: {e}"
+            )
             return self._failure_entry(domain, domain_name, str(e))
-        # The fetcher writes where it is told; it reports an empty path when the
-        # capture failed.
-        written = image_file if result.screenshot_path else None
-        return self._entry_from_result(domain, domain_name, result, written)
+        finally:
+            shot.unlink(missing_ok=True)
+
+    def _private_screenshot(self, url: str) -> Path:
+        """A screenshot path no other fetch writes to, beside the cached ones.
+
+        Args:
+            url: A domain or URL, as the caller gave it.
+
+        Returns:
+            Path: ``images/<stem>.<random>.partial``.
+        """
+        name = f"{self._cache_stem(url)}.{uuid.uuid4().hex}.partial"
+        return self.images_dir / name
 
     def collect_batch(
         self,
@@ -531,28 +611,30 @@ class DataCollector:
 
         if first_input:
             pages = list(first_input)
+            shots = [self._private_screenshot(first_input[p]) for p in pages]
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
                         [page_url(first_input[p]) for p in pages],
-                        [str(self._paths(first_input[p])[1]) for p in pages],
+                        [str(shot) for shot in shots],
                     )
                 )
+                # Results come back one per page, in order: pair them by position. The
+                # URL a result reports cannot say which of two spellings it answers.
+                for page, shot, result in zip(pages, shots, fetch_results, strict=True):
+                    domain = first_input[page]
+                    by_page[page] = self._entry_from_result(
+                        domain,
+                        domain_of(domain),
+                        result,
+                        shot if result.screenshot_path and shot.exists() else None,
+                    )
             finally:
                 loop.close()
-            # Results come back one per page, in order: pair them by position. The
-            # URL a result reports cannot say which of two spellings it answers.
-            for page, result in zip(pages, fetch_results, strict=True):
-                domain = first_input[page]
-                # The batch fetcher writes where it is told and reports it.
-                written = (
-                    Path(result.screenshot_path) if result.screenshot_path else None
-                )
-                by_page[page] = self._entry_from_result(
-                    domain, domain_of(domain), result, written
-                )
+                for shot in shots:
+                    shot.unlink(missing_ok=True)
 
         # One entry per input occurrence, in input order, each its own dict.
         return [{**by_page[page_url(d)], "url": d} for d in domains]
