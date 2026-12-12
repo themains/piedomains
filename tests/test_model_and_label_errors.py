@@ -191,3 +191,51 @@ def test_mentioning_a_label_is_not_an_answer(reply):
 def test_categories_must_be_a_list_of_names(bad):
     with pytest.raises(ValueError, match="list of non-empty strings"):
         LLMConfig(provider="openai", model="fake", categories=bad)
+
+
+@pytest.mark.parametrize("mode", ["text", "image", "multimodal"])
+def test_an_llm_run_answers_every_input_in_order(pages, tmp_path, mode):
+    """Pages that were not fetched, or lacked what the mode needs, had no row."""
+    from piedomains.llm import classifier as module
+
+    first, gone, second = pages["domains"]
+    thin = {
+        **second,
+        "url": "thin.example",
+        "domain": "thin.example",
+        "text_path": None,
+        "error": "only 11 words",
+        "error_code": "thin_content",
+    }
+    blind = {**second, "url": "blind.example", "domain": "blind.example"}
+    blind["image_path"] = None
+    entries = [gone, first, thin, blind, {**second, "url": "https://second.example/a"}]
+    with patch.object(module.litellm, "completion") as provider:
+        facade = DomainClassifier(str(tmp_path))
+        facade.configure_llm("openai", "fake", categories=["shopping"])
+        provider.reset_mock()
+        provider.return_value = _reply('{"category": "shopping", "confidence": 0.9}')
+        with patch.object(
+            facade, "collect_content", return_value={**pages, "domains": entries}
+        ):
+            rows = facade.classify_by_llm([e["url"] for e in entries], mode=mode)
+    assert [r["url"] for r in rows] == [e["url"] for e in entries]
+    assert [r["error_code"] for r in rows] == [
+        "dns_error",
+        None,
+        "thin_content" if mode == "text" else None,
+        "missing_screenshot" if mode == "image" else None,
+        None,
+    ]
+    assert [r["status"] for r in rows] == [
+        "failed" if r["error_code"] else "ok" for r in rows
+    ]
+    assert len({frozenset(r) for r in rows}) == 1
+    assert provider.call_count == sum(r["status"] == "ok" for r in rows)
+
+
+def test_a_bad_mode_is_refused_before_anything_is_fetched(llm):
+    facade, provider = llm
+    with pytest.raises(ValueError, match="mode must be one of"):
+        facade.classify_by_llm(["first.example"], mode="images")
+    facade.collect_content.assert_not_called()

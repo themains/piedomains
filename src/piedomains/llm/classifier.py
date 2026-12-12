@@ -21,8 +21,16 @@ from .response_parser import parse_llm_response
 
 logger = get_logger(__name__)
 
+MODES = ("text", "image", "multimodal")
+
 # Used when the caller configures no categories.
 _DEFAULT_CATEGORIES = ["news", "shopping", "social", "tech", "finance", "education"]
+
+
+_NOTHING_COLLECTED = (
+    ErrorCode.MISSING_INPUT_PATH.value,
+    ErrorCode.MISSING_SCREENSHOT.value,
+)
 
 
 def _one_category(result: dict) -> list[dict[str, float | str]]:
@@ -375,19 +383,20 @@ class LLMClassifier:
         """
         from ..extract.text import TextProcessor
 
-        if mode not in ("text", "image", "multimodal"):
-            return {"error": f"Invalid mode: {mode}"}
-        if mode != "image" and not text_path:
-            return {"error": f"Missing text_path for {mode} mode"}
-        if mode != "text" and not image_path:
+        if mode == "text" and not text_path:
             return {
-                "error": f"Missing image_path for {mode} mode",
+                "error": "No page text was collected",
+                "error_code": ErrorCode.MISSING_INPUT_PATH.value,
+            }
+        if mode == "image" and not image_path:
+            return {
+                "error": "No screenshot was collected",
                 "error_code": ErrorCode.MISSING_SCREENSHOT.value,
             }
 
         # Joining an absolute path replaces cache_dir.
         text = ""
-        if mode != "image":
+        if mode != "image" and text_path:
             try:
                 html = (Path(cache_dir) / str(text_path)).read_text(encoding="utf-8")
             except FileNotFoundError:
@@ -402,9 +411,9 @@ class LLMClassifier:
                 [domain], {domain: text}, custom_instructions
             )
         else:
-            shot = str(Path(cache_dir) / str(image_path))
+            shots = {domain: str(Path(cache_dir) / image_path)} if image_path else {}
             (answer,) = self.classify_multimodal(
-                [domain], {domain: text}, {domain: shot}, custom_instructions
+                [domain], {domain: text}, shots, custom_instructions
             )
         return {
             "category": answer["category"],
@@ -435,6 +444,9 @@ class LLMClassifier:
         Returns:
             List of classification result dictionaries (JSON format)
 
+        Raises:
+            ValueError: If ``mode`` is not one of ``MODES``.
+
         Example:
             >>> classifier = LLMClassifier(config)
             >>> data = [{"domain": "cnn.com", "text_path": "html/cnn.com.html", ...}]
@@ -442,6 +454,8 @@ class LLMClassifier:
             >>> print(results[0]["category"])
             news
         """
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
         results = []
 
         for domain_data in data_paths:
@@ -487,6 +501,12 @@ class LLMClassifier:
                 result["categories"] = _one_category(result)
             except Exception as e:
                 result["error"] = f"Classification error: {e}"
+            if not text_path and result["error_code"] in _NOTHING_COLLECTED:
+                # The fetcher knows why there is no text (the page rendered 11 words).
+                result["error"] = domain_data.get("error") or result["error"]
+                result["error_code"] = (
+                    domain_data.get("error_code") or result["error_code"]
+                )
 
             results.append(result)
 
@@ -531,7 +551,7 @@ class LLMClassifier:
             custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
-            List of classification result dictionaries (JSON format)
+            list[dict]: One row per fetched page, in order.
 
         Example:
             >>> from piedomains import DataCollector
@@ -539,38 +559,16 @@ class LLMClassifier:
             >>> data = collector.collect(["cnn.com"])
             >>> classifier = LLMClassifier(config)
             >>> results = classifier.classify_from_data(data, mode="multimodal")
-
-
-        Raises:
-            ValueError: If an argument is invalid.
         """
         # Extract domain data from collection metadata
         domains_data = collection_data.get("domains", [])
 
-        # Filter based on mode requirements
-        if mode == "text":
-            valid_domains = [
-                d for d in domains_data if d.get("fetch_success") and d.get("text_path")
-            ]
-        elif mode == "image":
-            valid_domains = [
-                d
-                for d in domains_data
-                if d.get("fetch_success") and d.get("image_path")
-            ]
-        elif mode == "multimodal":
-            valid_domains = [
-                d
-                for d in domains_data
-                if d.get("fetch_success") and d.get("text_path") and d.get("image_path")
-            ]
-        else:
-            raise ValueError(
-                f"Invalid mode: {mode}. Must be 'text', 'image', or 'multimodal'"
-            )
+        # On fetch_success alone, as the other classifiers do: a page that lacks what the
+        # mode needs gets a row that says so.
+        valid_domains = [d for d in domains_data if d.get("fetch_success")]
 
         if not valid_domains:
-            logger.warning(f"No valid domains found for {mode} mode in collection")
+            logger.warning("No fetched pages in the collection")
             return []
 
         # Extract cache_dir from collection config for path resolution

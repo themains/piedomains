@@ -360,6 +360,7 @@ run = classifier.classify_by_llm(
 )
 ```
 
+You get one row per input, in order, with the same fields as `classify()`.
 An answer outside `categories` is a failed row with `llm_error`.
 `custom_instructions` can say how to choose, but cannot add a label.
 
