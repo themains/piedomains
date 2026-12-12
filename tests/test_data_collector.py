@@ -48,11 +48,16 @@ class TestDataCollector(unittest.TestCase):
             url="https://example.com",
             success=True,
             html="<html><head><title>Test</title></head><body>Test content</body></html>",
-            screenshot_path=str(Path(self.temp_dir) / "images" / "example.com.png"),
             title="Test Site",
             error=None,
         )
-        mock_fetcher.fetch_both.return_value = mock_result
+
+        def fetch(_url, shot):
+            Path(shot).write_bytes(b"png")
+            mock_result.screenshot_path = shot
+            return mock_result
+
+        mock_fetcher.fetch_both.side_effect = fetch
 
         # Create collector with mocked fetcher
         collector = DataCollector(cache_dir=self.temp_dir)
@@ -148,30 +153,27 @@ class TestSeparatedWorkflow(unittest.TestCase):
         """Test DomainClassifier.collect_content method."""
         classifier = DomainClassifier(cache_dir=self.temp_dir)
 
-        with patch.object(classifier, "_normalize_archive_date") as mock_normalize:
-            mock_normalize.return_value = None
+        with patch("piedomains.collection.DataCollector") as mock_collector_class:
+            mock_collector = MagicMock()
+            mock_collector_class.return_value = mock_collector
 
-            with patch("piedomains.collection.DataCollector") as mock_collector_class:
-                mock_collector = MagicMock()
-                mock_collector_class.return_value = mock_collector
+            mock_collector.collect.return_value = {
+                "collection_id": "test-789",
+                "domains": [{"domain": "test.com", "fetch_success": True}],
+            }
 
-                mock_collector.collect.return_value = {
-                    "collection_id": "test-789",
-                    "domains": [{"domain": "test.com", "fetch_success": True}],
-                }
+            # Test collect_content
+            result = classifier.collect_content(["test.com"])
 
-                # Test collect_content
-                result = classifier.collect_content(["test.com"])
+            # Verify collector was called correctly
+            mock_collector_class.assert_called_once_with(
+                cache_dir=self.temp_dir, archive_date=None
+            )
+            mock_collector.collect.assert_called_once_with(
+                ["test.com"], collection_id=None, use_cache=True
+            )
 
-                # Verify collector was called correctly
-                mock_collector_class.assert_called_once_with(
-                    cache_dir=self.temp_dir, archive_date=None
-                )
-                mock_collector.collect.assert_called_once_with(
-                    ["test.com"], collection_id=None, use_cache=True
-                )
-
-                self.assertEqual(result["collection_id"], "test-789")
+            self.assertEqual(result["collection_id"], "test-789")
 
     @patch("piedomains.classify.text.TextClassifier.load_models")
     @patch("piedomains.extract.text.TextProcessor.process_html_to_text")
@@ -353,23 +355,24 @@ class TestScreenshotWithoutText(unittest.TestCase):
         from piedomains.fetch import FetchResult
         from piedomains.outcomes import ErrorCode
 
-        shot = Path(self.temp_dir) / "images" / "espn.com.png"
-        shot.parent.mkdir(parents=True, exist_ok=True)
-        shot.write_bytes(b"not really a png")
-
         mock_fetcher = MagicMock()
         mock_get_fetcher.return_value = mock_fetcher
+
         # What the fetcher now returns for a page below the token floor: the
         # screenshot, no HTML or text, and the reason.
-        mock_fetcher.fetch_both.return_value = FetchResult(
-            url="https://espn.com",
-            success=True,
-            html="",
-            text="",
-            screenshot_path=str(shot),
-            error="page rendered only 11 words, below the 30-word floor",
-            error_code=ErrorCode.THIN_CONTENT.value,
-        )
+        def fetch(url, shot):
+            Path(shot).write_bytes(b"not really a png")
+            return FetchResult(
+                url=url,
+                success=True,
+                html="",
+                text="",
+                screenshot_path=shot,
+                error="page rendered only 11 words, below the 30-word floor",
+                error_code=ErrorCode.THIN_CONTENT.value,
+            )
+
+        mock_fetcher.fetch_both.side_effect = fetch
 
         row = DataCollector(cache_dir=self.temp_dir).collect(
             ["espn.com"], save_metadata=False

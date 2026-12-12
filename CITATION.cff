@@ -7,5 +7,5 @@ authors:
   given-names: "Gaurav"
 title: "piedomains: Predict the kind of content hosted by a domain based on domain name and content"
 version: 0.17.0
-date-released: 2026-12-11
+date-released: 2026-12-12
 url: "https://github.com/themains/piedomains"

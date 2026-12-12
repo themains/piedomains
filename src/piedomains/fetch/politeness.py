@@ -30,14 +30,15 @@ in ``__init__`` -- a ``Lock`` bound to a dead loop raises when awaited from a ne
 from __future__ import annotations
 
 import asyncio
-import logging
 import random
 import time
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-logger = logging.getLogger(__name__)
+from ..logs import get_logger
+
+logger = get_logger(__name__)
 
 __all__ = ["HostThrottle", "RobotsCache", "user_agent_token"]
 
@@ -107,6 +108,7 @@ class RobotsCache:
         """
         import aiohttp
 
+        answered = False
         try:
             timeout = aiohttp.ClientTimeout(total=self.timeout)
             headers = {"User-Agent": self.user_agent}
@@ -122,16 +124,27 @@ class RobotsCache:
                     proxy=self.proxy or None,
                 ) as response,
             ):
+                answered = True
                 if response.status >= 500:
                     return None, False
                 if response.status >= 400:
                     # No robots.txt means everything is allowed.
                     return "", True
-                body = await response.content.read(MAX_ROBOTS_BYTES + 1)
-                if len(body) > MAX_ROBOTS_BYTES:
-                    return None, False
+                # One read(n) returns whatever has arrived, which can be the first
+                # packet of the file; rules parsed from part of it can allow what
+                # the rest disallows. Read to the end, stopping past the limit.
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    body += chunk
+                    if len(body) > MAX_ROBOTS_BYTES:
+                        return None, False
                 return body.decode("utf-8", errors="replace"), True
         except Exception as exc:
+            # The host has rules and the transfer broke off: what is missing may forbid
+            # the page.
+            if answered:
+                logger.debug("robots.txt cut short for %s: %s", origin, exc)
+                return None, False
             # Fail *open* when the host itself is unreachable, and let the real fetch
             # report the accurate reason. Failing closed here would label an
             # unresolvable domain `robots_blocked`, which says the host refused us when
@@ -150,7 +163,8 @@ class RobotsCache:
             tuple[Any, bool]: The parsed rules and whether the origin answered.
         """
         parts = urlsplit(url)
-        origin = f"{parts.scheme}://{parts.netloc}"
+        # Without any user name or password: robots.txt is public, and this is logged.
+        origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
 
         hit = self._cache.get(origin)
         if hit is not None and (time.monotonic() - hit.fetched_at) < self.ttl:
@@ -207,9 +221,8 @@ class HostThrottle:
 
     Two separate limits, because they answer different questions. The semaphore bounds how
     much work we do at once; the per-host lock plus delay bounds how hard we lean on any
-    one server. ``max_parallel`` in this project bounds browser *contexts*, not
-    navigations -- one page is opened per URL and all of them are gathered at once -- so
-    without this a batch of 500 hits 500 pages simultaneously.
+    one server. ``max_parallel`` bounds the pages one batch has in flight; this
+    semaphore bounds navigations across every fetcher and batch in the process.
 
     Every public entry point builds a fresh event loop, and the fetcher keeps one throttle
     across batches. asyncio primitives bind to the first loop that waits on them, so the

@@ -15,6 +15,8 @@ from piedomains.llm.config import LLMConfig
 from piedomains.llm.prompts import get_classification_prompt, get_multimodal_prompt
 from piedomains.llm.response_parser import parse_llm_response
 
+CATEGORIES = ["news", "shopping"]
+
 
 class TestLLMConfig(unittest.TestCase):
     """Test LLM configuration."""
@@ -167,7 +169,7 @@ class TestResponseParser(unittest.TestCase):
         }
         """
 
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "news")
         self.assertEqual(result["confidence"], 0.95)
@@ -187,7 +189,7 @@ class TestResponseParser(unittest.TestCase):
         ```
         """
 
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "shopping")
         self.assertEqual(result["confidence"], 0.88)
@@ -195,16 +197,16 @@ class TestResponseParser(unittest.TestCase):
     def test_parse_invalid_response(self):
         """Test handling of invalid responses."""
         with self.assertRaises(ValueError):
-            parse_llm_response("")
+            parse_llm_response("", CATEGORIES)
 
         with self.assertRaises(ValueError):
-            parse_llm_response("This is not JSON at all")
+            parse_llm_response("This is not JSON at all", CATEGORIES)
 
     def test_confidence_validation(self):
         """Test confidence value validation."""
         # Test out-of-range confidence
         response = """{"category": "news", "confidence": 1.5}"""
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "news")
         self.assertEqual(result["confidence"], 1.0)  # Should be clamped
@@ -213,7 +215,7 @@ class TestResponseParser(unittest.TestCase):
         """Test handling of missing required fields."""
         # Missing category
         with self.assertRaises(ValueError):
-            parse_llm_response('{"confidence": 0.9}')
+            parse_llm_response('{"confidence": 0.9}', CATEGORIES)
 
 
 class TestDomainClassifierLLM(unittest.TestCase):
@@ -334,6 +336,8 @@ class TestClassifyFromPaths(unittest.TestCase):
                 "category": "news",
                 "confidence": 0.9,
                 "reasoning": "looks like news",
+                "error": None,
+                "error_code": None,
             }
         ]
         with patch.object(LLMClassifier, "classify_text", return_value=payload):

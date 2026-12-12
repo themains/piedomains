@@ -37,14 +37,14 @@ from __future__ import annotations
 
 import io
 import json
-import logging
 import time
 from datetime import date
 from typing import Any
 
+from ..logs import get_logger
 from ..outcomes import ErrorCode
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = ["CommonCrawlRecord", "crawls_for", "fetch_record", "find_record"]
 

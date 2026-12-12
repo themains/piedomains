@@ -18,6 +18,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from piedomains.classify.checkpoints import read_labels, read_sidecar, read_temperature
+from piedomains.classify.image import (
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_IMAGE_REVISION,
+    resolve_image_model,
+)
 from piedomains.classify.text import (
     DEFAULT_TEXT_MODEL,
     DEFAULT_TEXT_REVISION,
@@ -26,19 +31,70 @@ from piedomains.classify.text import (
 
 
 class TestModelResolution(unittest.TestCase):
-    """Which checkpoint gets loaded."""
+    """Which checkpoint, at which revision, gets loaded."""
 
-    def test_defaults_to_the_published_model(self):
-        with patch.dict("os.environ", {}, clear=False):
-            import os
+    def setUp(self):
+        from piedomains.config import configure
 
-            os.environ.pop("PIEDOMAINS_TEXT_MODEL", None)
-            self.assertEqual(resolve_text_model(), DEFAULT_TEXT_MODEL)
+        self.addCleanup(
+            configure,
+            text_model="",
+            image_model="",
+            text_revision="",
+            image_revision="",
+        )
 
-    def test_environment_override_wins(self):
+    def test_defaults_to_the_pinned_published_model(self):
+        self.assertEqual(
+            resolve_text_model(), (DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION)
+        )
+        self.assertEqual(
+            resolve_image_model(), (DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_REVISION)
+        )
+
+    def test_any_published_revision_can_be_asked_for(self):
+        from piedomains.config import configure
+
+        configure(text_revision="v2", image_revision="main")
+        self.assertEqual(resolve_text_model(), (DEFAULT_TEXT_MODEL, "v2"))
+        self.assertEqual(resolve_image_model(), (DEFAULT_IMAGE_MODEL, "main"))
+
+    def test_the_revision_reaches_the_hub(self):
+        from piedomains.classify.text import TextClassifier
+        from piedomains.config import configure
+
+        configure(text_revision="v2")
+        with (
+            patch("transformers.AutoTokenizer.from_pretrained") as load,
+            self.assertRaises(RuntimeError),
+        ):
+            load.side_effect = OSError("offline")
+            TextClassifier().load_models()
+        load.assert_called_once_with(DEFAULT_TEXT_MODEL, revision="v2")
+
+    def test_the_setting_wins(self):
         """A freshly trained model has to be loadable before it is published."""
+        from piedomains.config import configure
+
+        configure(text_model="models/text-v3", image_model="models/image-v2")
+        self.assertEqual(resolve_text_model(), ("models/text-v3", None))
+        self.assertEqual(resolve_image_model(), ("models/image-v2", None))
+        configure(image_model="someone/else", image_revision="abc123")
+        self.assertEqual(resolve_image_model(), ("someone/else", "abc123"))
+
+    def test_the_environment_variable_reaches_the_setting(self):
+        from piedomains.config import Config
+
         with patch.dict("os.environ", {"PIEDOMAINS_TEXT_MODEL": "models/text-v3"}):
-            self.assertEqual(resolve_text_model(), "models/text-v3")
+            self.assertEqual(Config().text_model, "models/text-v3")
+
+    def test_a_later_setting_beats_the_environment(self):
+        """configure() used to lose to a model variable already in the environment."""
+        from piedomains.config import configure
+
+        with patch.dict("os.environ", {"PIEDOMAINS_TEXT_MODEL": "models/from-env"}):
+            configure(text_model="models/configured")
+            self.assertEqual(resolve_text_model()[0], "models/configured")
 
 
 class TestSidecarFiles(unittest.TestCase):

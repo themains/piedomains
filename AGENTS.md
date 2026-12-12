@@ -59,6 +59,7 @@ the page is reduced to what the models read, and the models classify it.
 | `classify/checkpoints.py` | The files beside the weights: label order, calibration, fusion weights |
 | `llm/` | litellm-based classification (`llm/classifier.py`) |
 | `api.py` | `DomainClassifier` facade; `_run` collects, classifies, annotates, reports |
+| `inputs.py` | Argument checks shared by the facade, collector and fetchers |
 | `outcomes.py` | `Stage`/`ErrorCode` taxonomy and run-report builder |
 | `config.py` | Typed settings (pydantic-settings) |
 | `logs.py` | Logging, with JSON output and a bound `run_id` |

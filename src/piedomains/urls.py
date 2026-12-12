@@ -17,12 +17,20 @@ tracking parameters and returns ``""`` on bad input; ``yarl`` drops an empty ``?
 through ``idna`` (UTS #46), the maintained IDNA library.
 """
 
+import ipaddress
+import re
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import idna
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# An ASCII host, as DNS serves them. IDNA is stricter: it refuses `my_site.example` and
+# `r3---sn-abc.example`, which are names in real use, so only others go to ``idna``.
+_ASCII_HOST = re.compile(r"(?=.{1,254}$)[a-z0-9_-]{1,63}(\.[a-z0-9_-]{1,63})*\.?")
+_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*")
+# A user name and password: everything up to the last `@` before the path.
+_USERINFO = re.compile(r"^((?:[a-zA-Z][a-zA-Z0-9+.-]*:(?=/))?/*)[^/?#]*@")
 
 
 class _Parts(NamedTuple):
@@ -46,9 +54,10 @@ def host_key(host: str) -> str:
         ValueError: When the host is not a valid name (an empty label, say).
     """
     host = host.strip().lower()
-    if ":" in host:  # IPv6
+    if ":" in host:  # IPv6, or not a host at all (`a.com:443`)
+        ipaddress.IPv6Address(host.strip("[]"))
         return host if host.startswith("[") else f"[{host}]"
-    if host.replace(".", "").isdigit():  # IPv4
+    if _ASCII_HOST.fullmatch(host) and "xn--" not in host:  # IPv4 included
         return host
     try:
         return idna.encode(host, uts46=True).decode("ascii")
@@ -63,12 +72,15 @@ def _split(text: str) -> _Parts | None:
         text: A domain or URL, as the caller gave it.
 
     Returns:
-        _Parts | None: The parts, or None when the input names no valid host.
+        _Parts | None: The parts, or None when the input names no valid host, or
+        names a scheme that is not fetched (`ftp://files.example`).
     """
     scheme, sep, rest = text.partition("://")
     if sep and scheme.lower() in _DEFAULT_PORTS:
         scheme = scheme.lower()
-    else:  # a bare host, `host:port/path`, or a scheme we do not fetch
+    elif sep and _SCHEME.fullmatch(scheme):
+        return None
+    else:  # a bare host, or `host:port/path`
         scheme, rest = "https", text
     try:
         parts = urlsplit(f"{scheme}://{rest}")
@@ -77,6 +89,9 @@ def _split(text: str) -> _Parts | None:
         host = host_key(parts.hostname)
         port = parts.port
     except ValueError:
+        return None
+    # Unencoded, a space in a password also hides it from log redaction.
+    if any(c.isspace() for c in parts.netloc):
         return None
     return _Parts(
         scheme=scheme,
@@ -97,8 +112,8 @@ def page_url(text: str) -> str:
         text: A domain or URL, as the caller gave it.
 
     Returns:
-        str: The URL, or the input unchanged if it names no valid host (a truncated
-        IPv6 literal, `./foo/bar`); its fetch then fails on its own.
+        str: The URL, or the input unchanged if it cannot be fetched (a truncated
+        IPv6 literal, `./foo/bar`, `ftp://files.example`); see ``is_fetchable``.
     """
     p = _split(text)
     if p is None:
@@ -112,6 +127,30 @@ def page_url(text: str) -> str:
     return f"{p.scheme}://{netloc}{after}"
 
 
+def is_fetchable(text: str) -> bool:
+    """Whether an input names an http or https page on a valid host.
+
+    Args:
+        text: A domain or URL, as the caller gave it.
+
+    Returns:
+        bool: False for `https://a..example`, `ftp://files.example`, `./foo/bar`.
+    """
+    return _split(text) is not None
+
+
+def without_userinfo(text: str) -> str:
+    """An input as it may be logged or printed: no user name or password.
+
+    Args:
+        text: A domain or URL, as the caller gave it, valid or not.
+
+    Returns:
+        str: The input, with anything before the host's ``@`` removed.
+    """
+    return _USERINFO.sub(lambda m: m.group(1) or "", text)
+
+
 def domain_of(text: str) -> str:
     """The host an input names: `paper.example` for `paper.example?lang=en`.
 
@@ -121,9 +160,10 @@ def domain_of(text: str) -> str:
         text: A domain or URL, as the caller gave it.
 
     Returns:
-        str: The normalized host, or the input unchanged if it names no valid host.
+        str: The normalized host, or the input (without any user name or password)
+        if it cannot be fetched.
     """
     p = _split(text)
     if p is None:
-        return text
+        return without_userinfo(text)
     return p.host + (f":{p.port}" if p.port is not None else "")

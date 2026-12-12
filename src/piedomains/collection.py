@@ -11,14 +11,82 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+from filelock import FileLock
 
 from .config import get_config
 from .fetch import FetchResult, get_fetcher
+from .inputs import archive_date as valid_archive_date
+from .inputs import input_list, positive_count
 from .logs import get_logger
-from .urls import domain_of, page_url
+from .urls import domain_of, page_url, without_userinfo
 
-_SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
+_SAFE_STEM = re.compile(r"[a-z0-9_\[][a-z0-9.\-_:\[\]]*")
+_MAX_STEM = 240
 logger = get_logger()
+
+
+# What a fetch record keeps: everything about the fetch, nothing about the input.
+_RECORD_FIELDS = (
+    "text_path",
+    "image_path",
+    "source",
+    "snapshot_timestamp",
+    "date_time_collected",
+    "fetch_success",
+    "error",
+    "error_code",
+    "title",
+    "meta_description",
+)
+
+
+def _sha256(path: Path) -> str:
+    """Checksum a file.
+
+    Args:
+        path: The file.
+
+    Returns:
+        str: Its SHA-256, in hex.
+    """
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def cache_stem(url: str, archive_date: str | None = None) -> str:
+    """Build the cache filename stem for an input.
+
+    A page other than the site root gets its own key, made from a hash of its path
+    and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
+    shared one set of files and one prediction. The archive date is part of the
+    key too, or a live fetch and a 2010 snapshot overwrite each other.
+
+    Args:
+        url: A domain or URL, as the caller gave it.
+        archive_date: The archive date the files were collected for, if any.
+    archive_date: The archive date the files were collected for, if any.
+
+    Returns:
+        str: Filename stem, unique per (page, archive_date).
+    """
+    stem = domain_of(url)
+    page = page_url(url)
+    # An input that names no valid host comes back as typed, and may hold path
+    # separators (`./foo/bar`): it gets a name that is only a hash.
+    if not _SAFE_STEM.fullmatch(stem):
+        stem = "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
+    # The site root over https keeps the bare stem; any other page gets a hash of
+    # its full identity, so pages that differ only by scheme, a trailing slash or
+    # a fragment route never share files.
+    elif page != f"https://{stem}/":
+        stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
+    # A host can have 253 characters and a file name 255, suffixes included.
+    if len(stem) > _MAX_STEM:
+        stem = "long_" + hashlib.sha256(page.encode()).hexdigest()[:24]
+    if archive_date:
+        stem += f"@{archive_date}"
+    return stem
 
 
 class DataCollector:
@@ -46,11 +114,12 @@ class DataCollector:
         Args:
             cache_dir: Directory for storing collected data
             archive_date: Date for archive.org snapshots (YYYYMMDD format)
-            max_parallel: Maximum parallel fetching operations
+            max_parallel: Pages fetched at once. ``None`` uses the fetcher's setting;
+                below 1 raises ``ValueError``, as does a malformed ``archive_date``.
         """
         self.config = get_config()
         self.cache_dir = Path(cache_dir)
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
 
         # Create organized directory structure
         self.html_dir = self.cache_dir / "html"
@@ -86,7 +155,8 @@ class DataCollector:
         """Collect data for domains and return structured metadata.
 
         Args:
-            domains: List of domain names or URLs to collect data for
+            domains: List of domain names or URLs to collect data for. A single
+                string raises ``TypeError``.
             collection_id: Optional identifier for this collection (auto-generated if None)
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
@@ -100,10 +170,10 @@ class DataCollector:
             >>> print(data["domains"][0]["text_path"])
             html/cnn.com.html
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -152,12 +222,7 @@ class DataCollector:
         return metadata
 
     def _cache_stem(self, url: str) -> str:
-        """Build the cache filename stem for an input.
-
-        A page other than the site root gets its own key, made from a hash of its path
-        and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
-        shared one set of files and one prediction. The archive date is part of the
-        key too, or a live fetch and a 2010 snapshot overwrite each other.
+        """Build the cache filename stem for an input; see ``cache_stem``.
 
         Args:
             url: A domain or URL, as the caller gave it.
@@ -165,20 +230,7 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        stem = domain_of(url)
-        page = page_url(url)
-        # An input that names no valid host comes back as typed, and may hold path
-        # separators (`./foo/bar`): it gets a name that is only a hash.
-        if not _SAFE_STEM.fullmatch(stem):
-            return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
-        # The site root over https keeps the bare stem; any other page gets a hash of
-        # its full identity, so pages that differ only by scheme, a trailing slash or
-        # a fragment route never share files.
-        if page != f"https://{stem}/":
-            stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
-        if self.archive_date:
-            stem += f"@{self.archive_date}"
-        return stem
+        return cache_stem(url, self.archive_date)
 
     def _paths(self, url: str) -> tuple[Path, Path, Path]:
         """Cache files for an input: HTML, screenshot, and the record of the fetch.
@@ -223,10 +275,41 @@ class DataCollector:
         except (OSError, ValueError):
             # Missing, unreadable or truncated: a miss, not a crash.
             return None
-        if not isinstance(saved, dict) or not saved.get("fetch_success"):
+        if not self._describes(saved, html_file, image_file):
             return None
+        saved = {k: saved[k] for k in _RECORD_FIELDS}
         logger.info(f"Using cached data for {domain_name}")
+        # The files whose checksums were compared, whatever paths the record holds.
+        saved["text_path"] = str(html_file.relative_to(self.cache_dir))
+        saved["image_path"] = str(image_file.relative_to(self.cache_dir))
         return {**saved, "url": url, "domain": domain_name, "cached": True}
+
+    def _describes(self, saved: Any, html_file: Path, image_file: Path) -> bool:
+        """Whether a fetch record is complete and is about the files now on disk.
+
+        Two refreshes of one page can overlap and leave one's HTML beside the other's
+        screenshot. The checksums say whether both files came from the fetch on record.
+
+        Args:
+            saved: The parsed record.
+            html_file: The page's cached HTML.
+            image_file: The page's cached screenshot.
+
+        Returns:
+            bool: False for a partial record, or files from another fetch.
+        """
+        if not isinstance(saved, dict) or not saved.get("fetch_success"):
+            return False
+        if not all(k in saved for k in (*_RECORD_FIELDS, "sha256")):
+            return False
+        if saved["source"] not in ("live", "archive"):
+            return False
+        if not isinstance(saved["date_time_collected"], str):
+            return False
+        try:
+            return saved["sha256"] == [_sha256(html_file), _sha256(image_file)]
+        except OSError:
+            return False
 
     @staticmethod
     def _failure_entry(
@@ -262,7 +345,12 @@ class DataCollector:
         }
 
     def _entry_from_result(
-        self, url: str, domain_name: str, result: FetchResult, screenshot: Path | None
+        self,
+        url: str,
+        domain_name: str,
+        result: FetchResult,
+        screenshot: Path | None,
+        use_cache: bool,
     ) -> dict:
         """Save a fetch result to the cache and describe it.
 
@@ -270,32 +358,69 @@ class DataCollector:
             url: The caller's input for this domain.
             domain_name: Parsed domain name.
             result: What the fetcher returned.
-            screenshot: Where the screenshot was written, or ``None`` if none was.
+            screenshot: This fetch's own screenshot file, moved into the cache here,
+                or ``None`` if none was written.
+            use_cache: Whether a copy another caller saved meanwhile will do.
 
         Returns:
             dict: The entry, with every field present.
         """
         if not result.success:
-            logger.warning(f"Failed to fetch data for {url}: {result.error}")
+            logger.warning(
+                f"Failed to fetch data for {without_userinfo(url)}: {result.error}"
+            )
             return self._failure_entry(
                 url, domain_name, result.error, result.error_code
             )
 
-        html_file, image_file, record = self._paths(url)
+        # One writer at a time, across threads and processes, so the files and the entry
+        # returned for them are always one fetch's.
         try:
-            # A refresh that yields less than the cached copy must not leave the old
-            # files behind.
-            if result.html:
-                html_file.write_text(result.html, encoding="utf-8")
-            else:
-                html_file.unlink(missing_ok=True)
-            if screenshot is None:
-                image_file.unlink(missing_ok=True)
+            with FileLock(self.cache_dir / ".lock"):
+                # Someone else fetched this page while we did, and may be reading the
+                # files now. Replacing them would put our content under their entry.
+                if use_cache and (theirs := self._cached_entry(url, domain_name)):
+                    return theirs
+                return self._save(url, domain_name, result, screenshot)
         except OSError as e:
-            logger.error(f"Could not save {url} to the cache: {e}")
+            logger.error(f"Could not save {without_userinfo(url)} to the cache: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not save to cache: {e}"
             )
+
+    def _save(
+        self, url: str, domain_name: str, result: FetchResult, screenshot: Path | None
+    ) -> dict:
+        """Write a successful fetch's files and record, holding the cache lock.
+
+        Args:
+            url: The caller's input for this domain.
+            domain_name: Parsed domain name.
+            result: What the fetcher returned.
+            screenshot: This fetch's own screenshot file, or ``None``.
+
+        Returns:
+            dict: The entry, with every field present. A file that cannot be written
+            raises ``OSError``.
+        """
+        html_file, image_file, record = self._paths(url)
+        # Checksums of what this fetch produced, taken before the files reach their
+        # shared names, where an overlapping refresh can replace them.
+        html = result.html.encode("utf-8", errors="replace")
+        sums = [
+            hashlib.sha256(html).hexdigest(),
+            _sha256(screenshot) if screenshot else None,
+        ]
+        # A refresh that yields less than the cached copy must not leave the old
+        # files behind.
+        if html:
+            html_file.write_bytes(html)
+        else:
+            html_file.unlink(missing_ok=True)
+        if screenshot is None:
+            image_file.unlink(missing_ok=True)
+        else:
+            screenshot.replace(image_file)
 
         entry = {
             "url": url,
@@ -306,7 +431,7 @@ class DataCollector:
                 str(html_file.relative_to(self.cache_dir)) if result.html else None
             ),
             "image_path": (
-                str(screenshot.relative_to(self.cache_dir)) if screenshot else None
+                str(image_file.relative_to(self.cache_dir)) if screenshot else None
             ),
             # "live" or "archive": a bot-walled page recovered from archive.org is not
             # the site as it stands today, and the caller has to be able to see that.
@@ -323,36 +448,45 @@ class DataCollector:
             "title": result.title or None,
             "meta_description": result.meta_description or None,
         }
-        saved = {k: v for k, v in entry.items() if k not in ("url", "domain", "cached")}
+        saved = {k: entry[k] for k in _RECORD_FIELDS} | {"sha256": sums}
         try:
-            partial = record.with_suffix(".json.partial")
+            partial = record.with_name(f"{uuid.uuid4().hex}.partial")
             partial.write_text(json.dumps(saved), encoding="utf-8")
             partial.replace(record)
         except OSError as e:
             # The files are written and the entry is right; only the next cache hit
             # is lost, and it becomes a fetch.
-            logger.warning(f"Could not save the fetch record for {url}: {e}")
+            logger.warning(
+                f"Could not save the fetch record for {without_userinfo(url)}: {e}"
+            )
         return entry
 
-    def _invalidate(self, url: str, domain_name: str) -> dict | None:
-        """Drop a page's fetch record before its files are replaced.
+    def _begin(self, url: str, domain_name: str, use_cache: bool) -> dict | None:
+        """Answer a page from the cache, or clear its record for a fetch.
 
-        The fetcher writes the screenshot straight to its cache path. If the record
-        survived a refresh that then failed, the next cache hit described the new
-        screenshot with the old fetch: archived HTML, an old capture time, and a
-        live screenshot. With the record gone first, any failure is a cache miss.
+        A refresh that fails, or is interrupted between one file and the next, is then
+        a cache miss rather than an old copy served as if the refresh had worked.
 
         Args:
             url: The caller's input.
             domain_name: Parsed domain name.
+            use_cache: Whether a cached copy will do.
 
         Returns:
-            dict | None: A failure entry if the record could not be removed.
+            dict | None: The cached entry, a failure entry if the record could not be
+            removed, or ``None`` when the page is to be fetched.
         """
+        # First without the lock, so a cache that can only be read still answers.
+        if use_cache and (cached := self._cached_entry(url, domain_name)):
+            return cached
         try:
-            self._paths(url)[2].unlink(missing_ok=True)
+            with FileLock(self.cache_dir / ".lock"):
+                # Again, or a copy saved since the first look would lose its record.
+                if use_cache and (cached := self._cached_entry(url, domain_name)):
+                    return cached
+                self._paths(url)[2].unlink(missing_ok=True)
         except OSError as e:
-            logger.error(f"Could not update the cache for {url}: {e}")
+            logger.error(f"Could not update the cache for {without_userinfo(url)}: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not update the cache: {e}"
             )
@@ -369,21 +503,34 @@ class DataCollector:
             Dictionary with domain collection results
         """
         domain_name = domain_of(domain)
-        if use_cache and (cached := self._cached_entry(domain, domain_name)):
-            return cached
-        if failure := self._invalidate(domain, domain_name):
-            return failure
+        if entry := self._begin(domain, domain_name, use_cache):
+            return entry
 
-        _, image_file, _ = self._paths(domain)
+        shot = self._private_screenshot()
         try:
-            result = self.fetcher.fetch_both(page_url(domain), str(image_file))
+            result = self.fetcher.fetch_both(page_url(domain), str(shot))
+            # The fetcher writes where it is told; it reports an empty path when the
+            # capture failed.
+            written = shot if result.screenshot_path and shot.exists() else None
+            return self._entry_from_result(
+                domain, domain_name, result, written, use_cache
+            )
         except Exception as e:
-            logger.error(f"Exception during data collection for {domain}: {e}")
+            logger.error(
+                f"Exception during data collection for {without_userinfo(domain)}: {e}"
+            )
             return self._failure_entry(domain, domain_name, str(e))
-        # The fetcher writes where it is told; it reports an empty path when the
-        # capture failed.
-        written = image_file if result.screenshot_path else None
-        return self._entry_from_result(domain, domain_name, result, written)
+        finally:
+            shot.unlink(missing_ok=True)
+
+    def _private_screenshot(self) -> Path:
+        """A screenshot path no other fetch writes to, beside the cached ones.
+
+        Returns:
+            Path: ``images/<random>.partial``. Not named for the page: added to a long
+            host name, the random part went past the file system's limit.
+        """
+        return self.images_dir / f"{uuid.uuid4().hex}.partial"
 
     def collect_batch(
         self,
@@ -396,19 +543,21 @@ class DataCollector:
         """Collect data for large batches of domains with optimized parallel processing.
 
         Args:
-            domains: List of domain names or URLs
+            domains: List of domain names or URLs. A single string raises
+                ``TypeError``.
             collection_id: Optional identifier for this collection
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
-            batch_size: Number of domains to process in parallel
+            batch_size: Pages per chunk; each chunk is fetched, then cached.
 
         Returns:
             Dictionary with collection metadata and file paths
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
+        batch_size = positive_count("batch_size", batch_size)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -502,37 +651,38 @@ class DataCollector:
             if page in by_page or page in first_input:
                 continue
             name = domain_of(domain)
-            if use_cache and (cached := self._cached_entry(domain, name)):
-                by_page[page] = cached
-            elif failure := self._invalidate(domain, name):
-                by_page[page] = failure
+            if entry := self._begin(domain, name, use_cache):
+                by_page[page] = entry
             else:
                 first_input[page] = domain
 
         if first_input:
             pages = list(first_input)
+            shots = [self._private_screenshot() for _ in pages]
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
                 fetch_results = loop.run_until_complete(
                     self.fetcher.fetch_batch(
                         [page_url(first_input[p]) for p in pages],
-                        [str(self._paths(first_input[p])[1]) for p in pages],
+                        [str(shot) for shot in shots],
                     )
                 )
+                # Results come back one per page, in order: pair them by position. The
+                # URL a result reports cannot say which of two spellings it answers.
+                for page, shot, result in zip(pages, shots, fetch_results, strict=True):
+                    domain = first_input[page]
+                    by_page[page] = self._entry_from_result(
+                        domain,
+                        domain_of(domain),
+                        result,
+                        shot if result.screenshot_path and shot.exists() else None,
+                        use_cache,
+                    )
             finally:
                 loop.close()
-            # Results come back one per page, in order: pair them by position. The
-            # URL a result reports cannot say which of two spellings it answers.
-            for page, result in zip(pages, fetch_results, strict=True):
-                domain = first_input[page]
-                # The batch fetcher writes where it is told and reports it.
-                written = (
-                    Path(result.screenshot_path) if result.screenshot_path else None
-                )
-                by_page[page] = self._entry_from_result(
-                    domain, domain_of(domain), result, written
-                )
+                for shot in shots:
+                    shot.unlink(missing_ok=True)
 
         # One entry per input occurrence, in input order, each its own dict.
         return [{**by_page[page_url(d)], "url": d} for d in domains]

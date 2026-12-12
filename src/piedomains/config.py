@@ -6,10 +6,13 @@ raises instead of silently falling back to a default, and every default lives he
 rather than at each call site.
 """
 
+import re
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from .urls import host_key
 
 
 def _default_user_agent() -> str:
@@ -39,7 +42,10 @@ class Config(BaseSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_prefix="PIEDOMAINS_", extra="forbid", validate_assignment=True
+        env_prefix="PIEDOMAINS_",
+        extra="forbid",
+        validate_assignment=True,
+        allow_inf_nan=False,
     )
 
     # Network timeouts, seconds.
@@ -67,6 +73,10 @@ class Config(BaseSettings):
     # A local model directory or Hub repo id; empty means the published model.
     text_model: str = ""
     image_model: str = ""
+    # Which version of it: a Hub commit, tag or branch ("main" is the newest). Empty
+    # means the commit this release was tested with, or the newest of another model.
+    text_revision: str = ""
+    image_revision: str = ""
     # Probability floor for the `categories` list. The label set is not mutually
     # exclusive -- `shopping` says what a site does and `automobile` says what it is
     # about, and a car dealership is both -- so the argmax alone throws away a true
@@ -131,7 +141,7 @@ class Config(BaseSettings):
     allow_hosts: Annotated[list[str], NoDecode] = []
     address_cache_ttl: Annotated[float, Field(ge=0)] = 300.0
     dns_timeout: Annotated[float, Field(gt=0)] = 5.0
-    # Route the browser, and robots.txt, through an egress proxy, e.g. Stripe's
+    # Route the browser, robots.txt and archive.org through an egress proxy, e.g. Stripe's
     # Smokescreen (https://github.com/stripe/smokescreen). This is the only thing that
     # closes the redirect and DNS-rebinding gaps the in-process address check cannot:
     # the browser issues a fresh CONNECT for every hop and every subresource, so the
@@ -147,6 +157,9 @@ class Config(BaseSettings):
     archive_memento_rate: Annotated[float, Field(gt=0)] = (
         4  # Memento (content) calls per second
     )
+    # Seconds per archive.org request. Playback of a large capture routinely
+    # outlasts http_timeout, so it has its own.
+    archive_timeout: Annotated[float, Field(gt=0)] = 60
     archive_retries: Annotated[int, Field(ge=0)] = 3  # Retries before giving up
     archive_backoff: Annotated[float, Field(ge=0)] = (
         2  # Exponential backoff base, seconds
@@ -220,6 +233,45 @@ class Config(BaseSettings):
     # A page larger than this is refused (content_too_large).
     max_page_bytes: Annotated[int, Field(gt=0)] = 5 * 1024 * 1024
 
+    @field_validator("playwright_viewport")
+    @classmethod
+    def _check_viewport(cls, value: dict[str, int]) -> dict[str, int]:
+        """Require exactly a positive width and height, which is what Chromium takes.
+
+        Args:
+            value: The viewport.
+
+        Returns:
+            dict[str, int]: The viewport, unchanged.
+
+        Raises:
+            ValueError: If a side is missing, unknown or below 1.
+        """
+        if set(value) != {"width", "height"} or min(value.values()) < 1:
+            raise ValueError("must be {'width': W, 'height': H}, both at least 1")
+        return value
+
+    @field_validator("suspicious_url_patterns")
+    @classmethod
+    def _check_patterns(cls, value: list[str]) -> list[str]:
+        """Refuse a pattern that does not compile, rather than fail on the first URL.
+
+        Args:
+            value: Regular expressions.
+
+        Returns:
+            list[str]: The patterns, unchanged.
+
+        Raises:
+            ValueError: If one is not a valid regular expression.
+        """
+        for pattern in value:
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                raise ValueError(f"{pattern!r} is not a valid pattern: {e}") from e
+        return value
+
     @field_validator("allow_hosts", mode="before")
     @classmethod
     def _split_hosts(cls, value: Any) -> Any:
@@ -233,6 +285,21 @@ class Config(BaseSettings):
         """
         if isinstance(value, str):
             return [h.strip() for h in value.split(",") if h.strip()]
+        return value
+
+    @field_validator("allow_hosts")
+    @classmethod
+    def _valid_hosts(cls, value: list[str]) -> list[str]:
+        """Refuse a name that is no host, which would fail every page's address check.
+
+        Args:
+            value: Host names or IP addresses.
+
+        Returns:
+            list[str]: The hosts, unchanged. An invalid one raises ``ValueError``.
+        """
+        for host in value:
+            host_key(host)
         return value
 
 
@@ -262,7 +329,7 @@ def set_config(config: Config) -> None:
 
 
 def configure(**settings: Any) -> None:
-    """Change settings in effect, by name.
+    """Change settings in effect, by name: all of them, or none if one is invalid.
 
     Args:
         **settings: Setting names and their new values.
@@ -274,5 +341,9 @@ def configure(**settings: Any) -> None:
     unknown = sorted(set(settings) - set(Config.model_fields))
     if unknown:
         raise ValueError(f"not a piedomains setting: {', '.join(unknown)}")
+    # Validated on a copy first, so a bad value leaves the settings as they were.
+    trial = config.model_copy()
     for name, value in settings.items():
-        setattr(config, name, value)
+        setattr(trial, name, value)
+    for name in settings:
+        setattr(config, name, getattr(trial, name))

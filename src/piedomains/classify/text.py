@@ -8,9 +8,18 @@ from typing import Any
 
 from ..config import get_config
 from ..fetch.blocking import is_thin
+from ..inputs import archive_date as valid_archive_date
+from ..inputs import input_list
 from ..logs import get_logger
 from ..outcomes import ErrorCode, Stage
-from .checkpoints import eager_config, read_labels, read_temperature
+from ..urls import domain_of
+from .checkpoints import (
+    ModelLoadError,
+    eager_config,
+    read_labels,
+    read_temperature,
+    resolve_model,
+)
 from .constants import classes
 from .labels import project, top_labels
 
@@ -38,24 +47,20 @@ def _pick_device() -> str:
     return "cpu"
 
 
-def resolve_text_model(latest: bool = False) -> str:
-    """Decide which checkpoint to load.
-
-    A local directory is preferred when one is configured, so a freshly trained
-    model can be evaluated before it is published anywhere.
-
-    Args:
-        latest: Bypass any local cache and re-resolve from the Hub.
+def resolve_text_model() -> tuple[str, str | None]:
+    """Decide which checkpoint, and which revision of it, to load.
 
     Returns:
-        str: A local path or a Hugging Face Hub repo id.
+        tuple[str, str | None]: The ``text_model`` and ``text_revision`` settings, or
+        the published model at its pinned commit where they are empty.
     """
-    configured = os.environ.get("PIEDOMAINS_TEXT_MODEL") or get_config().text_model
-    if configured:
-        return str(configured)
-    if latest:
-        logger.info("latest=True: reloading pinned %s checkpoint", DEFAULT_TEXT_MODEL)
-    return DEFAULT_TEXT_MODEL
+    config = get_config()
+    return resolve_model(
+        config.text_model,
+        config.text_revision,
+        published=DEFAULT_TEXT_MODEL,
+        pinned=DEFAULT_TEXT_REVISION,
+    )
 
 
 class TextClassifier:
@@ -69,7 +74,7 @@ class TextClassifier:
             archive_date: Date for archive.org snapshots
         """
         self.cache_dir = Path(cache_dir or "cache")
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
         self._model: Any = None
         self._tokenizer: Any = None
         self._device: str = "cpu"
@@ -78,7 +83,7 @@ class TextClassifier:
         self._temperature: float = 1.0
         self._max_length: int = get_config().text_max_length
 
-    def load_models(self, latest: bool = False) -> None:
+    def load_models(self) -> None:
         """Load the classifier, its tokenizer, labels and temperature.
 
         The model is a HuggingFace sequence-classification checkpoint written by
@@ -86,16 +91,13 @@ class TextClassifier:
         ``labels.json`` giving class order, and a ``calibration.json`` holding
         the fitted temperature.
 
-        Args:
-            latest: Re-resolve the model even if one is already loaded.
-
         Raises:
-            RuntimeError: If the model cannot be loaded. Deliberately fatal --
+            ModelLoadError: If the model cannot be loaded. Deliberately fatal --
                 this used to substitute a model returning all zeros, so every
                 domain came back as ``adv`` at confidence 0.0, indistinguishable
                 from a real prediction.
         """
-        if self._model is not None and not latest:
+        if self._model is not None:
             return
 
         try:
@@ -104,8 +106,7 @@ class TextClassifier:
                 AutoTokenizer,
             )
 
-            source = resolve_text_model(latest)
-            revision = DEFAULT_TEXT_REVISION if source == DEFAULT_TEXT_MODEL else None
+            source, revision = resolve_text_model()
             self._tokenizer = AutoTokenizer.from_pretrained(source, revision=revision)
             self._model = AutoModelForSequenceClassification.from_pretrained(
                 source,
@@ -122,22 +123,21 @@ class TextClassifier:
             self._temperature = read_temperature(source, revision=revision)
 
             logger.info(
-                f"Loaded text model from {source} on {self._device}: "
+                f"Loaded text model from {source} ({revision or 'no pinned revision'}) on {self._device}: "
                 f"{len(self._labels)} classes, temperature {self._temperature:.3f}"
             )
 
         except Exception as e:
             logger.error(f"Failed to load text models: {e}")
-            raise RuntimeError(
+            raise ModelLoadError(
                 f"Could not load the text classification model: {e}"
             ) from e
 
-    def classify(self, domains: list[str], latest: bool = False) -> list[dict]:
+    def classify(self, domains: list[str]) -> list[dict]:
         """Classify domains using their cached HTML content.
 
         Args:
             domains: List of domain names to classify
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries
@@ -148,7 +148,8 @@ class TextClassifier:
             >>> print(results[0]["category"])
             news
         """
-        self.load_models(latest)
+        domains = input_list(domains)
+        self.load_models()
 
         results = []
 
@@ -179,17 +180,18 @@ class TextClassifier:
 
     def _classify_single_domain(self, domain: str) -> dict:
         """Classify a single domain using its cached HTML file."""
-        html_path = self.cache_dir / "html" / f"{domain}.html"
+        from ..collection import cache_stem
+
+        # Named as the collector names it, so live and dated captures, and pages
+        # other than the root, are found where they were saved.
+        stem = cache_stem(domain, self.archive_date)
+        html_path = self.cache_dir / "html" / f"{stem}.html"
 
         result = {
             "url": domain,
-            "domain": domain,
-            "text_path": str(html_path.relative_to(self.cache_dir)),
-            "image_path": str(
-                (self.cache_dir / "images" / f"{domain}.png").relative_to(
-                    self.cache_dir
-                )
-            ),
+            "domain": domain_of(domain),
+            "text_path": f"html/{stem}.html",
+            "image_path": f"images/{stem}.png",
             "date_time_collected": None,  # Would need to read from metadata if needed
             "model_used": "text/shallalist_ml",
             "category": None,
@@ -212,7 +214,7 @@ class TextClassifier:
             from ..extract.text import TextProcessor
 
             processed_text = TextProcessor.process_html_to_text(html_content)
-            self._score_or_refuse(result, domain, processed_text)
+            self._score_or_refuse(result, result["domain"], processed_text)
 
         except FileNotFoundError:
             result["error"] = f"HTML file not found: {html_path}"
@@ -251,7 +253,15 @@ class TextClassifier:
             result["stage"] = Stage.PROCESS.value
             return
 
-        predictions = self._predict_text(self._model_input(domain, text))
+        try:
+            predictions = self._predict_text(self._model_input(domain, text))
+        except Exception as e:
+            # One page's failure is that row's error, not the run's.
+            logger.error(f"Text classification failed for {domain}: {e}")
+            result["error"] = f"Classification error: {e}"
+            result["error_code"] = ErrorCode.MODEL_ERROR.value
+            result["stage"] = Stage.INFER.value
+            return
         result["category"] = predictions.get("text_label")
         result["confidence"] = predictions.get("text_prob")
         result["categories"] = predictions.get("text_categories") or []
@@ -261,14 +271,12 @@ class TextClassifier:
         self,
         data_paths: list[dict],
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify domains using HTML files from collected data paths.
 
         Args:
             data_paths: List of dicts with domain data containing text_path, domain, etc.
             output_file: Optional path to save JSON results
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -280,7 +288,7 @@ class TextClassifier:
             >>> print(results[0]["category"])
             news
         """
-        self.load_models(latest)
+        self.load_models()
 
         results = []
 
@@ -369,14 +377,12 @@ class TextClassifier:
         self,
         collection_data: dict,
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify domains using collection metadata from DataCollector.
 
         Args:
             collection_data: Collection metadata dict from DataCollector.collect()
             output_file: Optional path to save JSON results
-            latest: Whether to use latest model version
 
         Returns:
             List of classification result dictionaries (JSON format)
@@ -402,7 +408,7 @@ class TextClassifier:
             logger.warning("No valid domains with text data found in collection")
             return []
 
-        return self.classify_from_paths(valid_domains, output_file, latest)
+        return self.classify_from_paths(valid_domains, output_file)
 
     def _predict_text(self, text: str) -> dict:
         """Score one page of text.
@@ -420,7 +426,7 @@ class TextClassifier:
             dict: ``text_label``, ``text_prob``, the full ``text_domain_probs``
             distribution, and ``text_categories`` -- every label above the
             configured threshold. Model errors propagate: the caller records them
-            on the row, where returning empties here left a failed row with no error.
+            on the row as ``model_error``.
         """
         import torch  # pyright: ignore[reportMissingImports]
 

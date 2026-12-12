@@ -14,10 +14,23 @@ import litellm
 from PIL import Image
 
 from ..logs import get_logger
+from ..outcomes import ErrorCode
 from .config import LLMConfig
+from .prompts import get_classification_prompt, get_multimodal_prompt
 from .response_parser import parse_llm_response
 
 logger = get_logger(__name__)
+
+MODES = ("text", "image", "multimodal")
+
+# Used when the caller configures no categories.
+_DEFAULT_CATEGORIES = ["news", "shopping", "social", "tech", "finance", "education"]
+
+
+_NOTHING_COLLECTED = (
+    ErrorCode.MISSING_INPUT_PATH.value,
+    ErrorCode.MISSING_SCREENSHOT.value,
+)
 
 
 def _one_category(result: dict) -> list[dict[str, float | str]]:
@@ -113,44 +126,71 @@ class LLMClassifier:
             raise ValueError("LLM response contained no message content")
         return str(content)
 
-    def _make_request_with_messages(
-        self, messages: list[dict[str, Any]], domain: str
-    ) -> dict[str, Any]:
-        """Make a request with custom message format (for multimodal)."""
+    def _complete(self, content: str | list[dict[str, Any]]) -> str:
+        """Send one user message and return the reply's text.
+
+        Args:
+            content: The prompt, or litellm content parts (text and an image).
+
+        Returns:
+            str: The assistant message content.
+        """
+        response = litellm.completion(
+            **self.config.to_litellm_params(),
+            messages=[{"role": "user", "content": content}],
+        )
+        self._update_usage_stats(response)
+        return self._response_text(response)
+
+    def _answer(self, domain: str, content: str | list[dict[str, Any]]) -> dict:
+        """Ask the model about one domain.
+
+        Args:
+            domain: Domain being classified.
+            content: The prompt, or litellm content parts.
+
+        Returns:
+            dict: ``domain``, ``category``, ``confidence``, ``reasoning``, ``error`` and
+            ``error_code``. A request that fails, or a reply that names no configured
+            category, has no category and is an ``llm_error``.
+        """
         try:
-            response = litellm.completion(
-                **self.config.to_litellm_params(), messages=messages
+            parsed = parse_llm_response(
+                self._complete(content), self.config.categories or _DEFAULT_CATEGORIES
             )
-
-            # Update usage stats
-            self._update_usage_stats(response)
-
-            response_text = self._response_text(response)
-            result = parse_llm_response(response_text)
-            result["domain"] = domain
-
-            return result
-
         except Exception as e:
+            logger.error(f"LLM classification failed for {domain}: {e}")
             self.usage_stats["errors"] += 1
-            raise e
+            return self._no_answer(domain, f"LLM error: {e}", ErrorCode.LLM_ERROR)
+        return {
+            "domain": domain,
+            "category": parsed["category"],
+            "confidence": parsed["confidence"],
+            "reasoning": parsed["reasoning"],
+            "error": None,
+            "error_code": None,
+        }
 
-    def _make_llm_request(self, prompt: str) -> str:
-        """Make a request to the LLM and return response text."""
-        try:
-            response = litellm.completion(
-                **self.config.to_litellm_params(),
-                messages=[{"role": "user", "content": prompt}],
-            )
+    @staticmethod
+    def _no_answer(domain: str, error: str, code: ErrorCode) -> dict:
+        """A result for a domain the model gave no answer for.
 
-            # Update usage stats
-            self._update_usage_stats(response)
+        Args:
+            domain: Domain being classified.
+            error: What went wrong.
+            code: Its error code.
 
-            return self._response_text(response)
-
-        except Exception as e:
-            self.usage_stats["errors"] += 1
-            raise e
+        Returns:
+            dict: The same keys as an answer, with no category.
+        """
+        return {
+            "domain": domain,
+            "category": None,
+            "confidence": None,
+            "reasoning": None,
+            "error": error,
+            "error_code": code.value,
+        }
 
     def _update_usage_stats(self, response: Any) -> None:
         """Update usage statistics."""
@@ -233,74 +273,41 @@ class LLMClassifier:
             "errors": 0,
         }
 
-    def classify_text(self, domains: list[str], content_dict: dict[str, str]):
+    def classify_text(
+        self,
+        domains: list[str],
+        content_dict: dict[str, str],
+        custom_instructions: str | None = None,
+    ) -> list[dict]:
         """Classify domains using text content with LLM.
 
         Args:
             domains: List of domain names
             content_dict: Dict mapping domain to text content
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             list[dict]: One dict per domain with keys: domain, category,
-                confidence, reasoning
+                confidence, reasoning, error, error_code. ``category`` is None when
+                there was no text or the model gave no usable answer.
         """
         results = []
         for domain in domains:
-            text_content = content_dict.get(domain, "")
-            if not text_content.strip():
+            text = content_dict.get(domain, "")
+            if not text.strip():
                 results.append(
-                    {
-                        "domain": domain,
-                        "category": "unknown",
-                        "confidence": 0.0,
-                        "reasoning": "No text content available",
-                    }
+                    self._no_answer(
+                        domain, "No text content available", ErrorCode.EMPTY_TEXT
+                    )
                 )
                 continue
-
-            try:
-                # Create prompt for text classification
-                from .prompts import get_classification_prompt
-
-                categories = self.config.categories or [
-                    "news",
-                    "shopping",
-                    "social",
-                    "tech",
-                    "finance",
-                    "education",
-                ]
-                prompt = get_classification_prompt(domain, text_content, categories)
-
-                # Make LLM request
-                response_text = self._make_llm_request(prompt)
-
-                # Parse LLM response
-                from .response_parser import parse_llm_response
-
-                parsed = parse_llm_response(response_text)
-
-                results.append(
-                    {
-                        "domain": domain,
-                        "category": parsed.get("category", "unknown"),
-                        "confidence": parsed.get("confidence", 0.0),
-                        "reasoning": parsed.get("reasoning", ""),
-                    }
-                )
-
-            except Exception as e:
-                logger.error(f"LLM classification failed for {domain}: {e}")
-                self.usage_stats["errors"] += 1
-                results.append(
-                    {
-                        "domain": domain,
-                        "category": "unknown",
-                        "confidence": 0.0,
-                        "reasoning": f"Error: {e}",
-                    }
-                )
-
+            prompt = get_classification_prompt(
+                domain,
+                text,
+                self.config.categories or _DEFAULT_CATEGORIES,
+                custom_instructions=custom_instructions,
+            )
+            results.append(self._answer(domain, prompt))
         return results
 
     def classify_multimodal(
@@ -308,105 +315,114 @@ class LLMClassifier:
         domains: list[str],
         content_dict: dict[str, str],
         screenshot_dict: dict[str, str],
-    ):
-        """Classify domains using text content and screenshots with LLM.
+        custom_instructions: str | None = None,
+    ) -> list[dict]:
+        """Classify domains using screenshots, with text content where there is any.
 
         Args:
             domains: List of domain names
             content_dict: Dict mapping domain to text content
             screenshot_dict: Dict mapping domain to screenshot path
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
-            list[dict]: One dict per domain with keys: domain, category,
-                confidence, reasoning
+            list[dict]: One dict per domain, as from ``classify_text``. Without a
+                readable screenshot the text alone is used; without either it is a
+                ``missing_screenshot`` error.
         """
         results = []
         for domain in domains:
-            text_content = content_dict.get(domain, "")
-            screenshot_path = screenshot_dict.get(domain, "")
-
-            try:
-                # Encode screenshot to base64
-                image_data_url = None
-                if screenshot_path:
-                    image_data_url = self._encode_image(screenshot_path)
-
-                if not text_content.strip() and not image_data_url:
-                    results.append(
-                        {
-                            "domain": domain,
-                            "category": "unknown",
-                            "confidence": 0.0,
-                            "reasoning": "No text or image content available",
-                        }
+            path = screenshot_dict.get(domain)
+            image = self._encode_image(path) if path else None
+            text = content_dict.get(domain, "")
+            if image is None and not text.strip():
+                # Never ask on the domain name alone: the reply would be a guess.
+                results.append(
+                    self._no_answer(
+                        domain,
+                        f"No text, and no readable screenshot: {path}",
+                        ErrorCode.MISSING_SCREENSHOT,
                     )
-                    continue
-
-                # Create multimodal prompt
-                from .prompts import get_multimodal_prompt
-
-                categories = self.config.categories or [
-                    "news",
-                    "shopping",
-                    "social",
-                    "tech",
-                    "finance",
-                    "education",
-                ]
-                prompt = get_multimodal_prompt(
-                    domain,
-                    text_content,
-                    categories,
-                    has_screenshot=bool(image_data_url),
                 )
-
-                # Make multimodal LLM request with image
-                if image_data_url:
-                    messages = [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": prompt},
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": image_data_url},
-                                },
-                            ],
-                        }
-                    ]
-                    response = self._make_request_with_messages(messages, domain)
-                    response_text = response.get("content", "")
-                else:
-                    # Fall back to text-only if no image
-                    response_text = self._make_llm_request(prompt)
-
-                # Parse LLM response
-                from .response_parser import parse_llm_response
-
-                parsed = parse_llm_response(response_text)
-
-                results.append(
-                    {
-                        "domain": domain,
-                        "category": parsed.get("category", "unknown"),
-                        "confidence": parsed.get("confidence", 0.0),
-                        "reasoning": parsed.get("reasoning", ""),
-                    }
-                )
-
-            except Exception as e:
-                logger.error(f"Multimodal LLM classification failed for {domain}: {e}")
-                self.usage_stats["errors"] += 1
-                results.append(
-                    {
-                        "domain": domain,
-                        "category": "unknown",
-                        "confidence": 0.0,
-                        "reasoning": f"Error: {e}",
-                    }
-                )
-
+                continue
+            prompt = get_multimodal_prompt(
+                domain,
+                text,
+                self.config.categories or _DEFAULT_CATEGORIES,
+                has_screenshot=image is not None,
+                custom_instructions=custom_instructions,
+            )
+            parts = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": image}},
+            ]
+            results.append(self._answer(domain, parts if image else prompt))
         return results
+
+    def _classify_files(
+        self,
+        domain: str,
+        text_path: str | None,
+        image_path: str | None,
+        mode: str,
+        cache_dir: str,
+        custom_instructions: str | None,
+    ) -> dict:
+        """Classify one page from its saved files.
+
+        Args:
+            domain: Domain being classified.
+            text_path: Its HTML file, absolute or relative to ``cache_dir``.
+            image_path: Its screenshot, absolute or relative to ``cache_dir``.
+            mode: "text", "image", or "multimodal".
+            cache_dir: Directory relative paths are under.
+            custom_instructions: Guidance added to the prompt on how to choose
+
+        Returns:
+            dict: The result-row fields the model's answer decides.
+        """
+        from ..extract.text import TextProcessor
+
+        if mode == "text" and not text_path:
+            return {
+                "error": "No page text was collected",
+                "error_code": ErrorCode.MISSING_INPUT_PATH.value,
+            }
+        if mode == "image" and not image_path:
+            return {
+                "error": "No screenshot was collected",
+                "error_code": ErrorCode.MISSING_SCREENSHOT.value,
+            }
+
+        # Joining an absolute path replaces cache_dir.
+        text = ""
+        if mode != "image" and text_path:
+            try:
+                html = (Path(cache_dir) / str(text_path)).read_text(encoding="utf-8")
+                text = TextProcessor.process_html_to_text(html)
+            except FileNotFoundError:
+                if mode == "text" or not image_path:
+                    return {
+                        "error": f"HTML file not found: {text_path}",
+                        "error_code": ErrorCode.MISSING_INPUT_PATH.value,
+                    }
+
+        if mode == "text":
+            (answer,) = self.classify_text(
+                [domain], {domain: text}, custom_instructions
+            )
+        else:
+            shots = {domain: str(Path(cache_dir) / image_path)} if image_path else {}
+            (answer,) = self.classify_multimodal(
+                [domain], {domain: text}, shots, custom_instructions
+            )
+        return {
+            "category": answer["category"],
+            "confidence": answer["confidence"],
+            "reason": answer["reasoning"],
+            "error": answer["error"],
+            "error_code": answer["error_code"],
+        }
 
     def classify_from_paths(
         self,
@@ -414,6 +430,7 @@ class LLMClassifier:
         output_file: str | None = None,
         mode: str = "text",
         cache_dir: str = "cache",
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using files from collected data paths.
 
@@ -423,9 +440,13 @@ class LLMClassifier:
             mode: Classification mode - "text", "image", or "multimodal"
             cache_dir: Directory the ``text_path``/``image_path`` entries are
                 relative to
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
             List of classification result dictionaries (JSON format)
+
+        Raises:
+            ValueError: If ``mode`` is not one of ``MODES``.
 
         Example:
             >>> classifier = LLMClassifier(config)
@@ -434,6 +455,8 @@ class LLMClassifier:
             >>> print(results[0]["category"])
             news
         """
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
         results = []
 
         for domain_data in data_paths:
@@ -457,6 +480,7 @@ class LLMClassifier:
                 "raw_predictions": None,
                 "reason": None,
                 "error": None,
+                "error_code": None,
             }
 
             if not domain:
@@ -465,112 +489,25 @@ class LLMClassifier:
                 continue
 
             try:
-                if mode == "text":
-                    if not text_path:
-                        result["error"] = "Missing text_path for text mode"
-                    else:
-                        # Load HTML from file path
-                        try:
-                            # Resolve path relative to cache directory if it's not absolute
-
-                            if not os.path.isabs(text_path):
-                                resolved_text_path = os.path.join(cache_dir, text_path)
-                            else:
-                                resolved_text_path = text_path
-
-                            with open(resolved_text_path, encoding="utf-8") as f:
-                                html_content = f.read()
-
-                            # Process HTML to text
-                            from ..extract.text import TextProcessor
-
-                            text_content = TextProcessor.process_html_to_text(
-                                html_content
-                            )
-
-                            # Get LLM classification
-                            content_dict = {domain: text_content}
-                            llm_results = self.classify_text([domain], content_dict)
-
-                            if llm_results:
-                                row = llm_results[0]
-                                result["category"] = row.get("category")
-                                result["confidence"] = row.get("confidence", 0.0)
-                                result["reason"] = row.get("reasoning")
-                                result["categories"] = _one_category(result)
-                        except FileNotFoundError:
-                            result["error"] = f"HTML file not found: {text_path}"
-
-                elif mode == "image":
-                    if not image_path:
-                        result["error"] = "Missing image_path for image mode"
-                    else:
-                        # Classify using image only (with minimal text context)
-                        screenshot_dict = {domain: image_path}
-                        content_dict = {
-                            domain: f"Homepage of {domain}"
-                        }  # Minimal text context
-                        llm_results = self.classify_multimodal(
-                            [domain], content_dict, screenshot_dict
-                        )
-
-                        if llm_results:
-                            row = llm_results[0]
-                            result["category"] = row.get("category")
-                            result["confidence"] = row.get("confidence", 0.0)
-                            result["reason"] = row.get("reasoning")
-                            result["categories"] = _one_category(result)
-
-                elif mode == "multimodal":
-                    if not text_path or not image_path:
-                        result["error"] = (
-                            "Missing text_path or image_path for multimodal mode"
-                        )
-                    else:
-                        # Load HTML and use both text and image
-                        try:
-                            # Resolve paths relative to cache directory if they're not absolute
-
-                            if not os.path.isabs(text_path):
-                                resolved_text_path = os.path.join(cache_dir, text_path)
-                            else:
-                                resolved_text_path = text_path
-
-                            if not os.path.isabs(image_path):
-                                resolved_image_path = os.path.join(
-                                    cache_dir, image_path
-                                )
-                            else:
-                                resolved_image_path = image_path
-
-                            with open(resolved_text_path, encoding="utf-8") as f:
-                                html_content = f.read()
-
-                            from ..extract.text import TextProcessor
-
-                            text_content = TextProcessor.process_html_to_text(
-                                html_content
-                            )
-
-                            content_dict = {domain: text_content}
-                            screenshot_dict = {domain: resolved_image_path}
-                            llm_results = self.classify_multimodal(
-                                [domain], content_dict, screenshot_dict
-                            )
-
-                            if llm_results:
-                                row = llm_results[0]
-                                result["category"] = row.get("category")
-                                result["confidence"] = row.get("confidence", 0.0)
-                                result["reason"] = row.get("reasoning")
-                                result["categories"] = _one_category(result)
-                        except FileNotFoundError as e:
-                            result["error"] = f"File not found: {e}"
-                else:
-                    result["error"] = f"Invalid mode: {mode}"
-
+                result.update(
+                    self._classify_files(
+                        domain,
+                        text_path,
+                        image_path,
+                        mode,
+                        cache_dir,
+                        custom_instructions,
+                    )
+                )
+                result["categories"] = _one_category(result)
             except Exception as e:
                 result["error"] = f"Classification error: {e}"
+            if not text_path and result["error_code"] in _NOTHING_COLLECTED:
+                # The fetcher knows why there is no text (the page rendered 11 words).
+                result["error"] = domain_data.get("error") or result["error"]
+                result["error_code"] = (
+                    domain_data.get("error_code") or result["error_code"]
+                )
 
             results.append(result)
 
@@ -600,7 +537,11 @@ class LLMClassifier:
         return results
 
     def classify_from_data(
-        self, collection_data: dict, output_file: str | None = None, mode: str = "text"
+        self,
+        collection_data: dict,
+        output_file: str | None = None,
+        mode: str = "text",
+        custom_instructions: str | None = None,
     ) -> list[dict]:
         """Classify domains using collection metadata from DataCollector.
 
@@ -608,9 +549,10 @@ class LLMClassifier:
             collection_data: Collection metadata dict from DataCollector.collect()
             output_file: Optional path to save JSON results
             mode: Classification mode - "text", "image", or "multimodal"
+            custom_instructions: Guidance added to every prompt on how to choose
 
         Returns:
-            List of classification result dictionaries (JSON format)
+            list[dict]: One row per fetched page, in order.
 
         Example:
             >>> from piedomains import DataCollector
@@ -618,41 +560,21 @@ class LLMClassifier:
             >>> data = collector.collect(["cnn.com"])
             >>> classifier = LLMClassifier(config)
             >>> results = classifier.classify_from_data(data, mode="multimodal")
-
-
-        Raises:
-            ValueError: If an argument is invalid.
         """
         # Extract domain data from collection metadata
         domains_data = collection_data.get("domains", [])
 
-        # Filter based on mode requirements
-        if mode == "text":
-            valid_domains = [
-                d for d in domains_data if d.get("fetch_success") and d.get("text_path")
-            ]
-        elif mode == "image":
-            valid_domains = [
-                d
-                for d in domains_data
-                if d.get("fetch_success") and d.get("image_path")
-            ]
-        elif mode == "multimodal":
-            valid_domains = [
-                d
-                for d in domains_data
-                if d.get("fetch_success") and d.get("text_path") and d.get("image_path")
-            ]
-        else:
-            raise ValueError(
-                f"Invalid mode: {mode}. Must be 'text', 'image', or 'multimodal'"
-            )
+        # On fetch_success alone, as the other classifiers do: a page that lacks what the
+        # mode needs gets a row that says so.
+        valid_domains = [d for d in domains_data if d.get("fetch_success")]
 
         if not valid_domains:
-            logger.warning(f"No valid domains found for {mode} mode in collection")
+            logger.warning("No fetched pages in the collection")
             return []
 
         # Extract cache_dir from collection config for path resolution
         cache_dir = collection_data.get("config", {}).get("cache_dir", "cache")
 
-        return self.classify_from_paths(valid_domains, output_file, mode, cache_dir)
+        return self.classify_from_paths(
+            valid_domains, output_file, mode, cache_dir, custom_instructions
+        )

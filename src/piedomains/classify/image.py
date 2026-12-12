@@ -19,13 +19,21 @@ blindly.
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from ..config import get_config
 from ..extract.screenshot import resize_for_model
+from ..inputs import archive_date as valid_archive_date
+from ..inputs import input_list
 from ..logs import get_logger
-from .checkpoints import read_labels, read_temperature
+from ..urls import domain_of
+from .checkpoints import (
+    ModelLoadError,
+    read_labels,
+    read_temperature,
+    resolve_model,
+)
 from .constants import classes
 from .labels import project, top_labels
 
@@ -37,26 +45,20 @@ DEFAULT_IMAGE_MODEL = "gojiberries/piedomains-image"
 DEFAULT_IMAGE_REVISION = "2c5704bd8f3e81b81548f568b6f4b774fb093836"
 
 
-def resolve_image_model(latest: bool = False) -> str:
-    """Decide which checkpoint to load.
-
-    A local directory is preferred when configured, so a freshly trained model can be
-    evaluated before it is published.
-
-    Args:
-        latest: Re-resolve from the Hub even if a copy is cached.
+def resolve_image_model() -> tuple[str, str | None]:
+    """Decide which checkpoint, and which revision of it, to load.
 
     Returns:
-        str: A local path or a Hugging Face Hub repo id.
+        tuple[str, str | None]: The ``image_model`` and ``image_revision`` settings, or
+        the published model at its pinned commit where they are empty.
     """
-    from ..config import get_config
-
-    configured = os.environ.get("PIEDOMAINS_IMAGE_MODEL") or get_config().image_model
-    if configured:
-        return str(configured)
-    if latest:
-        logger.info("latest=True: reloading pinned %s checkpoint", DEFAULT_IMAGE_MODEL)
-    return DEFAULT_IMAGE_MODEL
+    config = get_config()
+    return resolve_model(
+        config.image_model,
+        config.image_revision,
+        published=DEFAULT_IMAGE_MODEL,
+        pinned=DEFAULT_IMAGE_REVISION,
+    )
 
 
 class ImageClassifier:
@@ -70,7 +72,7 @@ class ImageClassifier:
             archive_date: Date for archive.org snapshots.
         """
         self.cache_dir = Path(cache_dir or "cache")
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
         self._model: Any = None
         self._processor: Any = None
         self._device: str = "cpu"
@@ -78,18 +80,15 @@ class ImageClassifier:
         #: Fitted by training/calibrate.py --modality image; 1.0 means no scaling.
         self._temperature: float = 1.0
 
-    def load_models(self, latest: bool = False) -> None:
+    def load_models(self) -> None:
         """Load the classifier, its preprocessor, labels and temperature.
 
-        Args:
-            latest: Re-resolve the model even if one is already loaded.
-
         Raises:
-            RuntimeError: If the model cannot be loaded. Deliberately fatal — the
+            ModelLoadError: If the model cannot be loaded. Deliberately fatal — the
                 predecessor substituted a model returning zeros, so every domain came
                 back as a confident-looking wrong answer.
         """
-        if self._model is not None and not latest:
+        if self._model is not None:
             return
 
         try:
@@ -100,8 +99,7 @@ class ImageClassifier:
 
             from .text import _pick_device
 
-            source = resolve_image_model(latest)
-            revision = DEFAULT_IMAGE_REVISION if source == DEFAULT_IMAGE_MODEL else None
+            source, revision = resolve_image_model()
             self._processor = AutoImageProcessor.from_pretrained(
                 source, revision=revision
             )
@@ -118,12 +116,12 @@ class ImageClassifier:
             self._temperature = read_temperature(source, revision=revision)
 
             logger.info(
-                f"Loaded image model from {source} on {self._device}: "
+                f"Loaded image model from {source} ({revision or 'no pinned revision'}) on {self._device}: "
                 f"{len(self._labels)} classes, temperature {self._temperature:.3f}"
             )
         except Exception as e:
             logger.error(f"Failed to load image model: {e}")
-            raise RuntimeError(
+            raise ModelLoadError(
                 f"Could not load the screenshot classification model: {e}"
             ) from e
 
@@ -216,6 +214,7 @@ class ImageClassifier:
             # it made the combined path drop the screenshot model for every domain.
             logger.error(f"Screenshot classification failed for {domain}: {e}")
             result["error"] = f"Classification error: {e}"
+            result["error_code"] = ErrorCode.MODEL_ERROR.value
             result["stage"] = Stage.INFER.value
             return result
         if scores is None:
@@ -233,40 +232,44 @@ class ImageClassifier:
         result["raw_predictions"] = scores
         return result
 
-    def classify(self, domains: list[str], latest: bool = False) -> list[dict]:
+    def classify(self, domains: list[str]) -> list[dict]:
         """Classify domains from their cached screenshots.
 
         Args:
             domains: Domain names to classify.
-            latest: Whether to re-resolve the model.
 
         Returns:
             list[dict]: One result row per domain.
         """
-        self.load_models(latest)
+        domains = input_list(domains)
+        self.load_models()
         rows = []
+        from ..collection import cache_stem
+
         for domain in domains:
-            path = self.cache_dir / "images" / f"{domain}.png"
-            rows.append(self._classify_one(domain, path if path.exists() else None))
+            # Relative to cache_dir, as collection entries are; predict_proba joins
+            # it. Named as the collector names it, archive date included.
+            path = Path("images") / f"{cache_stem(domain, self.archive_date)}.png"
+            exists = (self.cache_dir / path).exists()
+            row = self._classify_one(domain_of(domain), path if exists else None)
+            rows.append({**row, "url": domain})
         return rows
 
     def classify_from_paths(
         self,
         data_paths: list[dict],
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify domains from collected screenshot paths.
 
         Args:
             data_paths: Records carrying ``domain`` and ``image_path``.
             output_file: Optional path to write JSON results to.
-            latest: Whether to re-resolve the model.
 
         Returns:
             list[dict]: One result row per record.
         """
-        self.load_models(latest)
+        self.load_models()
         rows = []
         for entry in data_paths:
             domain = entry.get("domain") or entry.get("url") or ""
@@ -285,14 +288,12 @@ class ImageClassifier:
         self,
         collection_data: dict,
         output_file: str | None = None,
-        latest: bool = False,
     ) -> list[dict]:
         """Classify every successfully collected domain in a collection envelope.
 
         Args:
             collection_data: The envelope from ``DataCollector``.
             output_file: Optional path to write JSON results to.
-            latest: Whether to re-resolve the model.
 
         Returns:
             list[dict]: One result row per collected domain.
@@ -307,4 +308,4 @@ class ImageClassifier:
         entries = [
             d for d in collection_data.get("domains", []) if d.get("fetch_success")
         ]
-        return self.classify_from_paths(entries, output_file, latest)
+        return self.classify_from_paths(entries, output_file)
