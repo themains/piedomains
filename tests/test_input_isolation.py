@@ -81,22 +81,24 @@ def test_names_in_real_use_that_idna_refuses_are_hosts(host):
 
 
 @pytest.mark.parametrize(
-    ("url", "allowed"),
+    ("host", "allowed"),
     [
-        ("https://1.1.1.1/logo.png", True),
-        ("https://[2606:4700::1111]/logo.png", True),
-        ("http://169.254.169.254/latest", False),
-        ("http://127.0.0.1/x.png", False),
-        ("http://[::1]/x.png", False),
-        ("http://2130706433/", False),
-        ("http://intranet/x.png", False),
+        ("1.1.1.1", True),
+        ("[2606:4700::1111]", True),
+        ("169.254.169.254", False),
+        ("127.0.0.1", False),
+        ("[::1]", False),
+        ("2130706433", False),
+        ("intranet", False),
     ],
 )
-def test_a_pages_own_requests_may_go_to_public_addresses_only(url, allowed):
+def test_a_pages_own_requests_may_go_to_public_addresses_only(host, allowed):
     async def ask():
         page, route = AsyncMock(), AsyncMock()
         await PlaywrightFetcher()._configure_page(page)
-        route.request = SimpleNamespace(url=url, resource_type="image")
+        route.request = SimpleNamespace(
+            url=f"http://{host}/x.png", resource_type="image"
+        )
         await page.route.await_args_list[0].args[1](route)
         return route.continue_.await_count == 1 and route.abort.await_count == 0
 
