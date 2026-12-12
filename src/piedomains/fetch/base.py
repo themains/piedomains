@@ -179,10 +179,12 @@ class BaseFetcher:
         max_age = self.config.archive_max_age_days
         from .archive import ArchiveFetcher
 
-        fetcher = ArchiveFetcher(
-            datetime.now(UTC).strftime("%Y%m%d"), max_parallel=1, max_age_days=max_age
-        )
         try:
+            fetcher = ArchiveFetcher(
+                datetime.now(UTC).strftime("%Y%m%d"),
+                max_parallel=1,
+                max_age_days=max_age,
+            )
             recovered = await fetcher.fetch_single(result.url, screenshot_path)
         except Exception as e:  # the block verdict is the fallback's fallback
             logger.warning(

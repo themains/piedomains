@@ -14,11 +14,45 @@ from pathlib import Path
 
 from .config import get_config
 from .fetch import FetchResult, get_fetcher
+from .inputs import archive_date as valid_archive_date
+from .inputs import input_list, positive_count
 from .logs import get_logger
 from .urls import domain_of, page_url
 
 _SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
 logger = get_logger()
+
+
+def cache_stem(url: str, archive_date: str | None = None) -> str:
+    """Build the cache filename stem for an input.
+
+    A page other than the site root gets its own key, made from a hash of its path
+    and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
+    shared one set of files and one prediction. The archive date is part of the
+    key too, or a live fetch and a 2010 snapshot overwrite each other.
+
+    Args:
+        url: A domain or URL, as the caller gave it.
+        archive_date: The archive date the files were collected for, if any.
+    archive_date: The archive date the files were collected for, if any.
+
+    Returns:
+        str: Filename stem, unique per (page, archive_date).
+    """
+    stem = domain_of(url)
+    page = page_url(url)
+    # An input that names no valid host comes back as typed, and may hold path
+    # separators (`./foo/bar`): it gets a name that is only a hash.
+    if not _SAFE_STEM.fullmatch(stem):
+        return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
+    # The site root over https keeps the bare stem; any other page gets a hash of
+    # its full identity, so pages that differ only by scheme, a trailing slash or
+    # a fragment route never share files.
+    if page != f"https://{stem}/":
+        stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
+    if archive_date:
+        stem += f"@{archive_date}"
+    return stem
 
 
 class DataCollector:
@@ -46,11 +80,12 @@ class DataCollector:
         Args:
             cache_dir: Directory for storing collected data
             archive_date: Date for archive.org snapshots (YYYYMMDD format)
-            max_parallel: Maximum parallel fetching operations
+            max_parallel: Pages fetched at once. ``None`` uses the fetcher's setting;
+                below 1 raises ``ValueError``, as does a malformed ``archive_date``.
         """
         self.config = get_config()
         self.cache_dir = Path(cache_dir)
-        self.archive_date = archive_date
+        self.archive_date = valid_archive_date(archive_date)
 
         # Create organized directory structure
         self.html_dir = self.cache_dir / "html"
@@ -86,7 +121,8 @@ class DataCollector:
         """Collect data for domains and return structured metadata.
 
         Args:
-            domains: List of domain names or URLs to collect data for
+            domains: List of domain names or URLs to collect data for. A single
+                string raises ``TypeError``.
             collection_id: Optional identifier for this collection (auto-generated if None)
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
@@ -100,10 +136,10 @@ class DataCollector:
             >>> print(data["domains"][0]["text_path"])
             html/cnn.com.html
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
@@ -152,12 +188,7 @@ class DataCollector:
         return metadata
 
     def _cache_stem(self, url: str) -> str:
-        """Build the cache filename stem for an input.
-
-        A page other than the site root gets its own key, made from a hash of its path
-        and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
-        shared one set of files and one prediction. The archive date is part of the
-        key too, or a live fetch and a 2010 snapshot overwrite each other.
+        """Build the cache filename stem for an input; see ``cache_stem``.
 
         Args:
             url: A domain or URL, as the caller gave it.
@@ -165,20 +196,7 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        stem = domain_of(url)
-        page = page_url(url)
-        # An input that names no valid host comes back as typed, and may hold path
-        # separators (`./foo/bar`): it gets a name that is only a hash.
-        if not _SAFE_STEM.fullmatch(stem):
-            return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
-        # The site root over https keeps the bare stem; any other page gets a hash of
-        # its full identity, so pages that differ only by scheme, a trailing slash or
-        # a fragment route never share files.
-        if page != f"https://{stem}/":
-            stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
-        if self.archive_date:
-            stem += f"@{self.archive_date}"
-        return stem
+        return cache_stem(url, self.archive_date)
 
     def _paths(self, url: str) -> tuple[Path, Path, Path]:
         """Cache files for an input: HTML, screenshot, and the record of the fetch.
@@ -396,19 +414,21 @@ class DataCollector:
         """Collect data for large batches of domains with optimized parallel processing.
 
         Args:
-            domains: List of domain names or URLs
+            domains: List of domain names or URLs. A single string raises
+                ``TypeError``.
             collection_id: Optional identifier for this collection
             use_cache: Whether to use cached data when available
             save_metadata: Whether to save collection metadata to file
-            batch_size: Number of domains to process in parallel
+            batch_size: Pages per chunk; each chunk is fetched, then cached.
 
         Returns:
             Dictionary with collection metadata and file paths
 
-
         Raises:
             ValueError: If an argument is invalid.
         """
+        domains = input_list(domains)
+        batch_size = positive_count("batch_size", batch_size)
         if not domains:
             raise ValueError("domains list cannot be empty")
 

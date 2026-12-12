@@ -38,7 +38,7 @@ change, so the exact probabilities move a little between runs.
 pip install piedomains
 ```
 
-Python 3.12 or newer. Model weights download from
+Python 3.13 or newer. Model weights download from
 Hugging Face on first use and cache locally.
 
 Live pages render in headless Chromium, so install the browser once:
@@ -173,13 +173,14 @@ Retry only what is worth retrying:
 retry = [r["domain"] for r in run["results"] if r.get("retryable")]
 ```
 
-`error_code` is a closed set of 21 values, safe to group on: `invalid_domain`,
-`dns_error`, `private_address`, `connection_error`, `timeout`, `http_error`,
-`robots_blocked`, `content_type_rejected`, `content_too_large`,
+`error_code` is a closed set of 22 values, safe to group on: `invalid_domain`,
+`dns_error`, `private_address`, `connection_error`, `tls_error`, `timeout`,
+`http_error`, `robots_blocked`, `content_type_rejected`, `content_too_large`,
 `no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
 `missing_input_path`, `missing_screenshot`, `model_load_error`, `model_error`,
-`llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`. Branch
-on `cannot_classify` when you do not want to enumerate every cause.
+`llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`.
+`cannot_classify` means the live site failed and archive.org has no capture
+to fall back on; `unknown` is a failure no other code describes.
 
 ## Command line
 
@@ -313,7 +314,7 @@ cache/html/cnn.com@20150101.html   # 2015 snapshot
 
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,
-`archive_memento_rate`, `archive_retries`, `archive_backoff`.
+`archive_memento_rate`, `archive_retries`, `archive_backoff`, `archive_timeout`.
 
 ## Other ways to classify
 

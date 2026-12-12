@@ -14,6 +14,7 @@ is never requested -- can only be shown by a server that can report what it was 
 
 import asyncio
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
@@ -207,6 +208,7 @@ class _RobotsServer(BaseHTTPRequestHandler):
     """Serves a robots.txt that disallows everything, and records every path asked for."""
 
     hits: ClassVar[list] = []
+    split: ClassVar[bool] = False
 
     def do_HEAD(self):
         self._respond(body=False)
@@ -226,8 +228,16 @@ class _RobotsServer(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        if body:
-            self.wfile.write(payload)
+        if not body:
+            return
+        if self.path == "/robots.txt" and type(self).split:
+            # The disallow arrives in a second packet, after the first was read.
+            cut = payload.index(b"Disallow")
+            self.wfile.write(payload[:cut])
+            self.wfile.flush()
+            time.sleep(0.3)
+            payload = payload[cut:]
+        self.wfile.write(payload)
 
     def log_message(self, *args):
         pass
@@ -273,6 +283,11 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
         # The assertion that carries the fix: robots.txt was read, and nothing else was
         # touched. No browser launched either -- /page appears in no form.
         self.assertEqual(_RobotsServer.hits, ["GET /robots.txt"])
+
+    def test_a_robots_file_in_two_packets_is_read_whole(self):
+        _RobotsServer.split = True
+        self.addCleanup(setattr, _RobotsServer, "split", False)
+        self.test_a_disallowed_url_is_never_requested()
 
 
 if __name__ == "__main__":

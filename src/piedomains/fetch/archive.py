@@ -1,6 +1,7 @@
 """Archived pages from archive.org, through the wayback library."""
 
 import asyncio
+import functools
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from playwright.async_api import async_playwright
 from wayback import (  # pyright: ignore[reportMissingImports]
     CdxRecord,
     Mode,
+    RateLimit,
     WaybackClient,
     WaybackSession,
 )
@@ -23,6 +25,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
     WaybackRetryError,
 )
 
+from ..inputs import archive_date, positive_count
 from ..logs import get_logger
 from ..urls import domain_of, page_url
 from .base import BaseFetcher, FetchResult
@@ -36,6 +39,19 @@ logger = get_logger()
 # "503 error while loading memento ..." from playback, and only wraps timeouts in
 # WaybackRetryError.
 _ARCHIVE_SERVER_ERROR = re.compile(r"\b5\d\d (?:server )?error\b", re.IGNORECASE)
+
+
+@functools.cache
+def _shared_limit(calls_per_second: float) -> RateLimit:
+    """Return the one limiter for a rate, shared by every session that uses it.
+
+    Args:
+        calls_per_second: The rate.
+
+    Returns:
+        RateLimit: A limiter shared across sessions and threads.
+    """
+    return RateLimit(calls_per_second)
 
 
 class ArchiveFetcher(BaseFetcher):
@@ -73,23 +89,37 @@ class ArchiveFetcher(BaseFetcher):
                 ``target_date``. ``None`` (the default) accepts whatever the
                 search window returns, which is what a deliberate historical
                 request wants. The bot-wall fallback sets it, because a capture
-                from years ago is not a stand-in for the live page.
+                from years ago is not a stand-in for the live page. ``0`` means
+                same-day captures only.
+
+        Raises:
+            ValueError: If the date, ``max_parallel`` or ``max_age_days`` is invalid.
         """
         super().__init__()
-        if isinstance(target_date, datetime):
-            self.target_date = target_date.strftime("%Y%m%d")
-        else:
-            self.target_date = target_date
-
-        self.target = datetime.strptime(self.target_date, "%Y%m%d").replace(tzinfo=UTC)
-        self.max_parallel = max_parallel or self.config.archive_max_parallel
+        date = archive_date(target_date)
+        if date is None:
+            raise ValueError("target_date is required")
+        self.target_date = date
+        self.target = datetime.strptime(date, "%Y%m%d").replace(tzinfo=UTC)
+        self.max_parallel = positive_count(
+            "max_parallel", max_parallel, self.config.archive_max_parallel
+        )
+        if max_age_days is not None and max_age_days < 0:
+            raise ValueError(f"max_age_days must be 0 or more, got {max_age_days}")
         self.search_window = timedelta(days=self.config.archive_window_days)
-        self.max_age = timedelta(days=max_age_days) if max_age_days else None
+        self.max_age = (
+            timedelta(days=max_age_days) if max_age_days is not None else None
+        )
         self._session_kwargs = {
             "retries": self.config.archive_retries,
             "backoff": self.config.archive_backoff,
-            "search_calls_per_second": self.config.archive_search_rate,
-            "memento_calls_per_second": self.config.archive_memento_rate,
+            "timeout": self.config.archive_timeout,
+            "user_agent": self.config.user_agent,
+            # A number makes a fresh limiter per session, and a session is
+            # opened per lookup, so pages were never spaced. wayback's docs:
+            # share one RateLimit to share the limit.
+            "search_calls_per_second": _shared_limit(self.config.archive_search_rate),
+            "memento_calls_per_second": _shared_limit(self.config.archive_memento_rate),
         }
 
     def _client(self) -> WaybackClient:
@@ -98,7 +128,14 @@ class ArchiveFetcher(BaseFetcher):
         Returns:
             WaybackClient: A client configured from the archive settings.
         """
-        return WaybackClient(session=WaybackSession(**self._session_kwargs))
+        session = WaybackSession(**self._session_kwargs)
+        proxy = self.config.proxy_server.strip()
+        if proxy:
+            # requests lets HTTPS_PROXY and friends override session.proxies,
+            # which would route around the egress proxy this setting names.
+            session.trust_env = False
+            session.proxies = {"http": proxy, "https": proxy}
+        return WaybackClient(session=session)
 
     def iframe_url(self, record: CdxRecord) -> str:
         """Build the ``if_`` playback URL used for screenshots.
