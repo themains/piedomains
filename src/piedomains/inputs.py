@@ -6,7 +6,7 @@ or a date in the wrong shape would otherwise run and return plausible rows.
 
 import re
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, date, datetime
 
 
 def input_list(inputs: Iterable[str]) -> list[str]:
@@ -73,6 +73,9 @@ def archive_date(value: str | datetime | None) -> str | None:
         parsed = datetime.strptime(value, "%Y%m%d")
     except ValueError as exc:
         raise ValueError(f"archive_date {value!r} is not a valid date") from exc
-    if parsed < datetime(2000, 1, 1) or parsed > datetime.now():
+    # "Today" is the later of the local and UTC dates: the archive fallback dates
+    # its lookups in UTC, which is already tomorrow in the evening west of UTC.
+    today = max(datetime.now().date(), datetime.now(UTC).date())
+    if not date(2000, 1, 1) <= parsed.date() <= today:
         raise ValueError("archive_date must be between 20000101 and today's date")
     return value

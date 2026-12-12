@@ -23,6 +23,38 @@ _SAFE_STEM = re.compile(r"[a-z0-9\[][a-z0-9.\-_:\[\]]*")
 logger = get_logger()
 
 
+def cache_stem(url: str, archive_date: str | None = None) -> str:
+    """Build the cache filename stem for an input.
+
+    A page other than the site root gets its own key, made from a hash of its path
+    and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
+    shared one set of files and one prediction. The archive date is part of the
+    key too, or a live fetch and a 2010 snapshot overwrite each other.
+
+    Args:
+        url: A domain or URL, as the caller gave it.
+        archive_date: The archive date the files were collected for, if any.
+    archive_date: The archive date the files were collected for, if any.
+
+    Returns:
+        str: Filename stem, unique per (page, archive_date).
+    """
+    stem = domain_of(url)
+    page = page_url(url)
+    # An input that names no valid host comes back as typed, and may hold path
+    # separators (`./foo/bar`): it gets a name that is only a hash.
+    if not _SAFE_STEM.fullmatch(stem):
+        return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
+    # The site root over https keeps the bare stem; any other page gets a hash of
+    # its full identity, so pages that differ only by scheme, a trailing slash or
+    # a fragment route never share files.
+    if page != f"https://{stem}/":
+        stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
+    if archive_date:
+        stem += f"@{archive_date}"
+    return stem
+
+
 class DataCollector:
     """Pure data collection for domain content analysis.
 
@@ -156,12 +188,7 @@ class DataCollector:
         return metadata
 
     def _cache_stem(self, url: str) -> str:
-        """Build the cache filename stem for an input.
-
-        A page other than the site root gets its own key, made from a hash of its path
-        and query: keyed by domain alone, ``example.com/news`` and ``example.com/shop``
-        shared one set of files and one prediction. The archive date is part of the
-        key too, or a live fetch and a 2010 snapshot overwrite each other.
+        """Build the cache filename stem for an input; see ``cache_stem``.
 
         Args:
             url: A domain or URL, as the caller gave it.
@@ -169,20 +196,7 @@ class DataCollector:
         Returns:
             str: Filename stem, unique per (page, archive_date).
         """
-        stem = domain_of(url)
-        page = page_url(url)
-        # An input that names no valid host comes back as typed, and may hold path
-        # separators (`./foo/bar`): it gets a name that is only a hash.
-        if not _SAFE_STEM.fullmatch(stem):
-            return "invalid_" + hashlib.sha256(url.encode()).hexdigest()[:12]
-        # The site root over https keeps the bare stem; any other page gets a hash of
-        # its full identity, so pages that differ only by scheme, a trailing slash or
-        # a fragment route never share files.
-        if page != f"https://{stem}/":
-            stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
-        if self.archive_date:
-            stem += f"@{self.archive_date}"
-        return stem
+        return cache_stem(url, self.archive_date)
 
     def _paths(self, url: str) -> tuple[Path, Path, Path]:
         """Cache files for an input: HTML, screenshot, and the record of the fetch.

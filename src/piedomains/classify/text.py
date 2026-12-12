@@ -38,24 +38,31 @@ def _pick_device() -> str:
     return "cpu"
 
 
-def resolve_text_model(latest: bool = False) -> str:
-    """Decide which checkpoint to load.
+def resolve_text_model(latest: bool = False) -> tuple[str, str | None]:
+    """Decide which checkpoint, and which revision of it, to load.
 
-    A local directory is preferred when one is configured, so a freshly trained
-    model can be evaluated before it is published anywhere.
+    The ``text_model`` setting (``PIEDOMAINS_TEXT_MODEL``) wins, so a freshly
+    trained model can be evaluated before it is published anywhere. Otherwise the
+    published model loads at a pinned commit, so results reproduce; ``latest``
+    loads its newest published revision instead.
 
     Args:
-        latest: Bypass any local cache and re-resolve from the Hub.
+        latest: Load the newest published revision rather than the pinned one.
 
     Returns:
-        str: A local path or a Hugging Face Hub repo id.
+        tuple[str, str | None]: A local path or Hub repo id, and the Hub revision
+        (``None`` for a local path, or for the newest revision).
     """
-    configured = os.environ.get("PIEDOMAINS_TEXT_MODEL") or get_config().text_model
+    configured = get_config().text_model
     if configured:
-        return str(configured)
+        if latest:
+            logger.info(
+                "latest=True has no effect on the configured model %s", configured
+            )
+        return str(configured), None
     if latest:
-        logger.info("latest=True: reloading pinned %s checkpoint", DEFAULT_TEXT_MODEL)
-    return DEFAULT_TEXT_MODEL
+        return DEFAULT_TEXT_MODEL, None
+    return DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
 
 
 class TextClassifier:
@@ -104,8 +111,7 @@ class TextClassifier:
                 AutoTokenizer,
             )
 
-            source = resolve_text_model(latest)
-            revision = DEFAULT_TEXT_REVISION if source == DEFAULT_TEXT_MODEL else None
+            source, revision = resolve_text_model(latest)
             self._tokenizer = AutoTokenizer.from_pretrained(source, revision=revision)
             self._model = AutoModelForSequenceClassification.from_pretrained(
                 source,
@@ -179,17 +185,18 @@ class TextClassifier:
 
     def _classify_single_domain(self, domain: str) -> dict:
         """Classify a single domain using its cached HTML file."""
-        html_path = self.cache_dir / "html" / f"{domain}.html"
+        from ..collection import cache_stem
+
+        # Named as the collector names it, so live and dated captures, and pages
+        # other than the root, are found where they were saved.
+        stem = cache_stem(domain, self.archive_date)
+        html_path = self.cache_dir / "html" / f"{stem}.html"
 
         result = {
             "url": domain,
             "domain": domain,
-            "text_path": str(html_path.relative_to(self.cache_dir)),
-            "image_path": str(
-                (self.cache_dir / "images" / f"{domain}.png").relative_to(
-                    self.cache_dir
-                )
-            ),
+            "text_path": f"html/{stem}.html",
+            "image_path": f"images/{stem}.png",
             "date_time_collected": None,  # Would need to read from metadata if needed
             "model_used": "text/shallalist_ml",
             "category": None,

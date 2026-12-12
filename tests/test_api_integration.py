@@ -168,17 +168,12 @@ class TestNewAPIIntegration(unittest.TestCase):
         confident-looking wrong answer instead of an error. A load failure has to be
         fatal.
         """
-        import os
-        from unittest.mock import patch
-
         from piedomains.classify.image import ImageClassifier
+        from piedomains.config import configure
 
-        with (
-            patch.dict(
-                os.environ, {"PIEDOMAINS_IMAGE_MODEL": "/nonexistent/checkpoint"}
-            ),
-            self.assertRaises(RuntimeError) as caught,
-        ):
+        self.addCleanup(configure, image_model="")
+        configure(image_model="/nonexistent/checkpoint")
+        with self.assertRaises(RuntimeError) as caught:
             ImageClassifier().load_models()
         self.assertIn("screenshot classification model", str(caught.exception))
 

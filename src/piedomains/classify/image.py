@@ -19,10 +19,10 @@ blindly.
 """
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from ..config import get_config
 from ..extract.screenshot import resize_for_model
 from ..logs import get_logger
 from .checkpoints import read_labels, read_temperature
@@ -37,26 +37,31 @@ DEFAULT_IMAGE_MODEL = "gojiberries/piedomains-image"
 DEFAULT_IMAGE_REVISION = "2c5704bd8f3e81b81548f568b6f4b774fb093836"
 
 
-def resolve_image_model(latest: bool = False) -> str:
-    """Decide which checkpoint to load.
+def resolve_image_model(latest: bool = False) -> tuple[str, str | None]:
+    """Decide which checkpoint, and which revision of it, to load.
 
-    A local directory is preferred when configured, so a freshly trained model can be
-    evaluated before it is published.
+    The ``image_model`` setting (``PIEDOMAINS_IMAGE_MODEL``) wins, so a freshly
+    trained model can be evaluated before it is published anywhere. Otherwise the
+    published model loads at a pinned commit, so results reproduce; ``latest``
+    loads its newest published revision instead.
 
     Args:
-        latest: Re-resolve from the Hub even if a copy is cached.
+        latest: Load the newest published revision rather than the pinned one.
 
     Returns:
-        str: A local path or a Hugging Face Hub repo id.
+        tuple[str, str | None]: A local path or Hub repo id, and the Hub revision
+        (``None`` for a local path, or for the newest revision).
     """
-    from ..config import get_config
-
-    configured = os.environ.get("PIEDOMAINS_IMAGE_MODEL") or get_config().image_model
+    configured = get_config().image_model
     if configured:
-        return str(configured)
+        if latest:
+            logger.info(
+                "latest=True has no effect on the configured model %s", configured
+            )
+        return str(configured), None
     if latest:
-        logger.info("latest=True: reloading pinned %s checkpoint", DEFAULT_IMAGE_MODEL)
-    return DEFAULT_IMAGE_MODEL
+        return DEFAULT_IMAGE_MODEL, None
+    return DEFAULT_IMAGE_MODEL, DEFAULT_IMAGE_REVISION
 
 
 class ImageClassifier:
@@ -100,8 +105,7 @@ class ImageClassifier:
 
             from .text import _pick_device
 
-            source = resolve_image_model(latest)
-            revision = DEFAULT_IMAGE_REVISION if source == DEFAULT_IMAGE_MODEL else None
+            source, revision = resolve_image_model(latest)
             self._processor = AutoImageProcessor.from_pretrained(
                 source, revision=revision
             )
@@ -245,9 +249,14 @@ class ImageClassifier:
         """
         self.load_models(latest)
         rows = []
+        from ..collection import cache_stem
+
         for domain in domains:
-            path = self.cache_dir / "images" / f"{domain}.png"
-            rows.append(self._classify_one(domain, path if path.exists() else None))
+            # Relative to cache_dir, as collection entries are; predict_proba joins
+            # it. Named as the collector names it, archive date included.
+            path = Path("images") / f"{cache_stem(domain, self.archive_date)}.png"
+            exists = (self.cache_dir / path).exists()
+            rows.append(self._classify_one(domain, path if exists else None))
         return rows
 
     def classify_from_paths(

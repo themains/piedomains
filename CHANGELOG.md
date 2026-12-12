@@ -8,6 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- An HTTP error page is a failed fetch. A 404, 500 or 503 page long enough to pass
+  the content checks was classified as if it were the site, and archive.org was never
+  tried. 401, 403, 429 and 503 are `bot_blocked`; every other 4xx and 5xx is
+  `http_error`. Both go to the archive fallback.
+- robots.txt is read to the end. One read could return only the first packet, and rules
+  parsed from part of a file can allow a page the rest disallows.
+- `max_parallel` is the number of pages a batch loads at once. It limited browser
+  contexts only: every page in the batch was opened and loaded together.
+- archive.org lookups use `proxy_server` and `user_agent`, and a new `archive_timeout`
+  setting (default 60 seconds, as before). Separate lookups now share one rate limit, so
+  `archive_search_rate` and `archive_memento_rate` hold across pages.
+  `archive_max_age_days=0` means same-day captures only; it used to mean no limit.
+- `latest=True` loads the newest published revision of a model. It loaded the pinned
+  revision either way.
+- `configure(text_model=...)` and `configure(image_model=...)` win over
+  `PIEDOMAINS_TEXT_MODEL` and `PIEDOMAINS_IMAGE_MODEL`, which are read once, with the
+  other settings.
+- `ImageClassifier` finds screenshots under a relative `cache_dir`, and both classifiers
+  read the dated capture when given an `archive_date`, and the right file for a page
+  other than the site root.
+- Arguments that used to run and return plausible rows now raise: a single string where a
+  list of domains belongs (`TypeError`), and `batch_size` or `max_parallel` below 1, an
+  `archive_date` not in `YYYYMMDD` form, or a collection with no `domains` list
+  (`ValueError`).
+- The README gives the right Python floor (3.13) and all 22 error codes.
 - Requests a page makes itself (images, scripts, frames) go through the address check
   too. Only the page URL was checked, so a public page could make the browser request
   `http://169.254.169.254/` or an intranet host.

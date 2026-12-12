@@ -314,7 +314,7 @@ cache/html/cnn.com@20150101.html   # 2015 snapshot
 
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,
-`archive_memento_rate`, `archive_retries`, `archive_backoff`.
+`archive_memento_rate`, `archive_retries`, `archive_backoff`, `archive_timeout`.
 
 ## Other ways to classify
 

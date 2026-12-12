@@ -69,6 +69,27 @@ class TestArchiveDates(unittest.TestCase):
                 with self.subTest(date=bad), self.assertRaises(ValueError):
                     make(bad)
 
+    def test_the_utc_date_is_today_even_where_it_is_still_yesterday(self):
+        """The archive fallback dates lookups in UTC; 8pm in Los Angeles is
+        tomorrow in UTC, and refusing that aborted the fallback."""
+        from datetime import UTC, datetime, timedelta, timezone
+        from unittest.mock import patch
+
+        from piedomains import inputs
+
+        utc_now = datetime(2026, 12, 12, 4, 0, tzinfo=UTC)
+        local_now = utc_now.astimezone(timezone(timedelta(hours=-8)))
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return utc_now if tz is not None else local_now.replace(tzinfo=None)
+
+        with patch.object(inputs, "datetime", _Clock):
+            self.assertEqual(inputs.archive_date("20261212"), "20261212")
+            with self.assertRaises(ValueError):
+                inputs.archive_date("20261213")
+
     def test_a_negative_age_bound_is_refused(self):
         with self.assertRaises(ValueError):
             ArchiveFetcher("20200101", max_age_days=-1)
