@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the category `unknown`. A provider failure, or a reply that cannot be read, is
   `llm_error` with no category; it was `unknown`, counted as classified. Image mode finds
   screenshots by the collection's relative paths, and never asks on a domain name alone.
+- `classify_by_llm` returns one row per input, in input order, with the same fields as
+  `classify()`. A page that could not be fetched is a failed row with the reason, as is
+  a page without the text or screenshot the mode needs; both were left out. Multimodal
+  mode uses whichever of the two it has.
 - `custom_instructions` reaches the model. `classify_by_llm` and
   `classify_by_llm_multimodal` accepted it and ignored it. It can say how to choose but
   cannot add a category.

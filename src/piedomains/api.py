@@ -456,7 +456,8 @@ class DomainClassifier:
             mode: LLM mode - "text", "image", or "multimodal" (default: "text")
 
         Returns:
-            list[dict]: LLM classification results in JSON format with fields:
+            list[dict]: One row per input, in input order, a page that could not be
+                fetched included. The fields are those of ``classify()``:
                 - url: Original URL/domain input
                 - domain: Parsed domain name
                 - text_path: Path to collected HTML file
@@ -483,19 +484,19 @@ class DomainClassifier:
         """
         if self._llm_classifier is None:
             raise RuntimeError("LLM not configured. Call configure_llm() first.")
+        from .llm.classifier import MODES
+
+        # Before the pages are fetched, not after.
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
 
         domains = input_list(domains)
         if not domains:
             raise ValueError("domains list cannot be empty")
 
-        # Step 1: Collect content using separated workflow
         collection_data = self.collect_content(domains=domains, use_cache=use_cache)
-
-        # Step 2: Perform LLM classification on collected data
-        return self._llm_classifier.classify_from_data(
-            collection_data=collection_data,
-            mode=mode,
-            custom_instructions=custom_instructions,
+        return self._classify_collection(
+            collection_data, "llm", mode=mode, custom_instructions=custom_instructions
         )
 
     def classify_by_llm_multimodal(
@@ -628,12 +629,34 @@ class DomainClassifier:
 
 
         Raises:
-            RuntimeError: If the operation cannot be completed in the current state.
             ValueError: If an argument is invalid.
         """
         if method not in ["text", "images", "combined", "llm"]:
             raise ValueError("method must be 'text', 'images', 'combined', or 'llm'")
+        return self._classify_collection(collection_data, method, output_file)
 
+    def _classify_collection(
+        self,
+        collection_data: dict,
+        method: str,
+        output_file: str | None = None,
+        **llm_options: Any,
+    ) -> list[dict]:
+        """Answer every entry of a collection with one annotated row, in order.
+
+        Args:
+            collection_data: The collection envelope.
+            method: "text", "images", "combined" or "llm".
+            output_file: Path to save JSON results.
+            **llm_options: ``mode`` and ``custom_instructions`` for the LLM.
+
+        Returns:
+            list[dict]: One row per entry.
+
+        Raises:
+            ValueError: If ``collection_data`` is not a collection.
+            RuntimeError: If a classifier broke its one-row-per-page contract.
+        """
         # Row i answers entry i. Classifiers see only the pages that were fetched and
         # return one row per page, in order, so rows are paired with entries by
         # position. Matching by URL or domain paired two spellings, two fetches, or
@@ -659,7 +682,7 @@ class DomainClassifier:
             # Nothing to classify; loading a model here only adds a way to fail.
             return self._maybe_write([_row_for(e, None) for e in entries], output_file)
         try:
-            rows = self._classify_pages(pages, method, cache_dir)
+            rows = self._classify_pages(pages, method, cache_dir, llm_options)
         except ModelLoadError as e:
             # The pages were fetched and the failed fetches have their own reasons; an
             # exception here would lose both.
@@ -687,13 +710,17 @@ class DomainClassifier:
         ]
         return self._maybe_write(results, output_file)
 
-    def _classify_pages(self, pages: dict, method: str, cache_dir: str) -> list[dict]:
+    def _classify_pages(
+        self, pages: dict, method: str, cache_dir: str, llm_options: dict[str, Any]
+    ) -> list[dict]:
         """Run one method's models over the fetched pages.
 
         Args:
             pages: The collection envelope, fetched pages only.
             method: "text", "images", "combined" or "llm".
             cache_dir: Directory the collection's paths are relative to.
+            llm_options: Keyword arguments for the LLM classifier; its ``mode`` is
+                "multimodal" unless given.
 
         Returns:
             list[dict]: One result row per page, in order.
@@ -718,29 +745,7 @@ class DomainClassifier:
             **pages,
             "config": {**pages.get("config", {}), "cache_dir": cache_dir},
         }
-        return [self._llm_row(llm, envelope, entry) for entry in pages["domains"]]
-
-    @staticmethod
-    def _llm_row(llm: Any, collection: dict, entry: dict) -> dict:
-        """Classify one page with the LLM.
-
-        One page per call, because the LLM classifier returns no row for a page it
-        skips, so a batch cannot be paired back to its pages.
-
-        Args:
-            llm: The configured LLM classifier.
-            collection: The collection envelope, for its config and cache directory.
-            entry: A fetched collection entry.
-
-        Returns:
-            dict: The LLM's row, or a failed row when it returned none.
-        """
-        rows = llm.classify_from_data(
-            {**collection, "domains": [entry]}, None, mode="multimodal"
-        )
-        if rows:
-            return rows[0]
-        return {"category": None, "error": "the LLM returned no result for this page"}
+        return llm.classify_from_data(envelope, **{"mode": "multimodal"} | llm_options)
 
     def _classify_combined(self, collection_data: dict, cache_dir: str) -> list[dict]:
         """Blend the text and screenshot models into one answer per domain.
