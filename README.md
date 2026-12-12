@@ -321,9 +321,11 @@ cache/html/cnn.com@20050101.html   # 2005 snapshot
 cache/html/cnn.com@20150101.html   # 2015 snapshot
 ```
 
-The cache holds one copy of each page and date. Refreshing a page
-(`use_cache=False`, or a page cached without its text or screenshot) replaces the
-files an earlier collection points to, so do not refresh the same pages from two processes sharing a cache directory.
+The cache holds one copy of each page and date. Fetching a page again replaces that
+copy. This happens with `use_cache=False`, and whenever the cached copy lacks its HTML
+or its screenshot, even if the run needs only the one it has. A collection saved earlier
+points to the same files, so classifying it again reads the new content, with no
+warning. To reproduce a result later, give each collection its own `cache_dir`.
 
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,

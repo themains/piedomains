@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-12
+
 ### Fixed
 - An HTTP error page is a failed fetch. A 404, 500 or 503 page long enough to pass
   the content checks was classified as if it were the site, and archive.org was never
@@ -73,9 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A cache entry is used only if its record is complete and both its files are from the
   fetch on record. Two refreshes of one page at once could leave one's text with the
   other's screenshot. Saving takes a lock file, `.lock`, in the cache directory. When two
-  callers fetch the same new page at once, both get the copy saved first. The cache
-  still holds one copy of a page: refreshing it replaces the files an earlier
-  result points to.
+  callers using the cache both fetch the same new page at once, both get the first
+  complete copy saved. The cache still holds one copy of a page: refreshing it replaces
+  the files an earlier result points to.
 - The README gives the right Python floor (3.13) and all 22 error codes.
 - The http and https requests a live page makes itself (images, scripts, frames) go
   through the address check too. Only the page URL was checked, so a public page could
