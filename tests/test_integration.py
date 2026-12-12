@@ -71,7 +71,7 @@ class TestArchiveOrgIntegration:
         if record is None:
             pytest.skip("archive.org unavailable")
 
-        assert record.status_code == 200
+        assert record.statuscode == 200
         # Should land within the configured search window of the target
         delta = abs(record.timestamp - datetime(2010, 1, 1, tzinfo=UTC))
         assert delta <= fetcher.search_window
