@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `browser_missing`, and the command that installs it; the code was `unknown`. This
   happens after an upgrade that brings a new Playwright, which needs its own Chromium
   build. An archived page still keeps its text and lacks only its screenshot.
-- When the browser does not start, for any reason, only the pages that needed it fail.
+- When Chromium fails to start, only the pages that needed it fail.
   Cached pages and refused inputs in the same batch used to fail along with them.
 
 ## [0.17.0] - 2026-12-12

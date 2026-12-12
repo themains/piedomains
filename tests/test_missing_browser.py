@@ -5,13 +5,17 @@ import sys
 import pytest
 from PIL import Image
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as TimedOut
 
 from piedomains import DataCollector, DomainClassifier
 from piedomains.fetch import FetchResult, PlaywrightFetcher, base, live
 
 NOT_INSTALLED = "BrowserType.launch: Executable doesn't exist at /x/chrome\nbox"
 NO_LIBRARIES = "BrowserType.launch: Host system is missing dependencies to run browsers"
-CRASHED = "BrowserType.launch: Target page, context or browser has been closed"
+CRASHED = (
+    "BrowserType.launch: Target page, context or browser has been closed\n"
+    "<launching> chrome --user-data-dir=/tmp/run-429/profile"
+)
 SLOW = "BrowserType.launch: Timeout 180000ms exceeded."
 
 
@@ -22,7 +26,7 @@ def launch_fails(monkeypatch):
     def arrange(message):
         class Chromium:
             async def launch(self, **_):
-                raise PlaywrightError(message)
+                raise (TimedOut if message == SLOW else PlaywrightError)(message)
 
         class Driver:
             chromium = Chromium()

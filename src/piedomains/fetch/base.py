@@ -10,10 +10,11 @@ from urllib.parse import urlsplit
 
 from playwright.async_api import Browser, Playwright
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from ..config import get_config
 from ..logs import get_logger
-from ..outcomes import ErrorCode, classify_exception
+from ..outcomes import ErrorCode
 from ..urls import domain_of, host_key, is_fetchable, page_url
 
 logger = get_logger()
@@ -138,7 +139,12 @@ class BaseFetcher:
                     f"Run: {_playwright_command('install-deps chromium')}",
                     ErrorCode.BROWSER_MISSING,
                 ) from exc
-            raise BrowserLaunchError(str(exc), classify_exception(exc)) from exc
+            # By type, not by reading the message: it is a log full of local paths, and
+            # the message rules are for failures of a site.
+            slow = isinstance(exc, PlaywrightTimeoutError)
+            raise BrowserLaunchError(
+                str(exc), ErrorCode.TIMEOUT if slow else ErrorCode.UNKNOWN
+            ) from exc
 
     def _proxy_kwargs(self) -> dict:
         """Proxy settings for a browser context, if one is configured.
