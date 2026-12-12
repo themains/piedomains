@@ -165,7 +165,9 @@ def test_a_label_comes_back_as_the_caller_spelled_it(llm):
         ("**Real Estate**.", "real estate"),
         ("Category: real estate\nConfidence: 0.7", "real estate"),
         ("The category is child-safe.", "child-safe"),
-        ("It is classified as news.", "news"),
+        ("1. **Category:** News - local paper", "news"),
+        ("Not classified as real.\nCategory: news", "news"),
+        ("Category: news\r\nConfidence: 0.8", "news"),
     ],
 )
 def test_an_answer_in_prose_is_read(reply, expected):
@@ -179,12 +181,18 @@ def test_an_answer_in_prose_is_read(reply, expected):
         "This is not a news site.",
         "Category: newsletter",
         "Category: blog",
+        "Category: blog. It should not be classified as News.",
+        "Category: News Media",
+        "Category: News or Sports",
+        "Category: News\nCategory: Sports",
+        "Category: News\r\nCategory: Sports",
+        "I would not use category: News",
         "I could not open the page.",
     ],
 )
 def test_mentioning_a_label_is_not_an_answer(reply):
     with pytest.raises(ValueError, match="no configured category"):
-        parse_llm_response(reply, ["news"])
+        parse_llm_response(reply, ["news", "sports"])
 
 
 @pytest.mark.parametrize("bad", ["news", ["news", " "], ["news", None]])
@@ -239,3 +247,18 @@ def test_a_bad_mode_is_refused_before_anything_is_fetched(llm):
     with pytest.raises(ValueError, match="mode must be one of"):
         facade.classify_by_llm(["first.example"], mode="images")
     facade.collect_content.assert_not_called()
+
+
+def test_a_null_category_is_not_the_label_none():
+    with pytest.raises(ValueError, match="missing 'category'"):
+        parse_llm_response('{"category": null}', ["None", "news"])
+
+
+def test_a_lost_html_file_leaves_the_screenshot_to_ask_about(llm, pages, tmp_path):
+    facade, provider = llm
+    provider.return_value = _reply('{"category": "news"}')
+    (tmp_path / pages["domains"][0]["text_path"]).unlink()
+    (row,) = facade.classify_by_llm_multimodal(["first.example"])
+    assert (row["category"], row["error"]) == ("News", None)
+    (row,) = facade.classify_by_llm(["first.example"])
+    assert row["error_code"] == "missing_input_path"

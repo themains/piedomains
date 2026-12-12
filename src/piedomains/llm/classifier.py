@@ -399,12 +399,13 @@ class LLMClassifier:
         if mode != "image" and text_path:
             try:
                 html = (Path(cache_dir) / str(text_path)).read_text(encoding="utf-8")
+                text = TextProcessor.process_html_to_text(html)
             except FileNotFoundError:
-                return {
-                    "error": f"HTML file not found: {text_path}",
-                    "error_code": ErrorCode.MISSING_INPUT_PATH.value,
-                }
-            text = TextProcessor.process_html_to_text(html)
+                if mode == "text" or not image_path:
+                    return {
+                        "error": f"HTML file not found: {text_path}",
+                        "error_code": ErrorCode.MISSING_INPUT_PATH.value,
+                    }
 
         if mode == "text":
             (answer,) = self.classify_text(

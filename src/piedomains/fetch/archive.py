@@ -165,7 +165,10 @@ class ArchiveFetcher(BaseFetcher):
                 client.search(
                     url,
                     from_date=self.target - self.search_window,
-                    to_date=self.target + self.search_window,
+                    # To the end of the last day: midnight alone leaves it out.
+                    to_date=self.target
+                    + self.search_window
+                    + timedelta(days=1, seconds=-1),
                     filter_field="statuscode:200",
                     collapse="timestamp:8",
                 )

@@ -46,8 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot add a category.
 - An LLM answer outside the configured `categories` is `llm_error` with no category; it
   was returned as if it were one of them. Case is ignored, and the label comes back as
-  configured. A prose reply counts only where it gives a category as its answer, not
-  where it mentions one. `categories` must be a list of non-empty strings.
+  configured. A prose reply counts only as the label alone or a "Category: ..." line,
+  not where it mentions one. `categories` must be a list of non-empty strings.
 - A model that cannot be loaded gives each fetched page a `model_load_error` row, and
   failed fetches keep their own reason; `classify()` raised and returned nothing. Calling
   `TextClassifier` or `ImageClassifier` directly still raises, now a `ModelLoadError`.
@@ -59,10 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it waited without limit.
 - A host name may start with an underscore (`_svc.example`), and each archive date of
   such a page has its own cache entry.
-- A JSON or file response with an error status is judged by the status (`http_error` or
+- A JSON response with an error status is judged by the status (`http_error` or
   `bot_blocked`) and tried on archive.org; it was `content_type_rejected`.
 - The capture used for an archive date is the nearest by calendar day, then by time. A
   capture from late the day before could win over one from the day itself.
+- `archive_window_days` covers the whole last day; with 0 only a capture at midnight
+  could be found.
 - `TextClassifier.classify` and `ImageClassifier.classify` refuse a bare string and a
   malformed `archive_date`, and report a URL's host as its `domain`. The text model was
   given the whole URL where it was trained on the host name.
@@ -70,7 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `private_address`.
 - A cache entry is used only if its record is complete and both its files are from the
   fetch on record. Two refreshes of one page at once could leave one's text with the
-  other's screenshot. Saving takes a lock file, `.lock`, in the cache directory.
+  other's screenshot. Saving takes a lock file, `.lock`, in the cache directory. When two
+  callers fetch the same new page at once, both get the copy saved first. The cache
+  still holds one copy of a page: refreshing it replaces the files an earlier
+  result points to.
 - The README gives the right Python floor (3.13) and all 22 error codes.
 - The http and https requests a live page makes itself (images, scripts, frames) go
   through the address check too. Only the page URL was checked, so a public page could

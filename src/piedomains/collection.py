@@ -23,6 +23,7 @@ from .logs import get_logger
 from .urls import domain_of, page_url, without_userinfo
 
 _SAFE_STEM = re.compile(r"[a-z0-9_\[][a-z0-9.\-_:\[\]]*")
+_MAX_STEM = 240
 logger = get_logger()
 
 
@@ -80,6 +81,9 @@ def cache_stem(url: str, archive_date: str | None = None) -> str:
     # a fragment route never share files.
     elif page != f"https://{stem}/":
         stem += "_" + hashlib.sha256(page.encode()).hexdigest()[:12]
+    # A host can have 253 characters and a file name 255, suffixes included.
+    if len(stem) > _MAX_STEM:
+        stem = "long_" + hashlib.sha256(page.encode()).hexdigest()[:24]
     if archive_date:
         stem += f"@{archive_date}"
     return stem
@@ -341,7 +345,12 @@ class DataCollector:
         }
 
     def _entry_from_result(
-        self, url: str, domain_name: str, result: FetchResult, screenshot: Path | None
+        self,
+        url: str,
+        domain_name: str,
+        result: FetchResult,
+        screenshot: Path | None,
+        use_cache: bool,
     ) -> dict:
         """Save a fetch result to the cache and describe it.
 
@@ -351,6 +360,7 @@ class DataCollector:
             result: What the fetcher returned.
             screenshot: This fetch's own screenshot file, moved into the cache here,
                 or ``None`` if none was written.
+            use_cache: Whether a copy another caller saved meanwhile will do.
 
         Returns:
             dict: The entry, with every field present.
@@ -367,6 +377,10 @@ class DataCollector:
         # returned for them are always one fetch's.
         try:
             with FileLock(self.cache_dir / ".lock"):
+                # Someone else fetched this page while we did, and may be reading the
+                # files now. Replacing them would put our content under their entry.
+                if use_cache and (theirs := self._cached_entry(url, domain_name)):
+                    return theirs
                 return self._save(url, domain_name, result, screenshot)
         except OSError as e:
             logger.error(f"Could not save {without_userinfo(url)} to the cache: {e}")
@@ -447,8 +461,8 @@ class DataCollector:
             )
         return entry
 
-    def _invalidate(self, url: str, domain_name: str) -> dict | None:
-        """Drop a page's fetch record before its files are replaced.
+    def _begin(self, url: str, domain_name: str, use_cache: bool) -> dict | None:
+        """Answer a page from the cache, or clear its record for a fetch.
 
         A refresh that fails, or is interrupted between one file and the next, is then
         a cache miss rather than an old copy served as if the refresh had worked.
@@ -456,12 +470,21 @@ class DataCollector:
         Args:
             url: The caller's input.
             domain_name: Parsed domain name.
+            use_cache: Whether a cached copy will do.
 
         Returns:
-            dict | None: A failure entry if the record could not be removed.
+            dict | None: The cached entry, a failure entry if the record could not be
+            removed, or ``None`` when the page is to be fetched.
         """
+        # First without the lock, so a cache that can only be read still answers.
+        if use_cache and (cached := self._cached_entry(url, domain_name)):
+            return cached
         try:
-            self._paths(url)[2].unlink(missing_ok=True)
+            with FileLock(self.cache_dir / ".lock"):
+                # Again, or a copy saved since the first look would lose its record.
+                if use_cache and (cached := self._cached_entry(url, domain_name)):
+                    return cached
+                self._paths(url)[2].unlink(missing_ok=True)
         except OSError as e:
             logger.error(f"Could not update the cache for {without_userinfo(url)}: {e}")
             return self._failure_entry(
@@ -480,10 +503,8 @@ class DataCollector:
             Dictionary with domain collection results
         """
         domain_name = domain_of(domain)
-        if use_cache and (cached := self._cached_entry(domain, domain_name)):
-            return cached
-        if failure := self._invalidate(domain, domain_name):
-            return failure
+        if entry := self._begin(domain, domain_name, use_cache):
+            return entry
 
         shot = self._private_screenshot()
         try:
@@ -491,7 +512,9 @@ class DataCollector:
             # The fetcher writes where it is told; it reports an empty path when the
             # capture failed.
             written = shot if result.screenshot_path and shot.exists() else None
-            return self._entry_from_result(domain, domain_name, result, written)
+            return self._entry_from_result(
+                domain, domain_name, result, written, use_cache
+            )
         except Exception as e:
             logger.error(
                 f"Exception during data collection for {without_userinfo(domain)}: {e}"
@@ -628,10 +651,8 @@ class DataCollector:
             if page in by_page or page in first_input:
                 continue
             name = domain_of(domain)
-            if use_cache and (cached := self._cached_entry(domain, name)):
-                by_page[page] = cached
-            elif failure := self._invalidate(domain, name):
-                by_page[page] = failure
+            if entry := self._begin(domain, name, use_cache):
+                by_page[page] = entry
             else:
                 first_input[page] = domain
 
@@ -656,6 +677,7 @@ class DataCollector:
                         domain_of(domain),
                         result,
                         shot if result.screenshot_path and shot.exists() else None,
+                        use_cache,
                     )
             finally:
                 loop.close()

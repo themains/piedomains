@@ -1,7 +1,9 @@
 """Failures an independent re-check of 0.17.0 reproduced."""
 
 import asyncio
+import io
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,9 +37,10 @@ def _files(cache, entry):
     return [(cache / entry[k]).read_text() for k in ("text_path", "image_path")]
 
 
-def test_a_long_host_name_is_cached(tmp_path):
-    """The private file name, host plus random part, passed the 255-byte limit."""
-    url = ".".join(["a" * 60] * 3 + ["b" * 40, "example"])
+@pytest.mark.parametrize("last", [40, 61])
+def test_a_long_host_name_is_cached(tmp_path, last):
+    """File names made from the host passed the 255-byte limit; a host can have 253."""
+    url = ".".join(["a" * 60] * 3 + ["b" * last, "example"])
     collector = DataCollector(str(tmp_path))
     with patch.object(collector.fetcher, "fetch_both", _answer("live")):
         (entry,) = collector.collect([url])["domains"]
@@ -261,8 +264,9 @@ def test_the_text_model_is_given_the_host_name(tmp_path):
 
 
 def test_an_allowed_host_must_be_a_host():
-    with pytest.raises(ValueError, match="not a valid host name"):
-        configure(allow_hosts=["a..example"])
+    for bad in ("a..example", "paper.example:443", "https://paper.example"):
+        with pytest.raises(ValueError, match="allow_hosts"):
+            configure(allow_hosts=[bad])
     configure(allow_hosts=["bücher.de", "10.0.0.1", "::1", "my_host"])
     assert len(get_config().allow_hosts) == 4
 
@@ -298,3 +302,61 @@ def test_every_module_logs_through_the_redacting_logger():
         if "logging.getLogger(" in path.read_text() and path.name != "logs.py"
     ]
     assert direct == []
+
+
+def test_context_and_tracebacks_reach_other_handlers_redacted():
+    from piedomains.logs import bind_context
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(logging.Formatter("%(message)s %(page)s"))
+    url = "https://user:hunter2@shop.example/"
+    logger = get_logger()
+    logger.addHandler(handler)
+    bind_context(page=url)
+    try:
+        raise RuntimeError(f"could not load {url}")
+    except RuntimeError:
+        logger.exception("failed")
+    finally:
+        bind_context(page=None)
+        logger.removeHandler(handler)
+    assert "could not load https://***@shop.example/" in stream.getvalue()
+    assert "hunter2" not in stream.getvalue()
+
+
+def test_a_zero_day_window_searches_the_whole_day():
+    configure(archive_window_days=0)
+    fetcher = ArchiveFetcher("20240102")
+    with patch.object(fetcher, "_client") as client:
+        search = client.return_value.__enter__.return_value.search
+        search.return_value = []
+        fetcher.find_closest_record("a.example")
+    asked = search.call_args.kwargs
+    assert asked["from_date"] <= _capture("2024010200").timestamp
+    assert _capture("2024010223").timestamp < asked["to_date"]
+    assert asked["to_date"] < _capture("2024010300").timestamp
+
+
+@pytest.mark.parametrize("collect", ["collect", "collect_batch"])
+def test_two_first_fetches_of_a_page_share_the_copy_saved_first(tmp_path, collect):
+    """The slower caller overwrote the files under the faster one's entry."""
+    slow, fast = DataCollector(str(tmp_path)), DataCollector(str(tmp_path))
+    saved = []
+
+    def slow_fetch(url, shot):
+        saved.extend(fast.collect(["a.example"])["domains"])  # finishes meanwhile
+        return _answer("archive")(url, shot)
+
+    async def slow_batch(urls, shots):
+        return [slow_fetch(u, s) for u, s in zip(urls, shots, strict=True)]
+
+    with (
+        patch.object(fast.fetcher, "fetch_both", _answer("live")),
+        patch.object(slow.fetcher, "fetch_both", slow_fetch),
+        patch.object(slow.fetcher, "fetch_batch", slow_batch),
+    ):
+        (late,) = getattr(slow, collect)(["a.example"])["domains"]
+    for entry in (*saved, late):
+        assert entry["source"] == "live"
+        assert _files(tmp_path, entry) == ["live", "live"]

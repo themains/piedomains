@@ -158,7 +158,7 @@ def _validate_classification_result(
         raise ValueError("Classification result must be a dictionary")
 
     # Required fields
-    if "category" not in data:
+    if data.get("category") is None:
         raise ValueError("Classification result missing 'category' field")
 
     category = str(data["category"]).strip().lower()
@@ -201,24 +201,29 @@ def _validate_classification_result(
 
 def _parse_text_response(text: str, allowed: list[str]) -> dict[str, Any]:
     """Parse non-JSON text response."""
-    text = text.strip()
+    # One line ending, so `$` below means the end of a line in any reply.
+    text = "\n".join(text.strip().splitlines())
 
-    # A category counts only where the reply gives it as the answer: the label alone, or
-    # after "category:" or "classified as". Merely mentioning one ("this is not a news
-    # site") is not an answer. Longest first, so "real estate" is not read as "real".
+    # Prose counts only where it gives its answer outright: the label alone, or a line
+    # that reads "Category: <label>" and nothing more of the name ("News Media" is not
+    # "News"). A label mentioned elsewhere may be one the reply rejects. Longest first,
+    # so "real estate" is not read as "real".
     category = _configured(text.strip("\"'`*. "), allowed)
     labels = "|".join(
         re.escape(a.strip()) for a in sorted(allowed, key=len, reverse=True)
     )
-    if category is None and (
-        match := re.search(
-            r"(?:category(?:\s+is)?|classified\s+as|categori[sz]ed?\s+as)"
-            rf"[\s:*\"'`]+({labels})(?![\w-])",
-            text,
-            re.IGNORECASE,
-        )
-    ):
-        category = _configured(match.group(1), allowed)
+    if category is None:
+        answers = {
+            _configured(label, allowed)
+            for label in re.findall(
+                r"^[\W\d]*(?:the\s+)?category(?:\s+is)?[ \t:*\"'`]+"
+                rf"({labels})(?=[ \t]*(?:$|[.,;!()\"'*`])|[ \t]+[-\u2013\u2014])",
+                text,
+                re.IGNORECASE | re.MULTILINE,
+            )
+        }
+        # Two different answers are none.
+        category = answers.pop() if len(answers) == 1 else None
 
     if category is None:
         raise ValueError(f"reply names no configured category: {text[:200]}")
