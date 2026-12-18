@@ -7,7 +7,7 @@ source-exclude = ["src/piedomains/model/**"]
 
 [project]
 name = "piedomains"
-description = "Predict categories based on domain names and their content"
+description = "Classify what a website is about from its domain and homepage text: 44 categories with calibrated probabilities"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
