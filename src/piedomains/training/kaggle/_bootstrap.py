@@ -8,6 +8,7 @@ kernels share one copy here and still run as one file there.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -110,3 +111,60 @@ def ensure_usable_gpu(scratch: Path, run: Callable[[list[str]], None]) -> None:
             "accelerator to 'GPU T4 x2' (sm_75) and re-run; P100 is sm_60, which "
             "current torch builds no longer ship kernels for."
         )
+
+
+#: What every training step imports, on top of Kaggle's preinstalled torch.
+TRAINING_PACKAGES = ["transformers>=5.0", "torchvision", "pillow", "requests", "tqdm"]
+
+
+def prepare_clone(
+    repo: Path, run: Callable[[list[str]], None], extra: tuple[str, ...] = ()
+) -> None:
+    """Install the training dependencies and make the clone importable.
+
+    The training scripts are modules inside the package, run as
+    ``-m piedomains.training.x``. PYTHONPATH rather than ``pip install -e``
+    because the clone is scratch: installing it would put a second, stale
+    piedomains ahead of anything else.
+
+    Args:
+        repo: The cloned repository.
+        run: Runs a command, failing loudly.
+        extra: Packages this kernel needs beyond ``TRAINING_PACKAGES``.
+    """
+    run([sys.executable, "-m", "pip", "install", "-q", *TRAINING_PACKAGES, *extra])
+    src = repo / "src"
+    existing = os.environ.get("PYTHONPATH", "")
+    os.environ["PYTHONPATH"] = f"{src}{os.pathsep}{existing}" if existing else str(src)
+
+
+def stage_images(
+    temp: Path, size: int, max_per_class: int, run: Callable[[list[str]], None]
+) -> Path:
+    """Download, stream, resize and discard the screenshots, one tarball at a time.
+
+    The work is :mod:`piedomains.training.stage_images`, run from the clone.
+
+    Args:
+        temp: Scratch directory.
+        size: Side of the resized square images, in pixels.
+        max_per_class: Most images kept per category.
+        run: Runs a command, failing loudly.
+
+    Returns:
+        Directory holding the resized dataset.
+    """
+    run(
+        [
+            sys.executable,
+            "-m",
+            "piedomains.training.stage_images",
+            "--temp",
+            str(temp),
+            "--size",
+            str(size),
+            "--max-per-class",
+            str(max_per_class),
+        ]
+    )
+    return temp / f"images-{size}"
