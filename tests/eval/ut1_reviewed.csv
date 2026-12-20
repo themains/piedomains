@@ -1,0 +1,23 @@
+# Rows of ut1_tranco.csv removed because the site plainly no longer is what UT1 says.
+# Review rule, applied to every reachable row of a class whatever the model predicted
+# (reviewing only misses would remove only the errors that hurt the score): drop a row
+# when the page fetched on the checked date is plainly something else -- another
+# business, a parked or expired domain, a dead link. Pages that could not be fetched are
+# kept, since nothing shows their label is wrong. Ambiguous pages are kept.
+# Reviewed: all 200 `adult` rows; 174 reachable, 12 dropped. Other classes: not yet.
+# The committed set had these rows deleted rather than being rebuilt (the UT1 and
+# Tranco files were not at hand), so `adult` holds 188 rows; a rebuild with
+# --reviewed backfills to 200 from the next domains in hash order.
+domain,ut1,observed,checked
+dls.gov.ua,adult,Ukrainian state pharmaceutical agency,2026-12-19
+ohsnap.com,adult,phone grips and accessories store,2026-12-19
+wonderclub.com,adult,magazine back-issue store,2026-12-19
+sfbg.com,adult,San Francisco Bay Guardian newspaper,2026-12-19
+swapface.org,adult,AI face-swap software,2026-12-19
+soulgen.net,adult,AI video generator,2026-12-19
+tubegaysex.info,adult,expired domain (registrar page),2026-12-19
+analteenssex.net,adult,parked domain,2026-12-19
+lihi1.cc,adult,dead link-shortener link,2026-12-19
+entrevue.fr,adult,news magazine,2026-12-19
+eutesalvo.com,adult,general link aggregator,2026-12-19
+theblacktube.com,adult,general video-sharing platform,2026-12-19

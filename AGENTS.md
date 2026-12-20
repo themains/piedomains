@@ -154,6 +154,24 @@ not a measurement.
 
 Do not add accuracy claims to docs without a measured number.
 
+## Measuring a pipeline change
+
+Fetching and extraction changes are judged on one live set, the same way each time:
+
+```bash
+uv run python -m piedomains.training.evaluate --labels tests/eval/ut1_tranco.csv \
+    --method text --no-cache --cache-dir cache/eval-<change> --out <change>.json
+```
+
+- Run it twice without the change: the label changes between those two runs are the
+  noise floor of a live fetch. A change counts only if it beats that.
+- Report overall accuracy and the `adult` row's precision and recall. Adult content
+  is unambiguous, so adult misses point at the pipeline rather than the model.
+- Name the failure bucket a change targets and how many rows are in it, before the
+  change is written.
+- `tests/eval/ut1_reviewed.csv` lists rows removed because the site no longer is
+  what UT1 says. Review a whole class by that file's rule, never only the misses.
+
 ## Versioning
 
 The **git tag is the version** (`uv-dynamic-versioning`); no version strings in
