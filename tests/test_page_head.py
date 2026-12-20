@@ -50,3 +50,27 @@ def test_a_page_without_either_is_unchanged():
 
 def test_unparseable_input_gives_no_head():
     assert page_head("") == ""
+
+
+def test_an_svg_title_is_not_the_page_title():
+    """SVG <title> labels one graphic, often a button in a cookie notice."""
+    html = (
+        "<html><head></head><body><p>Harbor council meeting.</p>"
+        '<div style="position:fixed;bottom:0">Cookie settings'
+        "<svg><title>Manage cookies</title></svg></div></body></html>"
+    )
+    assert page_head(html) == ""
+    assert not TextProcessor.process_html_to_text(html).startswith("manage cookies")
+
+
+def test_a_meta_description_outside_the_head_is_ignored():
+    html = (
+        "<html><head><title>T</title></head><body>"
+        '<meta name="description" content="from the body"></body></html>'
+    )
+    assert page_head(html) == "T"
+
+
+def test_a_mark_on_the_document_root_does_not_crash_extraction():
+    html = "<html data-piedomains-overlay><body><p>Article text here.</p></body></html>"
+    assert "article text" in TextProcessor.process_html_to_text(html)

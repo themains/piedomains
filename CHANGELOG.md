@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
 ### Added
 - Cookie and consent pop-ups are answered before a live page is read. The fetcher runs
   DuckDuckGo's autoconsent (vendored at 19.4.0; refresh with
@@ -16,31 +18,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-ups on 23 across 20 consent managers, and cleared the consent walls of lemonde.fr
   and bol.de, at no added fetch time. Screenshots are visibly cleaner. A gain in text
   labels is not shown: labels changed on 9-11 of the 86 sites, against 6 between two
-  identical runs. Switch off with `dismiss_consent = false`.
+  identical runs. Switch off with `configure(dismiss_consent=False)` or
+  `PIEDOMAINS_DISMISS_CONSENT=false`.
 - Notices autoconsent cannot answer, such as a bar with only a close icon, are marked
   when drawn fixed over the page and worded as a notice (cookie, privacy, consent, ...),
   unless mostly links or more than half the page. The screenshot hides them and text
   extraction drops them. On homepages of headline lists trafilatura took such a notice
   as the content: six Hearst papers reduced to one 52-word notice and got five different
-  labels. HTML without the marks, including the training corpus and archive.org
-  captures, extracts as before.
+  labels. Overlay removal leaves HTML without the marks, including the training
+  corpus and archive.org captures, untouched.
 
 ### Changed
-- The text the model reads now leads with the page's `<title>` and meta description
-  (`og:description` when that is missing). trafilatura is built for articles: on a
+- **Predictions change.** The text the model reads now leads with the page's
+  `<title>` and meta description (`og:description` when that is missing). trafilatura is built for articles: on a
   page of thumbnails it drops the captions as boilerplate and keeps stray prose, such
   as a hidden login box, lorem ipsum or a cookie notice. On 1,558 cached live pages of
-  the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 944
-  (56.4% to 60.6%); `adult` recall from 71.8% to 76.1% and precision from 95.1% to
-  96.6%. 89 labels became right and 23 wrong, most of the 23 a store read as its
+  the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 942
+  (56.4% to 60.5%); `adult` recall from 71.8% to 76.1% and precision from 95.1% to
+  96.6%. 87 labels became right and 23 wrong, most of the 23 a store read as its
   topic (`rugbystore.co.uk` -> `sports`). The model was trained without titles;
   training builds its text with the same function, so a retrain includes them.
+  Title words count toward the thin-page floor (`min_tokens`), in the live fetcher as
+  in the classifier, so a page with a title but little body text can now be labeled
+  instead of failing `thin_content`: 3 of 150 cached pages in the release comparison,
+  1 of them labeled right. Title and description are read from the document head
+  only, never from an SVG `<title>`.
 - The UT1 evaluation set drops 12 `adult` rows whose sites no longer are adult: a
   Ukrainian state pharmacy agency, a phone-accessory store, a newspaper, two AI tools,
   parked and expired domains and others. All 200 `adult` rows were reviewed by one
   rule, whatever the model predicted; each removal is recorded in
   `tests/eval/ut1_reviewed.csv` with what the site was on 2026-12-19, and the builder
   takes the file as `--reviewed`. Other classes are not yet reviewed.
+- `lxml` is a direct dependency (it already came with trafilatura).
+- PyPI metadata describes the package by its task.
+- Internal: the Kaggle training scripts share one setup module instead of copying it.
 
 ## [0.17.1] - 2026-12-12
 

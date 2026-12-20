@@ -129,8 +129,51 @@ def test_wait_for_an_answer_is_capped():
         await handler.settle(page, timeout_ms=300)  # pyright: ignore[reportArgumentType]
         return asyncio.get_running_loop().time() - start
 
-    # 300 ms of polling plus the 500 ms pause after an answer, and no more.
-    assert asyncio.run(timed()) < 1.2
+    assert asyncio.run(timed()) < 0.4
+
+
+def test_the_timeout_caps_the_whole_wait_including_the_pause():
+    """10 ms means 10 ms: no 200 ms poll step, no 500 ms pause after giving up."""
+
+    async def sleep(ms):
+        await asyncio.sleep(ms / 1000)
+
+    page = SimpleNamespace(wait_for_timeout=AsyncMock(side_effect=sleep))
+    handler = ConsentHandler("https://x.test/")
+    handler.states = {"main": "runningOptOut"}
+
+    async def timed():
+        start = asyncio.get_running_loop().time()
+        await handler.settle(page, timeout_ms=10)  # pyright: ignore[reportArgumentType]
+        return asyncio.get_running_loop().time() - start
+
+    assert asyncio.run(timed()) < 0.1
+
+
+def test_a_malformed_outcome_message_cannot_break_logging():
+    """The page can call the binding, so a message may lack any field."""
+    handler = ConsentHandler("https://x.test/")
+    frame = AsyncMock()
+    for message in ({"type": "popupFound"}, {"type": "optOutResult"}):
+        asyncio.run(handler._on_message({"frame": frame}, message))
+    handler.log()
+    assert handler.summary() == "unknown: opt-out failed"
+
+
+def test_each_consent_manager_reports_its_own_outcome():
+    handler = ConsentHandler("https://x.test/")
+    frame = AsyncMock()
+    for message in (
+        {"type": "popupFound", "cmp": "A"},
+        {"type": "optOutResult", "cmp": "A", "result": False},
+        {"type": "popupFound", "cmp": "B"},
+        {"type": "optOutResult", "cmp": "B", "result": True},
+        {"type": "popupFound", "cmp": "C"},
+    ):
+        asyncio.run(handler._on_message({"frame": frame}, message))
+    assert handler.summary() == (
+        "A: opt-out failed; B: opted out; C: found, not answered"
+    )
 
 
 def test_replies_go_to_the_frame_that_asked():
@@ -181,3 +224,13 @@ def test_vendored_copy_is_complete_and_traceable():
     assert "Mozilla Public License" in (VENDOR / "LICENSE").read_text()
     rules = json.loads(gzip.decompress((VENDOR / "compact-rules.json.gz").read_bytes()))
     assert len(rules["r"]) > 1000
+
+
+def test_a_logging_failure_does_not_erase_a_fetched_page():
+    """Diagnostics run after the page is read; they must not turn it into a failure."""
+    from piedomains.fetch.live import _log_consent
+
+    handler = ConsentHandler("https://x.test/")
+    with patch.object(handler, "log", side_effect=RuntimeError("boom")):
+        _log_consent(handler)  # must not raise
+    _log_consent(None)

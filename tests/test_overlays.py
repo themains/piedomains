@@ -275,3 +275,17 @@ def test_marks_in_an_archived_page_are_ignored():
     with patch.object(ArchiveFetcher, "_fetch_html", return_value=(record, html, "")):
         result = asyncio.run(ArchiveFetcher("20200101").fetch_single("https://x.test"))
     assert OVERLAY_ATTR not in result.html
+
+
+@skip_if_no_browser()
+def test_title_words_count_toward_the_live_word_floor():
+    """26 body words plus 6 title words clear a 30-word floor, as the classifier counts."""
+    body = " ".join(f"word{i}" for i in range(26))
+    html = (
+        "<html><head><title>Harbor ferry schedules and ticket prices</title></head>"
+        f"<body><p>{body}</p></body></html>"
+    )
+    result = _fetch(html, min_tokens=30)
+    assert result.success, result.error
+    assert result.error_code != "thin_content"
+    assert result.html

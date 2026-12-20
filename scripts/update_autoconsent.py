@@ -41,6 +41,53 @@ def _get(url: str) -> bytes:
         return response.read()
 
 
+def install(tarball: bytes, dest: Path, source: bytes) -> None:
+    """Write the release's files and its provenance into ``dest``.
+
+    Every file is read and checked, then written beside the old copy; only when
+    all are written are they renamed into place. A missing file or a failed write
+    leaves the old copy untouched. The renames are each atomic but not atomic as a
+    set, so a failure between them can still mix versions; ``git diff`` on the
+    vendor directory shows it before anything is committed. Run one refresh at a
+    time: the staging names are fixed.
+
+    Args:
+        tarball: The verified npm tarball.
+        dest: The vendor directory.
+        source: The ``source.json`` provenance record, as bytes.
+
+    Raises:
+        SystemExit: If a file the fetcher needs is missing from the tarball.
+        OSError: If a file cannot be written; the old copy is left as it was.
+    """
+    staged: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
+        for member, name in FILES.items():
+            try:
+                extracted = archive.extractfile(member)
+            except KeyError:
+                extracted = None
+            if extracted is None:
+                raise SystemExit(f"{member} missing from the tarball")
+            data = extracted.read()
+            if name.endswith(".gz"):
+                # mtime=0 so re-running the same version writes identical bytes.
+                data = gzip.compress(data, mtime=0)
+            staged[name] = data
+    staged["source.json"] = source
+    dest.mkdir(parents=True, exist_ok=True)
+    pending = {name: dest / f".{name}.new" for name in staged}
+    try:
+        for name, data in staged.items():
+            pending[name].write_bytes(data)
+    except OSError:
+        for path in pending.values():
+            path.unlink(missing_ok=True)
+        raise
+    for name, path in pending.items():
+        path.replace(dest / name)
+
+
 def main() -> None:
     """Download, verify and vendor the requested autoconsent release."""
     parser = argparse.ArgumentParser(description="Refresh the vendored autoconsent.")
@@ -57,18 +104,6 @@ def main() -> None:
     if actual != expected:
         raise SystemExit("tarball does not match the registry's integrity value")
 
-    DEST.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
-        for member, name in FILES.items():
-            extracted = archive.extractfile(member)
-            if extracted is None:
-                raise SystemExit(f"{member} missing from the tarball")
-            data = extracted.read()
-            if name.endswith(".gz"):
-                # mtime=0 so re-running the same version writes identical bytes.
-                data = gzip.compress(data, mtime=0)
-            (DEST / name).write_bytes(data)
-
     source = {
         "package": PACKAGE,
         "version": version,
@@ -76,7 +111,7 @@ def main() -> None:
         "integrity": integrity,
         "license": meta.get("license"),
     }
-    (DEST / "source.json").write_text(json.dumps(source, indent=2) + "\n")
+    install(tarball, DEST, (json.dumps(source, indent=2) + "\n").encode())
     sys.stdout.write(f"vendored {PACKAGE} {version} into {DEST}\n")
 
 

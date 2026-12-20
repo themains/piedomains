@@ -67,7 +67,9 @@ def drop_overlays(html_content: str) -> str:
         return html_content
     # The parser decides what is marked, so this check and the drop cannot disagree.
     # No marks (the name only in prose) means the original HTML, not a reserialization.
-    marked = tree.xpath(f"//*[@{_OVERLAY_ATTR}]")
+    # Only inside <body>: the fetcher never marks <html>, <head> or <body>, and the
+    # root has no parent to be dropped from.
+    marked = tree.xpath(f"//body//*[@{_OVERLAY_ATTR}]")
     if not marked:
         return html_content
     for element in marked:
@@ -80,8 +82,9 @@ def drop_overlays(html_content: str) -> str:
 def page_head(html_content: str) -> str:
     """The page's ``<title>`` and meta description, as one line of text.
 
-    The description is ``<meta name="description">``, or ``og:description`` when that
-    is missing, the same fallback the fetcher uses for ``meta_description``.
+    Both are read from the document's ``<head>`` only. The description is
+    ``<meta name="description">``, or ``og:description`` when that is missing, the
+    same fallback the fetcher uses for ``meta_description``.
 
     Args:
         html_content: Raw HTML.
@@ -96,9 +99,14 @@ def page_head(html_content: str) -> str:
         tree = lxml_html.document_fromstring(html_content)
     except Exception:  # lxml's ParserError, ValueError on empty input
         return ""
-    title = tree.findtext(".//title") or ""
+    # Only the document's head: a <title> in the body belongs to an SVG graphic,
+    # often a button in a cookie notice.
+    head = tree.find("head")
+    if head is None:
+        return ""
+    title = head.findtext("title") or ""
     named, open_graph = "", ""
-    for meta in tree.iter("meta"):
+    for meta in head.iter("meta"):
         content = meta.get("content") or ""
         if not named and (meta.get("name") or "").lower() == "description":
             named = content
@@ -309,9 +317,10 @@ class TextProcessor:
         page of thumbnails, such as a video site, the content is link captions, which
         it discards as boilerplate, and what survives is whatever prose is left: a
         hidden login box, placeholder lorem ipsum, a cookie notice. The title still
-        says what the site is. On 1,201 cached live pages of the UT1 evaluation set,
-        leading with title and description moved correct labels from 880 to 944, and
-        `adult` from 136 to 145 of 174 with false positives from 7 to 5. The model was
+        says what the site is. On the 1,558 rows of the UT1 evaluation set, scored on the
+        same cached live HTML both ways (a row with no page counts as wrong), correct
+        labels went from 878 to 942, and `adult` recall from 135 to 143 of 188 with
+        false positives from 7 to 5. The model was
         trained without them; training builds its text with this function, so a
         retrain includes them.
 
