@@ -22,7 +22,7 @@ HTML = (
 
 
 class _ThrowingPage:
-    async def evaluate(self, script):
+    async def evaluate(self, script, *args):
         raise RuntimeError(
             "Page.evaluate: NotFoundError: Failed to execute 'remove' on 'Element'"
         )

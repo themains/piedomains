@@ -17,6 +17,7 @@ from .base import (
     FetchResult,
 )
 from .blocking import detect_block, is_thin
+from .consent import MARK_OVERLAYS, NOTICE_RE, OVERLAY_ATTR, ConsentHandler
 from .content_checks import response_refusal, url_refusal
 
 logger = get_logger()
@@ -52,8 +53,17 @@ class PlaywrightFetcher(BaseFetcher):
             "max_parallel", max_parallel, self.config.max_parallel
         )
 
-    async def _configure_page(self, page: Page) -> None:
-        """Configure page with security and performance settings."""
+    async def _configure_page(self, page: Page, url: str = "") -> ConsentHandler | None:
+        """Set up a fresh page: blocking, address guard, headers and consent handler.
+
+        Args:
+            page: A page not yet navigated.
+            url: The URL it will load, for the consent handler's log lines.
+
+        Returns:
+            ConsentHandler | None: The handler to settle once the page has loaded, or
+            ``None`` when ``dismiss_consent`` is off.
+        """
         # Block heavy resources
         blocked_resources = self.config.block_resources
 
@@ -107,6 +117,12 @@ class PlaywrightFetcher(BaseFetcher):
                 "Accept-Language": "en-US,en;q=0.5",
             }
         )
+
+        if not self.config.dismiss_consent:
+            return None
+        consent = ConsentHandler(url)
+        await consent.attach(page)
+        return consent
 
     @staticmethod
     async def _content_after_navigation(page: Page, timeout: int) -> str:
@@ -164,6 +180,9 @@ class PlaywrightFetcher(BaseFetcher):
             # very text the classifier reads. A blinking caret in a screenshot is noise
             # the image model can ignore; a changed page is not.
             caret="initial",
+            # Notices marked by _mark_overlays are hidden for the capture only; the
+            # page itself is not changed.
+            style=f"[{OVERLAY_ATTR}] {{ visibility: hidden !important; }}",
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
@@ -188,10 +207,12 @@ class PlaywrightFetcher(BaseFetcher):
         """
         try:
             return await page.evaluate(
-                """() => {
-                    // Remove script, style, and other non-content elements
+                """(overlay) => {
+                    // Remove script, style, and other non-content elements, and the
+                    // notices _mark_overlays marked.
                     const elementsToRemove = document.querySelectorAll(
-                        'script, style, noscript, iframe, object, embed, applet'
+                        'script, style, noscript, iframe, object, embed, applet, '
+                        + '[' + overlay + ']'
                     );
                     elementsToRemove.forEach(el => el.remove());
 
@@ -207,7 +228,8 @@ class PlaywrightFetcher(BaseFetcher):
                     textContent = textContent.trim();
 
                     return textContent;
-                }"""
+                }""",
+                OVERLAY_ATTR,
             )
         except Exception as e:
             logger.warning(
@@ -219,8 +241,37 @@ class PlaywrightFetcher(BaseFetcher):
 
             return TextProcessor.process_html_to_text(html)
 
+    async def _mark_overlays(self, page: Page, url: str) -> int:
+        """Mark cookie and privacy notices drawn fixed over the page.
+
+        For notices consent handling cannot answer, such as a bar whose only control
+        is a close icon. See :data:`~.consent.MARK_OVERLAYS` for the rule. Nothing is
+        removed here: the screenshot hides marked elements, text extraction drops
+        them, and the saved HTML records what was dropped.
+
+        Args:
+            page: The loaded Playwright page.
+            url: URL being fetched, for logging.
+
+        Returns:
+            int: How many elements were marked; 0 if the script failed.
+        """
+        try:
+            return await page.evaluate(MARK_OVERLAYS, [OVERLAY_ATTR, NOTICE_RE])
+        except Exception as e:
+            # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
+            logger.warning(
+                f"{url}: could not mark overlays ({e})",
+                extra={"domain": domain_of(url), "stage": "fetch"},
+            )
+            return 0
+
     async def _extract_from_page(
-        self, page: Page, url: str, screenshot_path: str | None = None
+        self,
+        page: Page,
+        url: str,
+        screenshot_path: str | None = None,
+        consent: ConsentHandler | None = None,
     ) -> FetchResult:
         """Extract all content from a loaded page.
 
@@ -228,6 +279,7 @@ class PlaywrightFetcher(BaseFetcher):
             page: The loaded Playwright page.
             url: URL being fetched, for logging.
             screenshot_path: Where to write the screenshot, if wanted.
+            consent: The page's consent handler, from :meth:`_configure_page`.
 
         Returns:
             FetchResult: The extracted content.
@@ -277,6 +329,8 @@ class PlaywrightFetcher(BaseFetcher):
             if quiet:
                 with contextlib.suppress(Exception):
                     await page.wait_for_load_state("networkidle", timeout=quiet)
+            if consent is not None:
+                await consent.settle(page, self.config.consent_timeout_ms)
 
             # Content-Length can be absent or false, so measure what actually loaded,
             # cheaply in the page first. The navigation timeout already
@@ -298,6 +352,9 @@ class PlaywrightFetcher(BaseFetcher):
             # raises "Unable to retrieve content because the page is navigating".
             # `networkidle` used to mask this by waiting for the redirect to
             # finish; wait explicitly instead of going back to it.
+            # Marked after consent handling, so only what it left behind is marked.
+            if self.config.dismiss_consent:
+                await self._mark_overlays(page, url)
             result.html = await self._content_after_navigation(page, timeout)
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
@@ -519,11 +576,10 @@ class PlaywrightFetcher(BaseFetcher):
 
             page = await context.new_page()
 
-            # Configure security and performance
-            await self._configure_page(page)
-
-            # Extract everything
-            result = await self._extract_from_page(page, url, screenshot_path)
+            consent = await self._configure_page(page, url)
+            result = await self._extract_from_page(page, url, screenshot_path, consent)
+            if consent is not None:
+                consent.log()
 
             await context.close()
             await browser.close()
@@ -658,10 +714,12 @@ class PlaywrightFetcher(BaseFetcher):
                     page = None
                     try:
                         page = await context.new_page()
-                        await self._configure_page(page)
+                        consent = await self._configure_page(page, url)
                         fetched[i] = await self._extract_from_page(
-                            page, url, screenshot_path
+                            page, url, screenshot_path, consent
                         )
+                        if consent is not None:
+                            consent.log()
                     except Exception as exc:
                         logger.error(f"Task failed for {url}: {exc}")
                         fetched[i] = FetchResult(url=url, success=False, error=str(exc))

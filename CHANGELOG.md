@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Cookie and consent pop-ups are answered before a live page is read. The fetcher runs
+  DuckDuckGo's autoconsent (vendored at 19.4.0; refresh with
+  `scripts/update_autoconsent.py`), set to reject. It knows 2,094 consent managers and
+  finds unrecognized pop-ups by their wording and buttons; with no reject button it
+  presses "Got it", and only failing that, accept. On 86 European sites it answered
+  pop-ups on 23 across 20 consent managers, and cleared the consent walls of lemonde.fr
+  and bol.de, at no added fetch time. Screenshots are visibly cleaner. A gain in text
+  labels is not shown: labels changed on 9-11 of the 86 sites, against 6 between two
+  identical runs. Switch off with `dismiss_consent = false`.
+- Notices autoconsent cannot answer, such as a bar with only a close icon, are marked
+  when drawn fixed over the page and worded as a notice (cookie, privacy, consent, ...),
+  unless mostly links or more than half the page. The screenshot hides them and text
+  extraction drops them. On homepages of headline lists trafilatura took such a notice
+  as the content: six Hearst papers reduced to one 52-word notice and got five different
+  labels. HTML without the marks, including the training corpus and archive.org
+  captures, extracts as before.
+
 ## [0.17.1] - 2026-12-12
 
 ### Fixed

@@ -2,8 +2,9 @@
 
 Six Hearst papers (ctpost.com, timesunion.com, ...) reduced to one identical
 52-word privacy notice pinned to the bottom of the window, and the model labeled
-that one text six different ways. The fetcher marks notices drawn fixed over
-the page; extraction drops them.
+that one text six different ways. Consent handling cannot answer a notice with
+nothing to press, so the fetcher marks notices drawn fixed over the page, the
+screenshot hides them and extraction drops them.
 """
 
 import asyncio
@@ -11,13 +12,9 @@ from unittest.mock import AsyncMock, patch
 
 from lxml.html import document_fromstring
 
-from piedomains.fetchers import PlaywrightFetcher
-from piedomains.text_processor import (
-    OVERLAY_ATTR,
-    TextProcessor,
-    drop_overlays,
-    neutralize_marks,
-)
+from piedomains.extract.text import TextProcessor, drop_overlays, neutralize_marks
+from piedomains.fetch import PlaywrightFetcher
+from piedomains.fetch.consent import OVERLAY_ATTR
 
 from .conftest import skip_if_no_browser
 
@@ -227,7 +224,7 @@ def test_marks_in_an_archived_page_are_ignored():
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
-    from piedomains.fetchers import ArchiveFetcher
+    from piedomains.fetch import ArchiveFetcher
 
     html = page().replace("<main>", f"<main {OVERLAY_ATTR}>")
     record = SimpleNamespace(
