@@ -17,6 +17,7 @@ from piedomains.training.build_ut1_eval import (
     UT1_DISQUALIFYING,
     UT1_TO_OURS,
     build,
+    load_reviewed,
     load_ut1,
     main,
 )
@@ -85,6 +86,24 @@ class TestBuild(unittest.TestCase):
         self.assertEqual(dropped["disqualified"], 1)
         self.assertIn("malware", UT1_DISQUALIFYING)
         self.assertIn("phishing", UT1_DISQUALIFYING)
+
+    def test_reviewed_domains_are_dropped_and_counted(self):
+        held = domains_in("test", 3, "r")
+        ut1 = {d: {"adult"} for d in held}
+        rows, dropped = build(
+            ut1, {d: r for r, d in enumerate(held, 1)}, 100, reviewed={held[0]}
+        )
+        self.assertNotIn(held[0], [r["domain"] for r in rows])
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(dropped["reviewed"], 1)
+
+    def test_committed_set_excludes_every_reviewed_domain(self):
+        here = Path(__file__).parent / "eval"
+        reviewed = load_reviewed(here / "ut1_reviewed.csv")
+        self.assertGreater(len(reviewed), 0)
+        with open(here / "ut1_tranco.csv", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(line for line in fh if not line.startswith("#")))
+        self.assertEqual(reviewed & {r["domain"] for r in rows}, set())
 
     def test_committed_set_holds_no_training_split_domain(self):
         """Pins the committed CSV to the split rule, not only the builder."""

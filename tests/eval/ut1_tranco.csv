@@ -4,13 +4,13 @@
 # classes, intersected with Tranco, and filtered; see the builder.
 # Tranco list GQ5JK; UT1 downloaded 2026-12-08.
 # Held-out split only; read that module's docstring before trusting a score.
+# Rows listed in ut1_reviewed.csv are removed (UT1 label stale); see that file.
 domain,expected,tranco_rank
 busymatch.com,adult,197976
 teenxxxhub.com,adult,699391
 xn--72czpj4aa9de4cn4ewfqa6eya.com,adult,481008
 madpain.com,adult,934761
 drsex.co.il,adult,770201
-eutesalvo.com,adult,598015
 socaseiras.com.br,adult,90059
 ichigocandy.com,adult,529095
 redlight.net,adult,344935
@@ -25,7 +25,6 @@ pornobande.com,adult,148753
 gaysdude.com,adult,335828
 freeporn.com,adult,156386
 xxxpier.com,adult,99009
-dls.gov.ua,adult,592909
 nerdnudes.com,adult,359933
 xillimite.com,adult,161731
 sammyboy.com,adult,111967
@@ -34,7 +33,6 @@ cliptrend.com,adult,705341
 freakyhomemade.com,adult,72930
 adultchildren.org,adult,295948
 exporntoons.net,adult,60318
-tubegaysex.info,adult,338754
 adultchatdatingsites.com,adult,401680
 hornygamer.com,adult,365918
 4k69.com,adult,748817
@@ -64,7 +62,6 @@ viptransex.net,adult,827016
 freshxxxflash.com,adult,326598
 shockingmovies.com,adult,398059
 uncen.org,adult,85877
-entrevue.fr,adult,155562
 unrasiertemuschi.com,adult,472652
 photokonkurs.com,adult,678155
 alrincon.com,adult,265314
@@ -72,7 +69,6 @@ https443.net,adult,127595
 cherrypop.ai,adult,530129
 pornpics.app,adult,405121
 menonthenet.com,adult,372264
-theblacktube.com,adult,552869
 homeclips.com,adult,317140
 24xxx.me,adult,162368
 freegayporn.pics,adult,637505
@@ -104,7 +100,6 @@ onseconnait.com,adult,84184
 desicumtube.com,adult,584709
 indiansexmovies.mobi,adult,979072
 k2s.club,adult,417836
-soulgen.net,adult,612000
 hot-girl-sex.com,adult,340210
 hentai-manga.io,adult,556028
 thaixtube.com,adult,856528
@@ -129,7 +124,6 @@ starwank.com,adult,413102
 amateurporn.me,adult,354720
 beeg-movies.net,adult,303551
 cartoon-freeporn.com,adult,861789
-lihi1.cc,adult,358594
 xxxindian.fun,adult,830493
 milf.pro,adult,559830
 onlyindian.me,adult,589391
@@ -138,13 +132,11 @@ boyfriend.tv,adult,8064
 hentaiclap.com,adult,165925
 gribu.lv,adult,22629
 bigtitsgallery.net,adult,381956
-sfbg.com,adult,116868
 bbwtubeclub.com,adult,590827
 adultlook.com,adult,115291
 xxxgr.net,adult,94084
 errio.net,adult,453943
 bukkake.vip,adult,517976
-swapface.org,adult,454183
 onlymilfporn.com,adult,802852
 hentaisea.com,adult,171790
 xnxx116.com,adult,83733
@@ -165,7 +157,6 @@ fyptt.to,adult,62490
 123video.nl,adult,501082
 beeg-gay.pro,adult,314161
 desivids.pro,adult,71215
-analteenssex.net,adult,314779
 cuckoldsessions.com,adult,844114
 titsx.com,adult,667499
 horsedicks.net,adult,673873
@@ -183,8 +174,6 @@ bragx.com,adult,873438
 homo.nl,adult,611582
 angel-porns.com,adult,413085
 xpresso.ai,adult,625373
-wonderclub.com,adult,147578
-ohsnap.com,adult,290999
 ahvideoscdn.net,adult,101688
 eroticcinema.nl,adult,535849
 fullxcinema.com,adult,22053
