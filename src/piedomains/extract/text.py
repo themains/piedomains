@@ -36,15 +36,14 @@ def page_head(html_content: str) -> str:
     except Exception:  # lxml's ParserError, ValueError on empty input
         return ""
     title = tree.findtext(".//title") or ""
-    description = ""
-    for xpath in (
-        '//meta[translate(@name, "DESCRIPTON", "descripton")="description"]/@content',
-        '//meta[@property="og:description"]/@content',
-    ):
-        found = tree.xpath(xpath)
-        if found:
-            description = str(found[0])
-            break
+    named, open_graph = "", ""
+    for meta in tree.iter("meta"):
+        content = meta.get("content") or ""
+        if not named and (meta.get("name") or "").lower() == "description":
+            named = content
+        elif not open_graph and meta.get("property") == "og:description":
+            open_graph = content
+    description = named or open_graph
     return " ".join(
         " ".join(part.split()) for part in (title, description) if part.strip()
     )

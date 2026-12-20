@@ -71,7 +71,7 @@ dependencies = [
     "trafilatura>=2.0",
     # Used directly to read the title and description; trafilatura already
     # depends on it.
-    "lxml>=5.0",
+    "lxml>=5.3",
     "warcio>=1.8.2",
     "idna>=3.10",
     "pydantic-settings>=2.14.1",
