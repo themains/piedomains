@@ -41,18 +41,22 @@ def _get(url: str) -> bytes:
         return response.read()
 
 
-def install(tarball: bytes, dest: Path) -> None:
-    """Write the release's files into ``dest``, all or none.
+def install(tarball: bytes, dest: Path, source: bytes) -> None:
+    """Write the release's files and its provenance into ``dest``.
 
-    Every file is read and checked before any is written, so a release missing a
-    file leaves the vendored copy as it was rather than half from each version.
+    Every file is read and checked, then written beside the old copy; only when
+    all are written are they renamed into place. A missing file or a failed write
+    leaves the old copy untouched. The renames themselves are not one atomic step,
+    but each is, and none can run short of disk.
 
     Args:
         tarball: The verified npm tarball.
         dest: The vendor directory.
+        source: The ``source.json`` provenance record, as bytes.
 
     Raises:
         SystemExit: If a file the fetcher needs is missing from the tarball.
+        OSError: If a file cannot be written; the old copy is left as it was.
     """
     staged: dict[str, bytes] = {}
     with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
@@ -68,9 +72,18 @@ def install(tarball: bytes, dest: Path) -> None:
                 # mtime=0 so re-running the same version writes identical bytes.
                 data = gzip.compress(data, mtime=0)
             staged[name] = data
+    staged["source.json"] = source
     dest.mkdir(parents=True, exist_ok=True)
-    for name, data in staged.items():
-        (dest / name).write_bytes(data)
+    pending = {name: dest / f".{name}.new" for name in staged}
+    try:
+        for name, data in staged.items():
+            pending[name].write_bytes(data)
+    except OSError:
+        for path in pending.values():
+            path.unlink(missing_ok=True)
+        raise
+    for name, path in pending.items():
+        path.replace(dest / name)
 
 
 def main() -> None:
@@ -89,8 +102,6 @@ def main() -> None:
     if actual != expected:
         raise SystemExit("tarball does not match the registry's integrity value")
 
-    install(tarball, DEST)
-
     source = {
         "package": PACKAGE,
         "version": version,
@@ -98,7 +109,7 @@ def main() -> None:
         "integrity": integrity,
         "license": meta.get("license"),
     }
-    (DEST / "source.json").write_text(json.dumps(source, indent=2) + "\n")
+    install(tarball, DEST, (json.dumps(source, indent=2) + "\n").encode())
     sys.stdout.write(f"vendored {PACKAGE} {version} into {DEST}\n")
 
 

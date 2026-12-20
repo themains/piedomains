@@ -158,3 +158,16 @@ def test_a_screenshot_leaves_the_page_as_it_was(tmp_path):
 
     before, after = asyncio.run(go())
     assert after == before
+
+
+def test_fallback_text_is_body_only_so_the_floor_counts_the_title_once():
+    """The live floor adds the head itself; the fallback must not add it too."""
+    html = (
+        "<html><head><title>Harbor ferry schedules and ticket prices</title></head>"
+        "<body><p>" + " ".join(f"word{i}" for i in range(20)) + "</p></body></html>"
+    )
+    text = asyncio.run(
+        PlaywrightFetcher()._rendered_text(_ThrowingPage(), "https://x.test/", html)
+    )
+    assert "harbor" not in text.lower()
+    assert len(text.split()) == 20

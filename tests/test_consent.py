@@ -224,3 +224,13 @@ def test_vendored_copy_is_complete_and_traceable():
     assert "Mozilla Public License" in (VENDOR / "LICENSE").read_text()
     rules = json.loads(gzip.decompress((VENDOR / "compact-rules.json.gz").read_bytes()))
     assert len(rules["r"]) > 1000
+
+
+def test_a_logging_failure_does_not_erase_a_fetched_page():
+    """Diagnostics run after the page is read; they must not turn it into a failure."""
+    from piedomains.fetch.live import _log_consent
+
+    handler = ConsentHandler("https://x.test/")
+    with patch.object(handler, "log", side_effect=RuntimeError("boom")):
+        _log_consent(handler)  # must not raise
+    _log_consent(None)

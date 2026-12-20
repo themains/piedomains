@@ -44,6 +44,23 @@ def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
     )
 
 
+def _log_consent(consent: ConsentHandler | None) -> None:
+    """Log what autoconsent did, without letting a logging failure undo the fetch.
+
+    Runs after the page is read; the page drives what is logged, so an error here
+    is reported and dropped rather than turning a fetched page into a failure.
+
+    Args:
+        consent: The page's handler, or ``None`` when consent handling is off.
+    """
+    if consent is None:
+        return
+    try:
+        consent.log()
+    except Exception as e:
+        logger.warning(f"{consent.url}: could not log consent outcome ({e})")
+
+
 class PlaywrightFetcher(BaseFetcher):
     """Unified Playwright fetcher for all content extraction."""
 
@@ -253,7 +270,11 @@ class PlaywrightFetcher(BaseFetcher):
             )
             from ..extract.text import TextProcessor
 
-            return TextProcessor.process_html_to_text(html)
+            # Body text only, like the in-page read: the word floor adds the title
+            # and description itself, and must not count them twice.
+            return TextProcessor.clean_and_normalize_text(
+                TextProcessor.extract_text(html)
+            )
 
     async def _mark_overlays(self, page: Page, url: str, mark: str) -> int:
         """Mark cookie and privacy notices drawn fixed over the page.
@@ -601,8 +622,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             consent = await self._configure_page(page, url)
             result = await self._extract_from_page(page, url, screenshot_path, consent)
-            if consent is not None:
-                consent.log()
+            _log_consent(consent)
 
             await context.close()
             await browser.close()
@@ -741,8 +761,7 @@ class PlaywrightFetcher(BaseFetcher):
                         fetched[i] = await self._extract_from_page(
                             page, url, screenshot_path, consent
                         )
-                        if consent is not None:
-                            consent.log()
+                        _log_consent(consent)
                     except Exception as exc:
                         logger.error(f"Task failed for {url}: {exc}")
                         fetched[i] = FetchResult(url=url, success=False, error=str(exc))
