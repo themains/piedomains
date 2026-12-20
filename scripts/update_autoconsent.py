@@ -41,6 +41,38 @@ def _get(url: str) -> bytes:
         return response.read()
 
 
+def install(tarball: bytes, dest: Path) -> None:
+    """Write the release's files into ``dest``, all or none.
+
+    Every file is read and checked before any is written, so a release missing a
+    file leaves the vendored copy as it was rather than half from each version.
+
+    Args:
+        tarball: The verified npm tarball.
+        dest: The vendor directory.
+
+    Raises:
+        SystemExit: If a file the fetcher needs is missing from the tarball.
+    """
+    staged: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
+        for member, name in FILES.items():
+            try:
+                extracted = archive.extractfile(member)
+            except KeyError:
+                extracted = None
+            if extracted is None:
+                raise SystemExit(f"{member} missing from the tarball")
+            data = extracted.read()
+            if name.endswith(".gz"):
+                # mtime=0 so re-running the same version writes identical bytes.
+                data = gzip.compress(data, mtime=0)
+            staged[name] = data
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, data in staged.items():
+        (dest / name).write_bytes(data)
+
+
 def main() -> None:
     """Download, verify and vendor the requested autoconsent release."""
     parser = argparse.ArgumentParser(description="Refresh the vendored autoconsent.")
@@ -57,17 +89,7 @@ def main() -> None:
     if actual != expected:
         raise SystemExit("tarball does not match the registry's integrity value")
 
-    DEST.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
-        for member, name in FILES.items():
-            extracted = archive.extractfile(member)
-            if extracted is None:
-                raise SystemExit(f"{member} missing from the tarball")
-            data = extracted.read()
-            if name.endswith(".gz"):
-                # mtime=0 so re-running the same version writes identical bytes.
-                data = gzip.compress(data, mtime=0)
-            (DEST / name).write_bytes(data)
+    install(tarball, DEST)
 
     source = {
         "package": PACKAGE,

@@ -25,8 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unless mostly links or more than half the page. The screenshot hides them and text
   extraction drops them. On homepages of headline lists trafilatura took such a notice
   as the content: six Hearst papers reduced to one 52-word notice and got five different
-  labels. HTML without the marks, including the training corpus and archive.org
-  captures, extracts as before.
+  labels. Overlay removal leaves HTML without the marks, including the training
+  corpus and archive.org captures, untouched.
 
 ### Changed
 - **Predictions change.** The text the model reads now leads with the page's
@@ -38,9 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   96.6%. 89 labels became right and 23 wrong, most of the 23 a store read as its
   topic (`rugbystore.co.uk` -> `sports`). The model was trained without titles;
   training builds its text with the same function, so a retrain includes them.
-  Title words count toward the thin-page floor (`min_tokens`), so a page with a title
-  but little body text can now be labeled instead of failing `thin_content`: 3 of 150
-  cached pages in the release comparison, 1 of them labeled right.
+  Title words count toward the thin-page floor (`min_tokens`), in the live fetcher as
+  in the classifier, so a page with a title but little body text can now be labeled
+  instead of failing `thin_content`: 3 of 150 cached pages in the release comparison,
+  1 of them labeled right. Title and description are read from the document head
+  only, never from an SVG `<title>`.
 - The UT1 evaluation set drops 12 `adult` rows whose sites no longer are adult: a
   Ukrainian state pharmacy agency, a phone-accessory store, a newspaper, two AI tools,
   parked and expired domains and others. All 200 `adult` rows were reviewed by one

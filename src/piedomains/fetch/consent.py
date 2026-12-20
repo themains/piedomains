@@ -338,16 +338,20 @@ class ConsentHandler:
 
         Args:
             page: The page.
-            timeout_ms: The most to wait, in milliseconds.
+            timeout_ms: The most to wait in all, the pause after an answer included.
         """
         deadline = time.monotonic() + timeout_ms / 1000
+
+        def left_ms() -> float:
+            return (deadline - time.monotonic()) * 1000
+
         waited = False
-        while self.busy() and time.monotonic() < deadline:
+        while self.busy() and left_ms() > 0:
             waited = True
-            await page.wait_for_timeout(200)
-        if waited:
+            await page.wait_for_timeout(min(200, left_ms()))
+        if waited and not self.busy() and left_ms() > 0:
             # A pop-up answered is often removed by an animation.
-            await page.wait_for_timeout(500)
+            await page.wait_for_timeout(min(500, left_ms()))
 
     def log(self) -> None:
         """Log what autoconsent did, once the page has been read.
@@ -365,14 +369,17 @@ class ConsentHandler:
     def summary(self) -> str:
         """Describe what autoconsent did, for a log line.
 
+        Each consent manager gets its own outcome, since more than one can answer on
+        a page. Messages come from the page, so any field may be missing.
+
         Returns:
             str: e.g. ``"Onetrust: opted out"``, or ``""`` when it did nothing.
         """
-        found = [e["cmp"] for e in self.events if e.get("type") == "popupFound"]
-        done = [e for e in self.events if e.get("type") == "optOutResult"]
-        if not found and not done:
-            return ""
-        cmp = (found or [done[0].get("cmp")])[0]
-        if not done:
-            return f"{cmp}: found, not answered"
-        return f"{cmp}: {'opted out' if done[-1].get('result') else 'opt-out failed'}"
+        outcomes: dict[str, str] = {}
+        for event in self.events:
+            cmp = str(event.get("cmp") or "unknown")
+            if event.get("type") == "popupFound":
+                outcomes.setdefault(cmp, "found, not answered")
+            elif event.get("type") == "optOutResult":
+                outcomes[cmp] = "opted out" if event.get("result") else "opt-out failed"
+        return "; ".join(f"{cmp}: {outcome}" for cmp, outcome in outcomes.items())

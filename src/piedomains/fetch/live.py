@@ -473,10 +473,15 @@ class PlaywrightFetcher(BaseFetcher):
             # `result.html` is non-empty, so nothing thin is cached either way,
             # and the text classifier applies this same floor again before
             # scoring.
+            # Counted as the classifier counts: the title and description lead the
+            # model text, so a short page with a title can still clear the floor.
+            from ..extract.text import page_head
+
             floor = self.config.min_tokens
-            thin = is_thin(result.text, min_tokens=floor)
+            counted = f"{page_head(result.html)} {result.text}"
+            thin = is_thin(counted, min_tokens=floor)
             if thin:
-                words = len(result.text.split())
+                words = len(counted.split())
                 result.error = (
                     f"page rendered only {words} words, below the {floor}-word floor"
                 )
