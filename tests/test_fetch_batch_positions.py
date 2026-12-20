@@ -43,7 +43,7 @@ class _Playwright:
         return False
 
 
-async def _extract(page, url, screenshot_path):
+async def _extract(page, url, screenshot_path, consent=None):
     Path(screenshot_path).write_bytes(url.encode())
     return FetchResult(url=url, success=True, screenshot_path=screenshot_path)
 
@@ -61,7 +61,7 @@ def _run(urls, paths, refused=()):
         patch("piedomains.fetch.live.async_playwright", lambda: _Playwright()),
         patch.object(fetcher, "_address_check", address_check),
         patch.object(fetcher, "_robots_allow", AsyncMock(return_value=True)),
-        patch.object(fetcher, "_configure_page", AsyncMock()),
+        patch.object(fetcher, "_configure_page", AsyncMock(return_value=None)),
         patch.object(fetcher, "_extract_from_page", _extract),
         patch.object(fetcher, "_recover_batch", recover),
     ):

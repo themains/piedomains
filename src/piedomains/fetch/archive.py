@@ -302,7 +302,7 @@ class ArchiveFetcher(BaseFetcher):
             FetchResult: The fetch outcome, carrying the realized
             ``snapshot_timestamp``.
         """
-        from ..extract.text import TextProcessor
+        from ..extract.text import TextProcessor, neutralize_marks
         from ..outcomes import ErrorCode
 
         url = page_url(url)
@@ -357,6 +357,9 @@ class ArchiveFetcher(BaseFetcher):
             result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
             return result
 
+        # Nothing marks archived pages, so any overlay mark here was written by the
+        # site itself; neutralize it rather than let it hide content.
+        html = neutralize_marks(html)
         result.html = html
         result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")

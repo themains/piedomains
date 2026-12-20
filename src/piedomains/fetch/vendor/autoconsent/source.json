@@ -1,0 +1,7 @@
+{
+  "package": "@duckduckgo/autoconsent",
+  "version": "19.4.0",
+  "tarball": "https://registry.npmjs.org/@duckduckgo/autoconsent/-/autoconsent-19.4.0.tgz",
+  "integrity": "sha512-QPwKB8avH4uhwkKK7JS2Dvrm+GM/6tayRl4yRUL2M01kvTkQ65bzdrAyJ8V89LMSoeCIQ7xO/TLYg2GImDSjug==",
+  "license": "MPL-2.0"
+}

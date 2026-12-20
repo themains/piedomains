@@ -42,6 +42,14 @@ piedomains.fetch.content\_checks module
    :show-inheritance:
    :undoc-members:
 
+piedomains.fetch.consent module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.fetch.consent
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 Collection
 ----------
 

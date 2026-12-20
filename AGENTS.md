@@ -48,6 +48,7 @@ the page is reduced to what the models read, and the models classify it.
 | `fetch/netsafety.py` | stdlib `ipaddress` address guard; see its docstring for what it cannot cover |
 | `fetch/blocking.py` | Bot-wall and thin-page detection |
 | `fetch/content_checks.py` | Refuse what is not a web page, from the URL and from the browser's response |
+| `fetch/consent.py` | Answer cookie/consent pop-ups with vendored DuckDuckGo autoconsent (reject); mark notices it cannot answer. Refresh with `scripts/update_autoconsent.py` |
 | `collection.py` | `DataCollector` — cache-first fetch of HTML and screenshots |
 | `extract/text.py` | The live HTML→text cleaner |
 | `extract/screenshot.py` | `resize_for_model` — the **one** screenshot transform every path shares |

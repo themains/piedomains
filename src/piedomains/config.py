@@ -65,6 +65,13 @@ class Config(BaseSettings):
     # window. `networkidle` alone loses whole sites (see fetch/live.py).
     settle_ms: Annotated[int, Field(ge=0)] = 1500
     network_quiet_ms: Annotated[int, Field(ge=0)] = 3000
+    # Answer cookie and consent pop-ups (rejecting where possible) and drop notices
+    # that cannot be answered, so neither covers the screenshot nor becomes the text.
+    # See fetch/consent.py. Off gives the page exactly as a first visit shows it.
+    dismiss_consent: bool = True
+    # The most a fetch waits for a pop-up already found to be answered. A page with no
+    # pop-up waits nothing.
+    consent_timeout_ms: Annotated[int, Field(ge=0)] = 5000
 
     # Minimum usable tokens before a label is meaningful.
     min_tokens: Annotated[int, Field(ge=0)] = 30

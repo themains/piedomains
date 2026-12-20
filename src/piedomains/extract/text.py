@@ -15,6 +15,67 @@ from ..logs import get_logger
 
 logger = get_logger()
 
+#: Matches the fetcher's overlay mark (:data:`piedomains.fetch.consent.OVERLAY_ATTR`)
+#: in any case. Spelled out rather than imported: extraction must not load the fetcher.
+_OVERLAY_ATTR = "data-piedomains-overlay"
+_ANY_MARK_RE = re.compile(re.escape(_OVERLAY_ATTR), re.IGNORECASE)
+
+
+def neutralize_marks(html_content: str) -> str:
+    """Rename overlay marks the fetcher did not write, so nothing drops them.
+
+    A plain case-insensitive replace, not a tag-aware one: a pattern for "inside a
+    start tag" misses marks lxml still parses (a quoted ``>`` earlier in the tag, an
+    upper-case name), and a missed mark would let a site hide its own content. A
+    mention in prose is renamed too, which costs nothing.
+
+    Args:
+        html_content: HTML from a source that never marks (an archive capture).
+
+    Returns:
+        str: The HTML with every occurrence renamed to ``data-site-overlay``.
+    """
+    return _ANY_MARK_RE.sub("data-site-overlay", html_content)
+
+
+def drop_overlays(html_content: str) -> str:
+    """Remove elements the fetcher marked as notices drawn over the page.
+
+    **Why.** Six Hearst papers (ctpost.com, timesunion.com, ...) reduced to the same
+    52-word privacy notice: the homepage is headline lists, trafilatura looks for
+    prose, and the only prose on the page is the notice pinned to the bottom of the
+    window. The model then labeled one identical text six different ways from the
+    domain name alone (``webmail`` at 0.93).
+
+    HTML without the mark is returned untouched, so the training corpus and
+    archive.org captures extract exactly as before.
+
+    Args:
+        html_content: Raw HTML, possibly carrying overlay marks.
+
+    Returns:
+        str: The HTML with marked elements removed.
+    """
+    if not _ANY_MARK_RE.search(html_content):
+        return html_content
+    from lxml import html as lxml_html
+
+    try:
+        tree = lxml_html.document_fromstring(html_content)
+    except Exception as e:  # lxml's ParserError, ValueError; never lose the page
+        logger.warning(f"could not parse HTML to drop overlays: {e}")
+        return html_content
+    # The parser decides what is marked, so this check and the drop cannot disagree.
+    # No marks (the name only in prose) means the original HTML, not a reserialization.
+    marked = tree.xpath(f"//*[@{_OVERLAY_ATTR}]")
+    if not marked:
+        return html_content
+    for element in marked:
+        element.drop_tree()
+    # Serialize the tree, not the root, so the doctype survives: the legacy extractor
+    # reads a missing one as the word "html".
+    return str(lxml_html.tostring(tree.getroottree(), encoding="unicode"))
+
 
 def page_head(html_content: str) -> str:
     """The page's ``<title>`` and meta description, as one line of text.
@@ -310,10 +371,9 @@ class TextProcessor:
     def extract_text(cls, html_content: str) -> str:
         """Extract page text using the configured extractor.
 
-        Defaults to the legacy visible-text walk, because the shipped TensorFlow
-        model was *trained* on its output -- switching wholesale would break
-        train/serve parity. Set ``extractor = "trafilatura"`` in config (or train
-        a model on its output) to use the better one.
+        Defaults to trafilatura (see ``config.py``); ``extractor = "legacy"`` selects
+        the visible-text walk. Elements the fetcher marked as notices drawn over the
+        page are removed first, whichever extractor runs.
 
         Args:
             html_content: Raw HTML content.
@@ -324,6 +384,7 @@ class TextProcessor:
         """
         from ..config import get_config
 
+        html_content = drop_overlays(html_content)
         which = get_config().extractor
         if which == "trafilatura":
             text = cls.extract_with_trafilatura(html_content)

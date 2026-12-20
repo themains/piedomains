@@ -1,3 +1,6 @@
+# Vendored third-party files stay byte-identical to their release; see
+# scripts/update_autoconsent.py.
+exclude: ^src/piedomains/fetch/vendor/
 repos:
   # Kept in step with the ruff version the project and CI resolve to; the old
   # v0.8.5 pin predated adoption and could not parse the current rule selectors.
