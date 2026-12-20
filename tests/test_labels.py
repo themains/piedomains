@@ -9,7 +9,7 @@ a true answer whenever two axes overlap, so these pin the behavior that stops it
 
 import unittest
 
-from piedomains.labels import project, top_labels
+from piedomains.classify.labels import project, top_labels
 
 
 class TestTopLabels(unittest.TestCase):
@@ -73,7 +73,7 @@ class TestConfiguredThreshold(unittest.TestCase):
         """0.10 buys 86.6% recall at 1.35 labels per domain on held-out data."""
         from piedomains.config import get_config
 
-        self.assertEqual(get_config().get("multilabel_threshold"), 0.10)
+        self.assertEqual(get_config().multilabel_threshold, 0.10)
 
 
 class TestProjection(unittest.TestCase):
@@ -130,7 +130,7 @@ class TestProjection(unittest.TestCase):
         import json
         from pathlib import Path
 
-        from piedomains.constants import classes
+        from piedomains.classify.constants import classes
 
         manifest = Path("models/text-v5/labels.json")
         if not manifest.exists():

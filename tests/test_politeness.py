@@ -14,12 +14,13 @@ is never requested -- can only be shown by a server that can report what it was 
 
 import asyncio
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 from unittest.mock import patch
 
-from piedomains.politeness import HostThrottle, RobotsCache, user_agent_token
+from piedomains.fetch.politeness import HostThrottle, RobotsCache, user_agent_token
 
 AGENT = "piedomains/0.13 (+https://github.com/themains/piedomains)"
 
@@ -155,7 +156,7 @@ class TestHostThrottle(unittest.TestCase):
         self.assertLess(run(two()), 0.3)
 
     def test_the_semaphore_binds_to_the_running_loop(self):
-        # Every public entry point in fetchers.py creates a fresh event loop, so state
+        # Every public entry point in fetch/ creates a fresh event loop, so state
         # built eagerly in __init__ would be bound to a dead one.
         throttle = HostThrottle(delay=0.0, jitter=0.0)
 
@@ -207,6 +208,7 @@ class _RobotsServer(BaseHTTPRequestHandler):
     """Serves a robots.txt that disallows everything, and records every path asked for."""
 
     hits: ClassVar[list] = []
+    split: ClassVar[bool] = False
 
     def do_HEAD(self):
         self._respond(body=False)
@@ -226,21 +228,28 @@ class _RobotsServer(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        if body:
-            self.wfile.write(payload)
+        if not body:
+            return
+        if self.path == "/robots.txt" and type(self).split:
+            # The disallow arrives in a second packet, after the first was read.
+            cut = payload.index(b"Disallow")
+            self.wfile.write(payload[:cut])
+            self.wfile.flush()
+            time.sleep(0.3)
+            payload = payload[cut:]
+        self.wfile.write(payload)
 
     def log_message(self, *args):
         pass
 
 
 class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
-    """A disallowed URL must never be requested -- not even by the content preflight.
+    """A disallowed URL must never be requested.
 
-    The preflight in ``_validate_url_security`` used to run first, so a host whose robots
-    file disallowed ``/`` was sent a HEAD, and possibly a ranged GET, before the fetcher
-    reported ``robots_blocked``. Asking robots for permission after taking the thing it
-    guards is not compliance, and only a server that records its requests can tell the
-    difference -- the return value was already correct.
+    A content preflight once ran first, so a host whose robots file disallowed ``/`` was
+    sent a HEAD before the fetcher reported ``robots_blocked``. Asking robots for
+    permission after taking the thing it guards is not compliance, and only a server
+    that records its requests can tell the difference.
     """
 
     def setUp(self):
@@ -255,10 +264,10 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
 
     def test_a_disallowed_url_is_never_requested(self):
         from piedomains.config import configure, get_config
-        from piedomains.fetchers import PlaywrightFetcher
+        from piedomains.fetch import PlaywrightFetcher
         from piedomains.outcomes import ErrorCode
 
-        original = get_config().get("check_addresses", True)
+        original = get_config().check_addresses
         try:
             # The address guard would refuse a loopback literal long before robots got a
             # say, which would make this pass for the wrong reason.
@@ -275,6 +284,45 @@ class TestRobotsDecidesBeforeAnythingIsRequested(unittest.TestCase):
         # touched. No browser launched either -- /page appears in no form.
         self.assertEqual(_RobotsServer.hits, ["GET /robots.txt"])
 
+    def test_a_robots_file_in_two_packets_is_read_whole(self):
+        _RobotsServer.split = True
+        self.addCleanup(setattr, _RobotsServer, "split", False)
+        self.test_a_disallowed_url_is_never_requested()
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Proxy(BaseHTTPRequestHandler):
+    """A forward proxy that records what it is asked for and answers itself."""
+
+    asked: ClassVar[list[str]] = []
+
+    def do_GET(self):
+        type(self).asked.append(self.path)
+        body = b"User-agent: *\nDisallow: /private\n"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+class TestRobotsGoesThroughTheProxy(unittest.TestCase):
+    """robots.txt is a request to the target host, so it takes the browser's proxy."""
+
+    def test_robots_is_asked_of_the_proxy(self):
+        _Proxy.asked = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Proxy)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        cache = RobotsCache(
+            user_agent="piedomains-test",
+            proxy=f"http://127.0.0.1:{server.server_address[1]}",
+        )
+        self.assertFalse(run(cache.allowed("http://site.example/private/x")))
+        self.assertEqual(_Proxy.asked, ["http://site.example/robots.txt"])

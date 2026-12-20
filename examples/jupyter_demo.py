@@ -23,7 +23,7 @@ def demo_piedomains():
 
     # Show categories available
     print("\n2. Available categories:")
-    from piedomains.constants import classes
+    from piedomains.classify.constants import classes
 
     print(f"Total categories: {len(classes)}")
     print("Categories:", classes)

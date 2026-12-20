@@ -14,11 +14,11 @@ if TYPE_CHECKING:
     # pyright reports every name in __all__ as unsupported -- seven findings
     # for a module that works.
     from .api import DomainClassifier, classify_domains
-    from .data_collector import DataCollector
-    from .image import ImageClassifier
+    from .classify.image import ImageClassifier
+    from .classify.text import TextClassifier
+    from .collection import DataCollector
+    from .llm.classifier import LLMClassifier
     from .llm.config import LLMConfig
-    from .llm_classifier import LLMClassifier
-    from .text import TextClassifier
 
 try:
     __version__ = version("piedomains")
@@ -38,19 +38,19 @@ def __getattr__(name):
 
             return classify_domains
         case "DataCollector":
-            from .data_collector import DataCollector
+            from .collection import DataCollector
 
             return DataCollector
         case "TextClassifier":
-            from .text import TextClassifier
+            from .classify.text import TextClassifier
 
             return TextClassifier
         case "ImageClassifier":
-            from .image import ImageClassifier
+            from .classify.image import ImageClassifier
 
             return ImageClassifier
         case "LLMClassifier":
-            from .llm_classifier import LLMClassifier
+            from .llm.classifier import LLMClassifier
 
             return LLMClassifier
         case "LLMConfig":

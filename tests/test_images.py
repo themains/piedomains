@@ -16,7 +16,7 @@ import unittest
 
 from PIL import Image
 
-from piedomains.images import IMAGE_SIZE, resize_for_model
+from piedomains.extract.screenshot import IMAGE_SIZE, resize_for_model
 
 
 class TestResizeForModel(unittest.TestCase):
@@ -86,7 +86,7 @@ class TestTrainAndServeAgree(unittest.TestCase):
         """No path may re-implement the resize; they must all call the one function."""
         import inspect
 
-        from piedomains import image as serving
+        from piedomains.classify import image as serving
         from piedomains.training import capture_screenshots, prepare_images
 
         for module in (serving, prepare_images, capture_screenshots):
@@ -101,7 +101,7 @@ class TestTrainAndServeAgree(unittest.TestCase):
         """The same screenshot through both paths, compared pixel for pixel."""
         import io
 
-        from piedomains.images import resize_for_model as serving_side
+        from piedomains.extract.screenshot import resize_for_model as serving_side
         from piedomains.training.prepare_images import resize as prepare_side
 
         source = Image.effect_noise((1280, 1024), 40).convert("RGB")

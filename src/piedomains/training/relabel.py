@@ -121,7 +121,7 @@ def load_definitions(dict_file: Path, allowed: list[str]) -> dict[str, str]:
     Returns:
         dict[str, str]: Class name to description, for whichever classes have one.
     """
-    from .taxonomy import map_category
+    from ..classify.taxonomy import map_category
 
     permitted = set(allowed)
     found: dict[str, str] = {}
@@ -796,7 +796,7 @@ def apply(
                 continue
 
             # Free information either way: how many the parked/unavailable heuristics
-            # missed says whether blocking.py needs work.
+            # missed says whether fetch/blocking.py needs work.
             if verdict.category in ("parked", "unavailable"):
                 skipped["heuristic_missed"] += 1
             moves[f"{record['category']} -> {verdict.category}"] += 1

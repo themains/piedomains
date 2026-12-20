@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from ..piedomains_logging import get_logger
+from ..logs import get_logger
 
 logger = get_logger(__name__)
 
@@ -24,7 +24,6 @@ class LLMConfig:
         temperature: Temperature for response generation
         categories: List of classification categories
         cost_limit_usd: Maximum cost limit in USD
-        usage_tracking: Whether to track API usage
     """
 
     provider: str
@@ -35,7 +34,6 @@ class LLMConfig:
     temperature: float = 0.1
     categories: list[str] | None = None
     cost_limit_usd: float = 10.0
-    usage_tracking: bool = True
 
     def __post_init__(self) -> None:
         """Validate and set defaults after initialization."""
@@ -105,6 +103,10 @@ class LLMConfig:
 
         if not self.categories:
             raise ValueError("Categories list cannot be empty")
+        if isinstance(self.categories, str) or not all(
+            isinstance(c, str) and c.strip() for c in self.categories
+        ):
+            raise ValueError("categories must be a list of non-empty strings")
 
         if self.max_tokens <= 0:
             raise ValueError("max_tokens must be positive")

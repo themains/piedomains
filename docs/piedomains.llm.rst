@@ -4,6 +4,14 @@ piedomains.llm package
 Submodules
 ----------
 
+piedomains.llm.classifier module
+--------------------------------
+
+.. automodule:: piedomains.llm.classifier
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 piedomains.llm.config module
 ----------------------------
 

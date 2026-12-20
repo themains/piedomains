@@ -8,7 +8,6 @@ used across the test suite.
 
 import os
 import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -109,7 +108,7 @@ def mock_fetcher():
     fetcher = MagicMock()
 
     # Mock FetchResult
-    from piedomains.fetchers import FetchResult
+    from piedomains.fetch import FetchResult
 
     mock_result = FetchResult(
         url="http://test.com",
@@ -121,8 +120,6 @@ def mock_fetcher():
 
     fetcher.fetch_single.return_value = mock_result
     fetcher.fetch_batch.return_value = [mock_result]
-    fetcher.fetch_html.return_value = (True, mock_result.html, None)
-    fetcher.fetch_screenshot.return_value = (True, None)
 
     return fetcher
 
@@ -238,21 +235,6 @@ def setup_test_environment():
 
 
 @pytest.fixture
-def skip_if_no_models():
-    """Skip test if ML models are not available."""
-
-    def _skip_if_no_models():
-        from piedomains.config import get_config
-
-        config = get_config()
-        model_dir = Path(config.get("model_cache_dir", "model"))
-        if not (model_dir / "shallalist").exists():
-            pytest.skip("ML models not available")
-
-    return _skip_if_no_models
-
-
-@pytest.fixture
 def skip_if_no_network():
     """Skip test if network is not available."""
 
@@ -265,3 +247,24 @@ def skip_if_no_network():
             pytest.skip("Network not available")
 
     return _skip_if_no_network
+
+
+@pytest.fixture(autouse=True)
+def _no_real_provider_keys(monkeypatch):
+    """Keep a developer's API keys out of the tests.
+
+    ``LLMConfig`` reads them from the environment; a test that forgot to pass a fake one
+    could spend money, and a failed assertion prints the call, key included.
+    """
+    for name in [n for n in os.environ if n.endswith(("_API_KEY", "_API_TOKEN"))]:
+        monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def _settings_do_not_leak():
+    """Put back the settings a test changed, so no later test runs under them."""
+    from piedomains.config import get_config, set_config
+
+    before = get_config().model_copy(deep=True)
+    yield
+    set_config(before)

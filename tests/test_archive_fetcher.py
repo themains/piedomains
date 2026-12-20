@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from piedomains.fetchers import ArchiveFetcher
+from piedomains.fetch import ArchiveFetcher
 from piedomains.outcomes import ErrorCode
 
 
@@ -84,7 +84,7 @@ class TestFailureMapping(unittest.TestCase):
 
     def _fetch(self, side_effect=None, html_result=None):
         fetcher = ArchiveFetcher("20100101")
-        target = "piedomains.fetchers.ArchiveFetcher._fetch_html"
+        target = "piedomains.fetch.ArchiveFetcher._fetch_html"
         with patch(target, side_effect=side_effect, return_value=html_result):
             return asyncio.run(fetcher.fetch_single("https://cnn.com"))
 
@@ -150,7 +150,7 @@ class TestCacheKeySeparation(unittest.TestCase):
     """Different archive dates must not overwrite each other."""
 
     def test_stem_includes_the_archive_date(self):
-        from piedomains.data_collector import DataCollector
+        from piedomains.collection import DataCollector
 
         live = DataCollector(cache_dir="/tmp/pd-key-test")
         old = DataCollector(cache_dir="/tmp/pd-key-test", archive_date="20050101")
@@ -166,36 +166,43 @@ class TestCacheKeySeparation(unittest.TestCase):
 class TestScreenshotReporting(unittest.TestCase):
     """A failed screenshot must not be advertised as a usable path."""
 
-    def _collect(self, screenshot_path):
+    def _collect(self, captured):
         import tempfile
+        from pathlib import Path
         from unittest.mock import MagicMock
 
-        from piedomains.data_collector import DataCollector
-        from piedomains.fetchers import FetchResult
+        from piedomains.collection import DataCollector
+        from piedomains.fetch import FetchResult
 
         collector = DataCollector(cache_dir=tempfile.mkdtemp(), archive_date="20100101")
         collector.fetcher = MagicMock()
-        collector.fetcher.fetch_both.return_value = FetchResult(
-            url="https://cnn.com",
-            success=True,
-            html="<html><body>news</body></html>",
-            text="news",
-            screenshot_path=screenshot_path,
-            snapshot_timestamp="20100101041727",
-        )
+
+        def fetch(url, shot):
+            if captured:
+                Path(shot).write_bytes(b"png")
+            return FetchResult(
+                url=url,
+                success=True,
+                html="<html><body>news</body></html>",
+                text="news",
+                screenshot_path=shot if captured else "",
+                snapshot_timestamp="20100101041727",
+            )
+
+        collector.fetcher.fetch_both.side_effect = fetch
         return collector._collect_single_domain("cnn.com", use_cache=False)
 
     def test_captured_screenshot_is_reported(self):
-        row = self._collect("/tmp/whatever/cnn.com@20100101.png")
+        row = self._collect(captured=True)
         self.assertIsNotNone(row["image_path"])
 
     def test_failed_screenshot_reports_none_not_a_dead_path(self):
-        row = self._collect("")
+        row = self._collect(captured=False)
         self.assertTrue(row["fetch_success"])
         self.assertIsNone(row["image_path"])
 
     def test_snapshot_timestamp_is_surfaced_in_collection(self):
-        row = self._collect("/tmp/whatever/cnn.com@20100101.png")
+        row = self._collect(captured=True)
         self.assertEqual(row["snapshot_timestamp"], "20100101041727")
 
 
@@ -213,7 +220,7 @@ class TestArchivedThinContent(unittest.TestCase):
         from datetime import datetime
         from unittest.mock import MagicMock, patch
 
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         record = MagicMock()
         record.timestamp = datetime(2025, 8, 7, 16, 39, 49, tzinfo=UTC)

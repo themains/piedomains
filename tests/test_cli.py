@@ -10,6 +10,8 @@ existed, so the entry point was broken in every published release until 0.7.0.
 import unittest
 from pathlib import Path
 
+import pytest
+
 from piedomains.cli import build_parser, main, training_scripts_dir
 
 
@@ -31,7 +33,7 @@ class TestTrainingScriptsShip(unittest.TestCase):
         """`python -m piedomains.training.x` is the documented way to run these."""
         import importlib
 
-        for name in ("metrics", "taxonomy", "evaluate", "fuse"):
+        for name in ("metrics", "prepare_text", "evaluate", "fuse"):
             with self.subTest(module=name):
                 importlib.import_module(f"piedomains.training.{name}")
 
@@ -144,3 +146,60 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+_RUN_CLI = """
+import sys
+from unittest.mock import patch
+
+import piedomains.cli as cli
+from piedomains.logs import get_logger
+
+def fake(domains, **kwargs):
+    get_logger().info("a log line the run emits")
+    get_logger().warning("and a warning")
+    row = {"domain": domains[0], "url": domains[0], "status": "ok",
+           "category": "news", "confidence": 0.9, "error_code": None}
+    return {"results": [row], "report": {"classified": 1, "total": 1, "failed": 0,
+            "run_id": "r", "by_reason": {}, "missing": []}}
+
+with patch("piedomains.api.classify_domains", fake):
+    raise SystemExit(cli.main(sys.argv[1:]))
+"""
+
+
+@pytest.mark.parametrize("output", ["json", "text"])
+def test_stdout_carries_only_results(output):
+    """Logs go to stderr; with them on stdout, `--output json` did not parse."""
+    import json
+    import subprocess
+    import sys
+
+    done = subprocess.run(  # noqa: S603 -- fixed argv: this interpreter, a literal script
+        [sys.executable, "-c", _RUN_CLI, "--output", output, "news.example"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    if output == "json":
+        assert json.loads(done.stdout)["results"][0]["category"] == "news"
+    else:
+        assert done.stdout == "news.example\tok\tnews\t0.900\t\n"
+    assert "and a warning" in done.stderr
+
+
+def test_log_level_environment_variable_is_honored():
+    """PIEDOMAINS_LOG_LEVEL was mapped to a setting nothing read."""
+    import os
+    import subprocess
+    import sys
+
+    env = {**os.environ, "PIEDOMAINS_LOG_LEVEL": "ERROR"}
+    done = subprocess.run(  # noqa: S603 -- fixed argv: this interpreter, a literal script
+        [sys.executable, "-c", _RUN_CLI, "news.example"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "and a warning" not in done.stderr

@@ -75,7 +75,7 @@ def predict(model: Path, rows: list[dict], batch: int = 64) -> list[str]:
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    from ..checkpoints import eager_config
+    from ..classify.checkpoints import eager_config
 
     labels = json.loads((model / "labels.json").read_text(encoding="utf-8"))
     if isinstance(labels, dict):

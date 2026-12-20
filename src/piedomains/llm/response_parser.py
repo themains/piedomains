@@ -3,24 +3,42 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from ..logs import get_logger
+
+logger = get_logger(__name__)
 
 
-def parse_llm_response(response_text: str) -> dict[str, Any]:
+def _configured(category: str, allowed: list[str]) -> str | None:
+    """The caller's spelling of a category the model named, if it is theirs.
+
+    Args:
+        category: The category as the model wrote it.
+        allowed: The caller's categories.
+
+    Returns:
+        str | None: The matching entry of ``allowed``, ignoring case and surrounding
+        space, or ``None``.
+    """
+    wanted = category.strip().casefold()
+    return next((a for a in allowed if a.strip().casefold() == wanted), None)
+
+
+def parse_llm_response(response_text: str, allowed: list[str]) -> dict[str, Any]:
     """Parse LLM response into structured classification result.
 
     Args:
         response_text: Raw response text from LLM
+        allowed: The categories the model was offered
 
     Returns:
-        Dictionary with parsed classification data
+        Dictionary with parsed classification data; ``category`` is an entry of
+        ``allowed``, spelled as the caller spelled it
 
     Raises:
-        ValueError: If response cannot be parsed
+        ValueError: If the response cannot be parsed or names another category
     """
     if not response_text:
         raise ValueError("Empty response text")
@@ -34,10 +52,16 @@ def parse_llm_response(response_text: str) -> dict[str, Any]:
         if isinstance(json_data, list):
             json_data = json_data[0] if json_data else None
         if isinstance(json_data, dict):
-            return _validate_classification_result(json_data)
+            result = _validate_classification_result(json_data, allowed)
+            if not result["valid"]:
+                raise ValueError(
+                    f"answered {result['category']!r}, which is not one of the "
+                    "configured categories"
+                )
+            return result
 
     # Fallback: try to parse structured text response
-    return _parse_text_response(response_text)
+    return _parse_text_response(response_text, allowed)
 
 
 def parse_batch_response(
@@ -134,7 +158,7 @@ def _validate_classification_result(
         raise ValueError("Classification result must be a dictionary")
 
     # Required fields
-    if "category" not in data:
+    if data.get("category") is None:
         raise ValueError("Classification result missing 'category' field")
 
     category = str(data["category"]).strip().lower()
@@ -144,7 +168,8 @@ def _validate_classification_result(
     # Membership is checked only when the caller says what the vocabulary is. Flagged
     # rather than raised: an invented label is a fact worth counting, and dropping it
     # here would make it indistinguishable from a domain the model never answered for.
-    valid = allowed is None or category in allowed
+    configured = _configured(category, allowed) if allowed is not None else category
+    valid = configured is not None
 
     # Optional fields with defaults
     confidence = data.get("confidence", 0.5)
@@ -161,7 +186,7 @@ def _validate_classification_result(
         confidence = 0.5
 
     result = {
-        "category": category,
+        "category": configured or category,
         "confidence": confidence,
         "reasoning": str(reasoning).strip(),
         "valid": valid,
@@ -174,45 +199,34 @@ def _validate_classification_result(
     return result
 
 
-def _parse_text_response(text: str) -> dict[str, Any]:
+def _parse_text_response(text: str, allowed: list[str]) -> dict[str, Any]:
     """Parse non-JSON text response."""
-    text = text.strip()
+    # One line ending, so `$` below means the end of a line in any reply.
+    text = "\n".join(text.strip().splitlines())
 
-    # Look for category mentions
-    category_patterns = [
-        r"category[:\s]+([a-zA-Z_]+)",
-        r"classified as[:\s]+([a-zA-Z_]+)",
-        r"categorize.*as[:\s]+([a-zA-Z_]+)",
-    ]
+    # Prose counts only where it gives its answer outright: the label alone, or a line
+    # that reads "Category: <label>" and nothing more of the name ("News Media" is not
+    # "News"). A label mentioned elsewhere may be one the reply rejects. Longest first,
+    # so "real estate" is not read as "real".
+    category = _configured(text.strip("\"'`*. "), allowed)
+    labels = "|".join(
+        re.escape(a.strip()) for a in sorted(allowed, key=len, reverse=True)
+    )
+    if category is None:
+        answers = {
+            _configured(label, allowed)
+            for label in re.findall(
+                r"^[\W\d]*(?:the\s+)?category(?:\s+is)?[ \t:*\"'`]+"
+                rf"({labels})(?=[ \t]*(?:$|[.,;!()\"'*`])|[ \t]+[-\u2013\u2014])",
+                text,
+                re.IGNORECASE | re.MULTILINE,
+            )
+        }
+        # Two different answers are none.
+        category = answers.pop() if len(answers) == 1 else None
 
-    category = None
-    for pattern in category_patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if match:
-            category = match.group(1).strip().lower()
-            break
-
-    if not category:
-        # Last resort: look for common category names
-        common_categories = [
-            "news",
-            "shopping",
-            "social",
-            "educational",
-            "entertainment",
-            "technology",
-            "finance",
-            "health",
-            "government",
-            "sports",
-        ]
-        for cat in common_categories:
-            if cat in text.lower():
-                category = cat
-                break
-
-    if not category:
-        raise ValueError(f"Could not extract category from response: {text[:200]}")
+    if category is None:
+        raise ValueError(f"reply names no configured category: {text[:200]}")
 
     # Look for confidence
     confidence_patterns = [

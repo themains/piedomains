@@ -53,11 +53,10 @@ def main():
     try:
         result = classifier.classify_by_llm(domains)
         print("Results:")
-        for _, row in result.iterrows():
-            print(
-                f"  {row['domain']}: {row['category']} (confidence: {row['confidence']:.2f})"
-            )
-            print(f"    Reasoning: {row['reasoning']}")
+        for row in result:
+            print(f"  {row['domain']}: {row['category'] or row['error']}")
+            print(f"    Confidence: {row['confidence']}")
+            print(f"    Reasoning: {row['reason']}")
             print()
     except Exception as e:
         print(f"❌ Text classification failed: {e}")
@@ -69,11 +68,10 @@ def main():
     try:
         result = classifier.classify_by_llm_multimodal(domains)
         print("Multimodal Results:")
-        for _, row in result.iterrows():
-            print(
-                f"  {row['domain']}: {row['category']} (confidence: {row['confidence']:.2f})"
-            )
-            print(f"    Reasoning: {row['reasoning']}")
+        for row in result:
+            print(f"  {row['domain']}: {row['category'] or row['error']}")
+            print(f"    Confidence: {row['confidence']}")
+            print(f"    Reasoning: {row['reason']}")
             print()
     except Exception as e:
         print(f"❌ Multimodal classification failed: {e}")
@@ -81,9 +79,8 @@ def main():
     # Example 4: Custom instructions
     print("\n🎯 Testing custom classification instructions...")
     custom_instructions = """
-    Focus specifically on whether this website is suitable for children.
-    Consider content safety, educational value, and age-appropriateness.
-    Use categories: child-safe, teen-appropriate, adult-content, unknown
+    A site whose main purpose is teaching is "education", even if it sells courses.
+    A site built on content posted by its users is "social", whatever the topic.
     """
 
     try:
@@ -91,11 +88,10 @@ def main():
             ["khanacademy.org", "youtube.com"], custom_instructions=custom_instructions
         )
         print("Custom Classification Results:")
-        for _, row in result.iterrows():
-            print(
-                f"  {row['domain']}: {row['category']} (confidence: {row['confidence']:.2f})"
-            )
-            print(f"    Reasoning: {row['reasoning']}")
+        for row in result:
+            print(f"  {row['domain']}: {row['category'] or row['error']}")
+            print(f"    Confidence: {row['confidence']}")
+            print(f"    Reasoning: {row['reason']}")
             print()
     except Exception as e:
         print(f"❌ Custom classification failed: {e}")

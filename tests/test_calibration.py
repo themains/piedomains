@@ -13,7 +13,7 @@ usable, and losing all of them must be loud.
 import logging
 import unittest
 
-from piedomains.constants import classes
+from piedomains.classify.constants import classes
 
 
 def usable(values: list[float]) -> bool:
@@ -48,7 +48,7 @@ class TestZeroCalibratorsIsLoud(unittest.TestCase):
     """Dropping every calibrator must surface at WARNING, not INFO."""
 
     def test_warning_names_the_consequence(self):
-        import piedomains.text as text_mod
+        import piedomains.classify.text as text_mod
 
         with self.assertLogs(logger="piedomains", level=logging.WARNING) as captured:
             text_mod.logger.warning(

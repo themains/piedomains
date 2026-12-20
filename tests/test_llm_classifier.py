@@ -15,6 +15,8 @@ from piedomains.llm.config import LLMConfig
 from piedomains.llm.prompts import get_classification_prompt, get_multimodal_prompt
 from piedomains.llm.response_parser import parse_llm_response
 
+CATEGORIES = ["news", "shopping"]
+
 
 class TestLLMConfig(unittest.TestCase):
     """Test LLM configuration."""
@@ -167,7 +169,7 @@ class TestResponseParser(unittest.TestCase):
         }
         """
 
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "news")
         self.assertEqual(result["confidence"], 0.95)
@@ -187,7 +189,7 @@ class TestResponseParser(unittest.TestCase):
         ```
         """
 
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "shopping")
         self.assertEqual(result["confidence"], 0.88)
@@ -195,16 +197,16 @@ class TestResponseParser(unittest.TestCase):
     def test_parse_invalid_response(self):
         """Test handling of invalid responses."""
         with self.assertRaises(ValueError):
-            parse_llm_response("")
+            parse_llm_response("", CATEGORIES)
 
         with self.assertRaises(ValueError):
-            parse_llm_response("This is not JSON at all")
+            parse_llm_response("This is not JSON at all", CATEGORIES)
 
     def test_confidence_validation(self):
         """Test confidence value validation."""
         # Test out-of-range confidence
         response = """{"category": "news", "confidence": 1.5}"""
-        result = parse_llm_response(response)
+        result = parse_llm_response(response, CATEGORIES)
 
         self.assertEqual(result["category"], "news")
         self.assertEqual(result["confidence"], 1.0)  # Should be clamped
@@ -213,7 +215,7 @@ class TestResponseParser(unittest.TestCase):
         """Test handling of missing required fields."""
         # Missing category
         with self.assertRaises(ValueError):
-            parse_llm_response('{"confidence": 0.9}')
+            parse_llm_response('{"confidence": 0.9}', CATEGORIES)
 
 
 class TestDomainClassifierLLM(unittest.TestCase):
@@ -225,7 +227,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
 
     def test_configure_llm(self):
         """Test LLM configuration."""
-        with patch("piedomains.llm_classifier.LLMClassifier._test_connection"):
+        with patch("piedomains.llm.classifier.LLMClassifier._test_connection"):
             self.classifier.configure_llm(
                 provider="openai",
                 model="gpt-4o",
@@ -251,7 +253,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
         stats = self.classifier.get_llm_usage_stats()
         self.assertIsNone(stats)
 
-    @patch("piedomains.llm_classifier.litellm")
+    @patch("piedomains.llm.classifier.litellm")
     def test_classify_by_llm_mock(self, mock_litellm):
         """Test LLM classification with mocked response."""
         # Mock litellm response
@@ -273,7 +275,7 @@ class TestDomainClassifierLLM(unittest.TestCase):
         )
 
         # Mock data collection and classification to avoid actual network calls
-        with patch("piedomains.data_collector.DataCollector.collect") as mock_collect:
+        with patch("piedomains.collection.DataCollector.collect") as mock_collect:
             mock_collect.return_value = {
                 "collection_id": "test_collection",
                 "timestamp": "2025-12-17T12:00:00Z",
@@ -304,7 +306,7 @@ class TestClassifyFromPaths(unittest.TestCase):
     """Regression tests for classify_from_paths result unpacking."""
 
     def _classifier(self):
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         with patch.object(LLMClassifier, "_test_connection", lambda self: None):
             return LLMClassifier(
@@ -320,7 +322,7 @@ class TestClassifyFromPaths(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         cache_dir = tempfile.mkdtemp()
         (Path(cache_dir) / "example.com.html").write_text(
@@ -334,6 +336,8 @@ class TestClassifyFromPaths(unittest.TestCase):
                 "category": "news",
                 "confidence": 0.9,
                 "reasoning": "looks like news",
+                "error": None,
+                "error_code": None,
             }
         ]
         with patch.object(LLMClassifier, "classify_text", return_value=payload):
@@ -356,7 +360,7 @@ class TestClassifyFromPaths(unittest.TestCase):
         import tempfile
         from pathlib import Path
 
-        from piedomains.llm_classifier import LLMClassifier
+        from piedomains.llm.classifier import LLMClassifier
 
         cache_dir = tempfile.mkdtemp()
         (Path(cache_dir) / "example.com.html").write_text(

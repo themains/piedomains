@@ -51,7 +51,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ._bootstrap import ensure_usable_gpu  # inlined into the notebook by push_kernel.py
+# Inlined into the notebook by push_kernel.py.
+from ._bootstrap import ensure_usable_gpu, prepare_clone, stage_images
 
 # --------------------------------------------------------------------------------------
 # Configuration
@@ -199,37 +200,17 @@ def setup() -> Path:
         "_finetune.py",
         "stage_images.py",
         "calibrate.py",
-        "taxonomy.py",
     ]
     training = repo / "src" / "piedomains" / "training"
     missing = [n for n in required if not (training / n).exists()]
+    if not (training.parent / "classify" / "taxonomy.py").exists():
+        missing.append("classify/taxonomy.py")
     if missing:
         raise SystemExit(
             f"branch {BRANCH!r} is missing {missing}; nothing downloaded. "
             "Push the branch before running this."
         )
-    run(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "-q",
-            "transformers>=5.0",
-            "torchvision",
-            "pillow",
-            "requests",
-            "tqdm",
-        ]
-    )
-
-    # The training scripts are modules inside the package now, run as
-    # `-m piedomains.training.x`, so the clone has to be importable. PYTHONPATH rather
-    # than `pip install -e` because the clone is scratch: it exists to be read, and
-    # installing it would put a second, stale piedomains ahead of anything else.
-    src = repo / "src"
-    existing = os.environ.get("PYTHONPATH", "")
-    os.environ["PYTHONPATH"] = f"{src}{os.pathsep}{existing}" if existing else str(src)
+    prepare_clone(repo, run)
     print(f"PYTHONPATH={os.environ['PYTHONPATH']}")
     return repo
 
@@ -243,20 +224,7 @@ def stage_one_prepare() -> Path:
     Returns:
         Path: Directory holding the resized dataset.
     """
-    run(
-        [
-            sys.executable,
-            "-m",
-            "piedomains.training.stage_images",
-            "--temp",
-            str(TEMP),
-            "--size",
-            str(IMAGE_SIZE),
-            "--max-per-class",
-            str(MAX_PER_CLASS),
-        ]
-    )
-    return TEMP / f"images-{IMAGE_SIZE}"
+    return stage_images(TEMP, IMAGE_SIZE, MAX_PER_CLASS, run)
 
 
 def stage_two_train(data: Path) -> Path:

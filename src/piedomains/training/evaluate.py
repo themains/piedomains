@@ -40,7 +40,7 @@ def load_labels(path: Path) -> list[dict[str, str]]:
     Raises:
         ValueError: If a label is not one of the model's known categories.
     """
-    from ..constants import classes
+    from ..classify.constants import classes
 
     rows: list[dict[str, str]] = []
     with open(path, encoding="utf-8") as handle:

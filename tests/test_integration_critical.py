@@ -14,8 +14,6 @@ from unittest.mock import patch
 import pytest
 
 from piedomains.api import DomainClassifier
-from piedomains.context_managers import ResourceManager
-from piedomains.http_client import PooledHTTPClient, http_client
 from tests.conftest import skip_in_ci
 
 
@@ -32,31 +30,8 @@ class TestCriticalIntegration(unittest.TestCase):
         if os.path.exists(self.temp_dir):
             shutil.rmtree(self.temp_dir)
 
-    def test_http_client_connection_pooling(self):
-        """Test HTTP client connection pooling and session reuse."""
-        with http_client() as client:
-            self.assertIsInstance(client, PooledHTTPClient)
-
-            # Test session reuse
-            session1 = client.session
-            session2 = client.session
-            self.assertIs(session1, session2, "Session should be reused")
-
-            # Test session has proper configuration
-            adapter = session1.get_adapter("http://")
-            self.assertEqual(adapter.config["pool_connections"], 10)
-            self.assertEqual(adapter.config["pool_maxsize"], 20)
-
-    def test_resource_manager_cleanup(self):
-        """Test comprehensive resource cleanup."""
-        with ResourceManager() as rm:
-            # Test that context manager works
-            self.assertEqual(len(rm._drivers), 0)
-            self.assertEqual(len(rm._temp_files), 0)
-            self.assertEqual(len(rm._temp_dirs), 0)
-
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_domain_validation_edge_cases(self, mock_classify, mock_collect):
         """Test domain validation with edge cases and security inputs."""
 
@@ -129,7 +104,7 @@ class TestCriticalIntegration(unittest.TestCase):
                     self.assertIn("domain", str(e).lower())
 
     @patch("piedomains.api.DomainClassifier.collect_content")
-    @patch("piedomains.text.TextClassifier.classify_from_data")
+    @patch("piedomains.classify.text.TextClassifier.classify_from_data")
     def test_batch_processing_memory_management(self, mock_classify, mock_collect):
         """Test batch processing doesn't leak memory."""
 
@@ -196,7 +171,7 @@ class TestCriticalIntegration(unittest.TestCase):
 
         # Test with completely invalid domain that should fail gracefully
         with patch(
-            "piedomains.fetchers.PlaywrightFetcher.fetch_both",
+            "piedomains.fetch.PlaywrightFetcher.fetch_both",
             side_effect=Exception("Network unreachable"),
         ):
             result = classifier.classify_by_text(["unreachable.invalid"])["results"]
@@ -214,8 +189,10 @@ class TestCriticalIntegration(unittest.TestCase):
 
         # Mock at the module level BEFORE starting threads
         with (
-            patch("piedomains.data_collector.DataCollector.collect") as mock_collect,
-            patch("piedomains.text.TextClassifier.classify_from_data") as mock_classify,
+            patch("piedomains.collection.DataCollector.collect") as mock_collect,
+            patch(
+                "piedomains.classify.text.TextClassifier.classify_from_data"
+            ) as mock_classify,
         ):
 
             def mock_collection(domains, *args, **kwargs):
@@ -326,7 +303,7 @@ class TestCriticalIntegration(unittest.TestCase):
     @pytest.mark.ml
     def test_real_model_inference_basic(self):
         """Run the published PyTorch checkpoint without depending on a live page."""
-        from piedomains.text import TextClassifier
+        from piedomains.classify.text import TextClassifier
 
         classifier = TextClassifier(cache_dir=self.temp_dir)
         classifier.load_models()

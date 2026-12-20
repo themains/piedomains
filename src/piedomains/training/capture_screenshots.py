@@ -49,7 +49,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..images import resize_for_model
+from ..extract.screenshot import resize_for_model
 
 #: Written at this edge length, matching prepare_images.py, so the two sources are
 #: interchangeable as training data.
@@ -86,7 +86,7 @@ def read_domains(data: Path, splits: list[str], limit: int) -> list[dict[str, An
 def resize_into(source: Path, target: Path, size: int) -> bool:
     """Downscale one capture to a square JPEG.
 
-    The resize itself is :func:`piedomains.images.resize_for_model`, the single transform
+    The resize itself is :func:`piedomains.extract.screenshot.resize_for_model`, the single transform
     every path shares. This function only adds the file handling around it.
 
     An earlier docstring here claimed the top square was taken "because squashing destroys
@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
         int: Process exit status; non-zero if nothing was captured at all.
     """
     args = build_parser().parse_args(argv)
-    from ..data_collector import DataCollector
+    from ..collection import DataCollector
 
     out = Path(args.out)
     images = out / "images"

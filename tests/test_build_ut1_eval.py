@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from piedomains.constants import classes
+from piedomains.classify.constants import classes
 from piedomains.training.build_ut1_eval import (
     UT1_DISQUALIFYING,
     UT1_TO_OURS,

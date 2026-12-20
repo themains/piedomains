@@ -15,7 +15,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from piedomains.fusion import FusionWeights, fuse_probabilities, load_fusion_weights
+from piedomains.classify.fusion import (
+    FusionWeights,
+    fuse_probabilities,
+    load_fusion_weights,
+)
 
 LABELS = ("news", "shopping", "adult")
 
@@ -101,6 +105,23 @@ class TestBlending(unittest.TestCase):
     def test_missing_text_degrades_to_image(self):
         got = fuse_probabilities(None, self.image, self.scalar)
         self.assertEqual(got, self.image)
+
+    def test_missing_text_returns_the_screenshot_models_partial_answer(self):
+        """The screenshot model emits a subset of the classes (39 of 44 in production).
+
+        Checking it against the full fitted order refused every page that had a
+        screenshot but no usable text, so those pages got no combined answer at all.
+        """
+        partial = {"news": 0.3, "adult": 0.7}  # no "shopping"
+        self.assertEqual(fuse_probabilities(None, partial, self.scalar), partial)
+
+    def test_missing_text_with_an_unknown_image_class_is_refused(self):
+        with self.assertRaises(ValueError):
+            fuse_probabilities(None, {"news": 0.5, "porn": 0.5}, self.scalar)
+
+    def test_an_empty_screenshot_distribution_is_an_error(self):
+        with self.assertRaises(ValueError):
+            fuse_probabilities(None, {}, self.scalar)
 
     def test_neither_modality_is_an_error(self):
         with self.assertRaises(ValueError):

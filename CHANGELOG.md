@@ -7,60 +7,321 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `tests/eval/ut1_tranco.csv`, an evaluation set of 1,570 popular domains labeled by the
-  UT1 blacklists (CC BY-SA 4.0), and `training/build_ut1_eval.py`, which rebuilds it. Rows
-  exclude the training split, sites the model trained on under another name, and domains
-  UT1 also lists as threats or as having changed hands.
-- New `tls_error` code for a TLS failure in the site's setup: an expired, self-signed
-  or wrong-host certificate, or no protocol or cipher in common. It is not retryable,
-  and the archive.org fallback now tries these domains; certificate verification stays
-  on for live fetches. Handshake resets and other SSL failures that may be transient
-  are `connection_error`. This adds a code to the output contract, so the R sibling
-  (rdomains) needs a matching contract update.
+## [0.17.1] - 2026-12-12
 
 ### Fixed
+- A missing browser is named. Each live page that needed it fails with a new code,
+  `browser_missing`, and the command that installs it; the code was `unknown`. This
+  happens after an upgrade that brings a new Playwright, which needs its own Chromium
+  build. An archived page still keeps its text and lacks only its screenshot.
+- When Chromium fails to start, only the pages that needed it fail.
+  Cached pages and refused inputs in the same batch used to fail along with them.
 
-- Cookie and privacy notices drawn over the page no longer become its text. The fetcher
-  marks visible `position: fixed` elements worded as notices (cookie, privacy, consent,
-  ...), unless mostly links or more than half the page, and extraction drops them. On
-  homepages of headline lists trafilatura took the notice as the content: six Hearst
-  papers reduced to one 52-word notice and got five different labels, among them
-  `webmail`, `politics` and `realestate`. On a fresh 135-domain fetch, pages whose text
-  opened with such a notice went from 7 to 11 of 16 agreeing with UT1; the rest stayed
-  at 84 of 118 (90th-percentile word loss 0%). HTML without the marks, including the
-  training corpus and archive.org captures, extracts as before.
-- Fetches no longer fail with "bound to a different event loop" after the first batch.
-  The fetcher keeps one throttle across batches and each batch runs in a new event loop;
-  its semaphore and per-host locks are now rebuilt when the loop changes. In a
-  1,590-domain run, 200 domains (13%) failed this way.
-- Bare domains on TLDs that match blocked file extensions (`.app`, `.run`, `.dmg`) are no
-  longer rejected as executable downloads; only a URL path is checked.
-- Chromium network errors are named instead of reported as `unknown`:
-  `net::ERR_NAME_NOT_RESOLVED` is `dns_error`; `ERR_ADDRESS_UNREACHABLE` and
-  `ERR_HTTP2_PROTOCOL_ERROR` are `connection_error`. Since these codes are
-  archive-recoverable, the fallback now runs for them.
-- Batch fetches now send every archive-recoverable failure to archive.org (timeouts,
-  connection, DNS, HTTP and TLS errors), as single fetches already did. Before, only
-  bot walls went to the archive.
-- A page that breaks the in-page text script (by mutating its DOM mid-run or patching a
-  built-in) no longer fails the fetch. Text now comes from the HTML that was already
-  captured.
+## [0.17.0] - 2026-12-12
+
+### Fixed
+- An HTTP error page is a failed fetch. A 404, 500 or 503 page long enough to pass
+  the content checks was classified as if it were the site, and archive.org was never
+  tried. 401, 403, 429 and 503 are `bot_blocked`; every other 4xx and 5xx is
+  `http_error`. Both go to the archive fallback.
+- robots.txt is read to the end. One read could return only the first packet, and rules
+  parsed from part of a file can allow a page the rest disallows.
+- `max_parallel` is the number of pages a batch loads at once. It limited browser
+  contexts only: every page in the batch was opened and loaded together.
+- archive.org lookups use `proxy_server` and `user_agent`, and a new `archive_timeout`
+  setting (default 60 seconds, as before). Separate lookups now share one rate limit, so
+  `archive_search_rate` and `archive_memento_rate` hold across pages.
+  `archive_max_age_days=0` means same-day captures only; it used to mean no limit.
+- `configure(text_model=...)` and `configure(image_model=...)` win over
+  `PIEDOMAINS_TEXT_MODEL` and `PIEDOMAINS_IMAGE_MODEL`, which are read once, with the
+  other settings.
+- `ImageClassifier` finds screenshots under a relative `cache_dir`, and both classifiers
+  read the dated capture when given an `archive_date`, and the right file for a page
+  other than the site root.
+- Arguments that used to run and return plausible rows now raise: a single string where a
+  list of domains belongs (`TypeError`), and `batch_size` or `max_parallel` below 1, an
+  `archive_date` not in `YYYYMMDD` form, or a collection with no `domains` list
+  (`ValueError`).
+- An input that names no http or https page on a valid host (`https://a..example`,
+  `ftp://files.example/a`) is `invalid_domain` before anything is fetched. Such an input
+  used to be rewritten into a URL on some other host (`https://ftp//files.example/a`).
+- LLM image and multimodal answers are used. Every reply was discarded and reported as
+  the category `unknown`. A provider failure, or a reply that cannot be read, is
+  `llm_error` with no category; it was `unknown`, counted as classified. Image mode finds
+  screenshots by the collection's relative paths, and never asks on a domain name alone.
+- `classify_by_llm` returns one row per input, in input order, with the same fields as
+  `classify()`. A page that could not be fetched is a failed row with the reason, as is
+  a page without the text or screenshot the mode needs; both were left out. Multimodal
+  mode uses whichever of the two it has.
+- `custom_instructions` reaches the model. `classify_by_llm` and
+  `classify_by_llm_multimodal` accepted it and ignored it. It can say how to choose but
+  cannot add a category.
+- An LLM answer outside the configured `categories` is `llm_error` with no category; it
+  was returned as if it were one of them. Case is ignored, and the label comes back as
+  configured. A prose reply counts only as the label alone or a "Category: ..." line,
+  not where it mentions one. `categories` must be a list of non-empty strings.
+- A model that cannot be loaded gives each fetched page a `model_load_error` row, and
+  failed fetches keep their own reason; `classify()` raised and returned nothing. Calling
+  `TextClassifier` or `ImageClassifier` directly still raises, now a `ModelLoadError`.
+  A model that fails on one page is `model_error`. Both codes were documented and never
+  used.
+- `configure(...)` applies every setting it is given or, if one is invalid, none. A
+  viewport without a positive width and height, a pattern that does not compile and an
+  infinite timeout are refused. `network_quiet_ms=0` skips the wait for a quiet network;
+  it waited without limit.
+- A host name may start with an underscore (`_svc.example`), and each archive date of
+  such a page has its own cache entry.
+- A JSON response with an error status is judged by the status (`http_error` or
+  `bot_blocked`) and tried on archive.org; it was `content_type_rejected`.
+- The capture used for an archive date is the nearest by calendar day, then by time. A
+  capture from late the day before could win over one from the day itself.
+- `archive_window_days` covers the whole last day; with 0 only a capture at midnight
+  could be found.
+- `TextClassifier.classify` and `ImageClassifier.classify` refuse a bare string and a
+  malformed `archive_date`, and report a URL's host as its `domain`. The text model was
+  given the whole URL where it was trained on the host name.
+- An `allow_hosts` entry that is not a host name is refused. One made every page
+  `private_address`.
+- A cache entry is used only if its record is complete and both its files are from the
+  fetch on record. Two refreshes of one page at once could leave one's text with the
+  other's screenshot. Saving takes a lock file, `.lock`, in the cache directory. When two
+  callers using the cache both fetch the same new page at once, both get the first
+  complete copy saved. The cache still holds one copy of a page: refreshing it replaces
+  the files an earlier result points to.
+- The README gives the right Python floor (3.13) and all 22 error codes.
+- The http and https requests a live page makes itself (images, scripts, frames) go
+  through the address check too. Only the page URL was checked, so a public page could
+  make the browser request the cloud metadata address `169.254.169.254` or an intranet
+  host. Redirects, WebSockets and popups are not covered; `proxy_server` is the control
+  for those.
+- A URL's user name and password are redacted (`https://***@host/`) everywhere in a log
+  line, and from the CLI's summary on stderr. Result rows keep each input as given. On
+  fallback, such a URL, or one on an `allow_hosts` host, is not sent to archive.org.
+- An archived page over `max_page_bytes` is `content_too_large`, as a live one is; it
+  was parsed whatever its size.
+- A URL is requested once, by the browser. A separate HEAD (or ranged GET) went
+  first, outside the configured proxy, and blocked other fetches while it waited. What
+  the page is now comes from the browser's own response: a type other than HTML, XML or
+  plain text is `content_type_rejected`, as is a forced download (which the browser
+  already refused to save; it was `unknown`), and a `Content-Length` over
+  `max_page_bytes` (5 MB) is `content_too_large`, as is a loaded page that turns out larger
+  (a missing or false `Content-Length` no longer gets past the limit). Before, a JSON or image URL was
+  fetched and classified. A URL whose path names a download (`setup.exe`) is
+  `content_type_rejected` too; it was `invalid_domain`.
+- robots.txt is requested through `proxy_server` when one is set, like the page.
+- A host name that does not resolve is tried on archive.org, like other failures the
+  archive can answer. The address check returned `dns_error` before the fallback ran,
+  on both the single and the batch path.
+- A screenshot that fails (a web font timing out) no longer fails the fetch. The text
+  that loaded is kept and classified; image classification reports
+  `missing_screenshot` for that page.
+- `classify_from_collection` reads a collection's files from the directory it was
+  collected into. The README's collect-then-classify example found no files,
+  because `DataCollector` saved to `data/` and the classifier looked in `cache/`.
+- `PIEDOMAINS_ALLOW_HOSTS` crashed `Config()` when set; it now takes a comma-separated
+  list.
+- `PIEDOMAINS_LOG_LEVEL` sets the console log level. It was mapped to a setting
+  nothing read.
+- Archive fetches use `archive_max_parallel` (default 2). The collector passed the live
+  `max_parallel` (default 4) to every fetcher.
+
+- Taking a screenshot no longer changes the page whose text is then read. Playwright
+  hid the text caret by leaving `style=""` on every input, textarea and editable
+  element, so CSS keyed on that attribute could hide the text (a regression in 0.16.0,
+  which moved the screenshot before the text read).
+- archive.org exhausting its retries (`WaybackRetryError`) is a retryable
+  `connection_error`, not `no_archive_snapshot`. A live timeout whose archive lookup
+  also timed out became a permanent `cannot_classify`; it stays a retryable `timeout`.
+  Other unexpected archive errors report `unknown` rather than claiming no capture.
+- An archived capture of a bot-challenge page is not classified as the site; it reports
+  `no_archive_snapshot`. Replaying a collection saved by 0.16.0 still reads the files it
+  names, challenge pages included; collect again to replace them.
+- archive.org answering 5xx is a retryable `connection_error`, from both the capture
+  search and playback.
+- Error codes ignore URLs and request paths in the message: a DNS failure for a URL
+  ending in `/certificate_verify_failed` was reported as a permanent `tls_error`. An
+  HTTP status is read from the exception's response, or from its number
+  (`status 503`), not from a URL in the message, and Chromium's `net::ERR_*` code
+  wins over anything in the failing URL.
+- Python `ssl` errors for a protocol or cipher mismatch (`NO_SHARED_CIPHER`,
+  `TLSV1_ALERT_PROTOCOL_VERSION`, `UNSUPPORTED_PROTOCOL`) are `tls_error`, not a
+  retryable `connection_error`, matching Chromium's equivalent.
+- Every result row has every documented key, on every path. Fetch failures and
+  screenshot results lacked `text_path`, `reason`, `raw_predictions` and others, so
+  reading them raised `KeyError`. Rows also carry `source` and `snapshot_timestamp`.
+- One row per input, in input order. A repeated input gets its own row; before, `[a, a,
+  b]` came back as `[a, b, a]`.
+- A cache hit keeps where and when the content was fetched. It reported archived
+  content as live and stamped the time of the cache read. Each cache entry now saves a
+  record of its fetch under `pages/`; entries cached by earlier versions have none and
+  are fetched again.
+- A refresh that returns less than the cached copy (a screenshot but no HTML) no longer
+  leaves the old HTML to be served by the next cache hit.
+- Timestamps parse as ISO 8601. They ended in `+00:00Z`, which `datetime.fromisoformat`
+  rejects.
+- A text-model error is recorded on its row. The row said `failed` with `error=None`
+  and was not counted as failed. A screenshot-model error on one page fails that row
+  instead of switching the screenshot model off for the whole run.
+- `classify_domains(method="combined")` and the CLI's `--method combined` use
+  screenshots. They called the text-only path.
+- Each input's row now comes from that input's own fetch. Rows, collection entries
+  and screenshots were matched by URL or domain, so two spellings of one page
+  (`a.com`, `https://a.com`), a repeated input, or two pages of one site could get each
+  other's answer, error code or screenshot. They are paired by position now, and a
+  classifier or collection that drops an input raises instead of being papered over.
+- A page named more than once in one call is fetched once, on every path; before,
+  the single-page path fetched each occurrence and the batch path fetched once per
+  chunk of 10.
+- Pages that differ by scheme, trailing slash or fragment route (`http://` and
+  `https://`, `/catalog` and `/catalog/`, `/#/news` and `/#/shop`) are separate pages,
+  in the cache and in a call; spellings of the site root are one page.
+  `paper.example?lang=en` parses to the domain `paper.example`, `HTTPS://a.com` is a
+  URL rather than a host named `HTTPS:`, and an unparseable input fails on its own
+  instead of aborting the call.
+- `PlaywrightFetcher.fetch_batch` returns results in input order, as documented, and
+  writes each input's screenshot to that input's path.
+- `classify_from_collection` returns one complete, annotated row per collected input,
+  like `classify()`; its `output_file` holds the rows and a run report. The report's
+  `missing` lists inputs as given, so two pages of one site are told apart.
+- A cache write that fails (a read-only file, a full disk) fails that page instead of
+  ending the run; if only the fetch record cannot be written, the page succeeds and is
+  fetched again next time. A corrupt or incomplete record is a cache miss, not a crash.
+- Two pages of one site are fetched, cached and classified separately. The cache was
+  keyed by domain, so `example.com/news` and `example.com/shop` shared one set of files
+  and one prediction. A page other than the site root is now keyed by its path and
+  query too. `fetch_batch` takes the screenshot path for each URL from the caller
+  instead of naming files itself.
+- Console logs go to stderr. On stdout they came before the CLI's results, so
+  `--output json` did not parse.
 
 ### Changed
 
-- Certificate verification failures reported by requests ("HTTPSConnectionPool ...
-  CERTIFICATE_VERIFY_FAILED") move from `connection_error` to `tls_error`, so their
-  `retryable` flag changes from true to false. Callers that retry on `retryable` stop
-  retrying them.
-- The batch archive fallback stops at the first rate-limit answer from archive.org.
-  The remaining failed domains keep their live verdict.
+- `parse_llm_response` takes the allowed categories as a second argument.
+- A model's version is a setting: `text_revision` and `image_revision` take a Hugging
+  Face commit, tag or branch (`"main"` for the newest). Empty, the default, is the commit
+  this release was tested with. They replace the `latest` argument, which loaded that
+  commit either way and is gone from every method. `use_screenshots`,
+  which came after it in `classify()`, must now be passed by name.
+  `resolve_text_model` and `resolve_image_model` return the source and its revision.
+- New direct dependencies: `filelock>=3.20`, `idna>=3.10` and
+  `pydantic-settings>=2.14.1`. All were already installed by others.
+- Modules are grouped by pipeline stage, so imports change.
+  `piedomains.fetchers` is now `piedomains.fetch`, split into `base`, `live` and
+  `archive`, with `commoncrawl`, `netsafety`, `politeness`, `blocking` and
+  `content_checks` (was `content_validation`) beside them. `data_collector` is
+  `collection`. `text_processor` and `images` are `extract.text` and
+  `extract.screenshot`. `text`, `image`, `fusion`, `labels`, `checkpoints` and
+  `constants` are under `classify`, with `taxonomy` (was `training.taxonomy`), so
+  classifying no longer imports the training scripts. `llm_classifier` is
+  `llm.classifier`, and `piedomains_logging` is `logs`. The top-level names
+  (`DomainClassifier`, `classify_domains`, `DataCollector`, ...) are unchanged.
+
+- Settings are typed fields (pydantic-settings) instead of a dict. Read them as
+  attributes, `get_config().archive_fallback`; `Config.get`, `set` and `update` are
+  gone, and `Config` takes keyword arguments. A misspelled setting name or an invalid
+  value (`http_timeout="soon"`, `multilabel_threshold=1.5`) raises instead of being
+  stored; an invalid value in the environment raises too, where it was logged and
+  replaced by the default. A misspelled or retired `PIEDOMAINS_` variable is still
+  ignored. Every setting can be set as `PIEDOMAINS_<NAME>`. `text_max_length`, `text_model` and `image_model`
+  were read but had no default; they now do.
+- `DataCollector` caches to `cache/` by default, like `DomainClassifier`, instead of
+  `data/`. A collection records that directory as an absolute path, and
+  `load_collection` returns absolute file paths.
+- `fetch_batch(urls, screenshot_paths)` needs a path per URL; it took a `cache_dir`.
+- `classify_from_collection(..., output_file=...)` writes `results` and `report` for
+  every method. The text format's `inference_timestamp`, `model_used`, `total_domains`,
+  `successful` and `failed` are gone from the top level.
 
 ### Removed
 
-- The `validate_domain_extensions` setting. It never took effect, and honoring it would
-  have rejected every `.com` domain, since `.com` is also a blocked extension.
+- The `content_safety_mode` setting (`PIEDOMAINS_CONTENT_SAFETY_MODE`) and
+  `content_length_limits`, replaced by `max_page_bytes`. `ContentValidator`,
+  `ContentValidationResult` and the sandbox suggestions, replaced by `url_refusal` and
+  `response_refusal` in `fetch.content_checks`.
+- Settings that had no effect on fetching or classification, or whose only reader is
+  gone: `batch_size`, `block_media`, `html_extension`, `image_extension`, `image_size`,
+  `log_format`, `log_level`, `max_content_length`, `max_retries`, `model_cache_dir`,
+  `parallel_workers`, `retry_delay`, `sandbox_mode_required`, `webdriver_timeout` and
+  `webdriver_window_size`. `configure()` raises on them. `PIEDOMAINS_LOG_LEVEL` and
+  `PIEDOMAINS_LOG_FORMAT` still work; the logger reads them itself.
+- Methods and functions nothing in the package called: `PlaywrightFetcher.fetch_html`,
+  `fetch_content` and `fetch_screenshot`, `ArchiveFetcher.fetch_html` (use
+  `fetch_single`), `AddressGuard.allows_url` (use `check_host`), `Config.to_dict` (use
+  `model_dump`), `get_valid_categories`, `is_valid_category` and `get_category_count`
+  (use `classify.constants.classes`), and the logging helpers `clear_context`,
+  `set_level`, `get_effective_level`, `disable_logging` and `is_debug_enabled` (use
+  `configure_logging` or the standard `logging` module). `LLMConfig(usage_tracking=...)`,
+  which nothing read. `get_custom_prompt`: the two prompt functions take
+  `custom_instructions`.
+- The modules `piedomain` (the legacy engine; only its URL parser was still used),
+  `context_managers`, `http_client` and `utils` (with `safe_extract`). Turning an input into a
+  URL and a domain now lives in one module, `urls`, instead of five places. Only the
+  scheme and host are normalized: a default port is dropped (`https://a.com:443` is
+  `a.com`), and an international host is reported and cached in punycode
+  (`xn--bcher-kva.de`). The path, query and fragment are fetched exactly as typed.
+- An input that names no valid host (`./foo/bar`) gets a hashed cache name; it could
+  name a path inside the cache directory. `allow_hosts` entries match however they are
+  spelled (`Bücher.de` matches the punycode host). A row's `domain` never includes a
+  user name or password from the URL.
+- `ContentProcessor`, a second content cache keyed by domain. The text and image
+  classifiers built one and never used it.
+- Combined classification answers pages that have a screenshot but no usable text, with
+  the screenshot model's prediction. The fusion step checked the screenshot model's 39
+  classes against the full 44-class order and refused, so these pages got no answer: 28
+  of 479 fetched pages in a UT1 run. The screenshot model agrees with UT1 on 9 of those
+  28, often at low confidence (median under 0.15).
+
+## [0.16.0] - 2026-12-10
+
+### Breaking
+
+- Requires Python 3.13 or newer. Runtime dependency minimums rise to releases that
+  install there: numpy 2.1, Pillow 10.4, aiohttp 3.14.2, torchvision 0.21, playwright
+  1.48, litellm 1.106, requests 2.32.2 and warcio 1.8.2. huggingface-hub is capped
+  below 3.
+- New error code `tls_error` for TLS faults in the site's own setup: an expired,
+  self-signed or wrong-host certificate, or no protocol or cipher in common. It is not
+  retryable; the archive.org fallback tries these domains. Certificate failures
+  reported by requests were `connection_error` (retryable) before, so callers that retry
+  on `retryable` stop retrying them; Chromium's were `unknown`. The R sibling, rdomains,
+  needs the same contract update.
+- Removed the `validate_domain_extensions` setting, which never took effect.
+- Removed `safe_extract`'s `numeric_owner` argument. Extraction now uses the `tarfile`
+  data filter, which drops archive ownership and normalizes permissions (a `0444` file
+  extracts as `0644`).
+
+### Security
+
+- `safe_extract` no longer lets archive members escape the target folder through a
+  sibling folder sharing its name prefix or through hard links. It now checks members
+  with the standard library's `tarfile` data filter (PEP 706).
+- The browser refuses file downloads and blocks service workers. Both were on by
+  Playwright default, and service-worker requests skipped the resource blocking.
+
+### Fixed
+
+- Screenshots show the styled page. They were taken after the text read, which removes
+  `<style>` elements, so they showed unstyled pages unlike the training screenshots.
+  On 234 pages, image-model agreement with UT1 rose from 119 to 131.
+- Fastly bot checks and CloudFront error pages are reported as `bot_blocked` and sent to
+  the archive.org fallback instead of being classified as the site.
+- Batch fetches no longer fail with "bound to a different event loop" after the first
+  batch (13% of domains in a 1,590-domain run).
+- Bare domains on TLDs that match blocked extensions (`.app`, `.run`) are no
+  longer rejected as downloads.
+- Chromium network errors are named (`dns_error`, `connection_error`, `timeout`)
+  instead of `unknown`. Batch fetches send timeouts, connection, HTTP and TLS failures
+  to archive.org, as single fetches did, and stop at archive.org's first rate-limit
+  answer. Fetch results gain `archive_error_code`.
+- A page that breaks the in-page text script no longer fails the fetch; text comes from
+  the captured HTML. Thin-page results now keep the page title and description.
+
+### Added
+
+- `tests/eval/ut1_tranco.csv`: 1,570 popular domains labeled by the UT1 blacklists,
+  kept out of training, and `training/build_ut1_eval.py` to rebuild it.
+- Training: `stage_images` command; Kaggle kernels share one bootstrap, and
+  `push_kernel.py --print` emits the standalone source to paste.
 
 ## [0.15.0] - 2026-10-13
 

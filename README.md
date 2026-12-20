@@ -38,16 +38,30 @@ change, so the exact probabilities move a little between runs.
 pip install piedomains
 ```
 
-Python 3.12 or newer. Model weights download from
-Hugging Face on first use and cache locally.
+Python 3.13 or newer. Model weights download from
+Hugging Face on first use and cache locally. Each release loads the versions it was
+tested with; to load another, name a Hugging Face commit, tag or branch:
 
-Live pages render in headless Chromium, so install the browser once:
+```python
+from piedomains.config import configure
 
-```bash
-playwright install chromium
+configure(text_revision="main", image_revision="main")  # the newest published
 ```
 
-Archived pages are fetched over plain HTTP and need no browser.
+Live pages render in headless Chromium. Install it once, and again after an upgrade
+that brings a new Playwright, because each Playwright version runs only its own
+Chromium build:
+
+```bash
+python -m playwright install chromium
+```
+
+Use the Python that has piedomains: a `playwright` command from somewhere else can
+install the wrong build. If the browser is missing, live pages fail with the code
+`browser_missing` and the command to run.
+
+The text of archived pages comes over plain HTTP. Only their screenshots need the
+browser; without it, text classification of archived pages still works.
 
 ## What you get back
 
@@ -128,7 +142,7 @@ Read any of this back from the pinned checkpoint rather than taking it here:
 ```python
 import json
 from huggingface_hub import hf_hub_download
-from piedomains.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
+from piedomains.classify.text import DEFAULT_TEXT_MODEL, DEFAULT_TEXT_REVISION
 
 path = hf_hub_download(
     DEFAULT_TEXT_MODEL, "test_metrics.json", revision=DEFAULT_TEXT_REVISION
@@ -170,16 +184,17 @@ print(run["report"])
 Retry only what is worth retrying:
 
 ```python
-retry = [r["domain"] for r in run["results"] if r.get("retryable")]
+retry = [r["url"] for r in run["results"] if r.get("retryable")]
 ```
 
-`error_code` is a closed set of 21 values, safe to group on: `invalid_domain`,
-`dns_error`, `private_address`, `connection_error`, `timeout`, `http_error`,
-`robots_blocked`, `content_type_rejected`, `content_too_large`,
-`no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
+`error_code` is a closed set of 23 values, safe to group on: `invalid_domain`,
+`dns_error`, `private_address`, `connection_error`, `tls_error`, `timeout`,
+`http_error`, `robots_blocked`, `content_type_rejected`, `content_too_large`,
+`browser_missing`, `no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
 `missing_input_path`, `missing_screenshot`, `model_load_error`, `model_error`,
-`llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`. Branch
-on `cannot_classify` when you do not want to enumerate every cause.
+`llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`.
+`cannot_classify` means the live site failed and archive.org has no capture
+to fall back on; `unknown` is a failure no other code describes.
 
 ## Command line
 
@@ -258,6 +273,26 @@ Robots failures are directional. A 5xx or an unparseable robots body fails
 closed, while an unreachable host fails open, so you get the real `dns_error`
 rather than a claim that the host refused you.
 
+## Settings
+
+Every setting, with its default and the reason for it, is a field in
+[`piedomains/config.py`](https://github.com/themains/piedomains/blob/main/src/piedomains/config.py).
+Change one in code, or with an environment variable named `PIEDOMAINS_` plus the
+setting in upper case:
+
+```python
+from piedomains.config import configure
+
+configure(crawl_delay=2.0, archive_fallback=False)
+```
+
+```bash
+PIEDOMAINS_CRAWL_DELAY=2 PIEDOMAINS_ARCHIVE_FALLBACK=false classify_domains --file domains.txt
+```
+
+An invalid value raises an error, as does a misspelled name in `configure()`. A
+misspelled environment variable is ignored.
+
 ## Historical analysis
 
 ```python
@@ -292,9 +327,15 @@ cache/html/cnn.com@20050101.html   # 2005 snapshot
 cache/html/cnn.com@20150101.html   # 2015 snapshot
 ```
 
+The cache holds one copy of each page and date. Fetching a page again replaces that
+copy. This happens with `use_cache=False`, and whenever the cached copy lacks its HTML
+or its screenshot, even if the run needs only the one it has. A collection saved earlier
+points to the same files, so classifying it again reads the new content, with no
+warning. To reproduce a result later, give each collection its own `cache_dir`.
+
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,
-`archive_memento_rate`, `archive_retries`, `archive_backoff`.
+`archive_memento_rate`, `archive_retries`, `archive_backoff`, `archive_timeout`.
 
 ## Other ways to classify
 
@@ -307,8 +348,8 @@ run = classifier.classify_by_text(["news.google.com"])
 Screenshots are opt-in and weaker. The image checkpoint reports 0.501 accuracy
 on its own held-out split against the text checkpoint's 0.818, and lower still
 on pages captured from the web as it looks today. Four ways of combining the two
-were measured and all four came out worse than text alone, so the ensemble was
-built and not shipped. Reach for screenshots when there is no text to read,
+were measured and none was clearly better than text alone, so text is the default
+and the ensemble runs only if you ask for it. Reach for screenshots when there is no text to read,
 which is the case they exist for.
 
 ```python
@@ -327,9 +368,13 @@ classifier.configure_llm(
 )
 run = classifier.classify_by_llm(["example.com"])
 run = classifier.classify_by_llm(
-    ["site.com"], custom_instructions="Classify by educational value"
+    ["site.com"], custom_instructions="A marketplace for used goods is shopping."
 )
 ```
+
+You get one row per input, in order, with the same fields as `classify()`.
+An answer outside `categories` is a failed row with `llm_error`.
+`custom_instructions` can say how to choose, but cannot add a label.
 
 Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GOOGLE_API_KEY` in the
 environment.
@@ -359,7 +404,7 @@ category visible in the page text? Classes describing how a site is built and
 paid for rather than what it says (`adv`, `tracker`, `spyware`, `redirector`)
 are gone, because a homepage selling handmade goods reads identically whether or
 not its operator runs trackers. See
-[`piedomains.training.taxonomy`](https://github.com/themains/piedomains/blob/main/src/piedomains/training/taxonomy.py)
+`piedomains.classify.taxonomy`
 for the reasoning on each one.
 
 The taxonomy is the live problem rather than a settled foundation. It does not

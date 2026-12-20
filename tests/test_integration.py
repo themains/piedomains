@@ -8,23 +8,36 @@ Tests are designed to work with real services but include appropriate
 mocking for CI environments.
 """
 
+import logging
 import os
 import tempfile
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from piedomains import DomainClassifier
-from piedomains.content_processor import ContentProcessor
-from piedomains.fetchers import ArchiveFetcher, PlaywrightFetcher
-from piedomains.piedomains_logging import configure_logging, get_logger
-from piedomains.utils import is_within_directory
+from piedomains.fetch import ArchiveFetcher, PlaywrightFetcher
+from piedomains.logs import configure_logging, get_logger
 from tests.conftest import skip_if_no_browser, skip_in_ci
 
 # Configure test logging
 configure_logging(level="DEBUG", console_format="simple")
 logger = get_logger(__name__)
+
+
+@pytest.fixture
+def no_archive_fallback():
+    """Keep an unresolvable name from falling back to archive.org over the network.
+
+    What these tests check is how the live fetch reports the failure.
+
+    Yields:
+        None: The archive fallback is off for the test.
+    """
+    from piedomains.config import configure, get_config
+
+    original = get_config().archive_fallback
+    configure(archive_fallback=False)
+    yield
+    configure(archive_fallback=original)
 
 
 class TestInfrastructureIntegration:
@@ -41,69 +54,6 @@ class TestInfrastructureIntegration:
         assert isinstance(archive_fetcher, ArchiveFetcher)
         assert archive_fetcher.target_date == "20200101"
 
-    @patch("piedomains.fetchers.PlaywrightFetcher.fetch_both")
-    def test_content_processor_with_mocked_requests(self, mock_fetch):
-        """Test content processor with mocked HTTP requests."""
-        # Mock the fetch_both response to return a FetchResult
-        from piedomains.fetchers import FetchResult
-
-        mock_result = FetchResult(
-            url="example.com",
-            success=True,
-            html="<html><body><h1>Test Content</h1><p>Sample text for testing.</p></body></html>",
-            text="Test Content Sample text for testing.",
-            screenshot_path="/tmp/example.com.png",
-            error=None,
-        )
-        mock_fetch.return_value = mock_result
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test HTML extraction
-            html_content, errors = processor.extract_html_content(["example.com"])
-
-            assert "example.com" in html_content
-            assert "Test Content" in html_content["example.com"]
-            assert len(errors) == 0
-
-            # Verify caching works
-            cache_file = Path(temp_dir) / "html" / "example.com.html"
-            assert cache_file.exists()
-
-    @skip_if_no_browser()
-    @patch("piedomains.fetchers.PlaywrightFetcher.fetch_screenshot")
-    def test_screenshot_with_mocked_playwright(self, mock_screenshot):
-        """Test screenshot functionality with mocked Playwright."""
-        # Mock the screenshot function
-        mock_screenshot.return_value = (True, "")
-
-        fetcher = PlaywrightFetcher()
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            output_path = os.path.join(temp_dir, "test_screenshot.png")
-
-            success, error = fetcher.fetch_screenshot(
-                "https://example.com", output_path
-            )
-
-            assert success is True
-            assert error == ""
-            mock_screenshot.assert_called_once_with("https://example.com", output_path)
-
-    def test_error_handling_integration(self):
-        """Test error handling across integrated components."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            processor = ContentProcessor(cache_dir=temp_dir)
-
-            # Test with invalid domain
-            html_content, errors = processor.extract_html_content(
-                ["invalid-domain-12345.com"]
-            )
-
-            assert "invalid-domain-12345.com" in errors
-            assert len(html_content) == 0
-
 
 class TestArchiveOrgIntegration:
     """Live archive.org integration through the wayback-backed fetcher."""
@@ -112,25 +62,25 @@ class TestArchiveOrgIntegration:
     @skip_in_ci()
     def test_finds_closest_200_capture(self):
         """A real CDX lookup returns a status-200 capture near the target."""
-        from datetime import UTC, datetime
+        from datetime import date
 
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         fetcher = ArchiveFetcher("20100101")
         record = fetcher.find_closest_record("wikipedia.org")
         if record is None:
             pytest.skip("archive.org unavailable")
 
-        assert record.status_code == 200
-        # Should land within the configured search window of the target
-        delta = abs(record.timestamp - datetime(2010, 1, 1, tzinfo=UTC))
+        assert record.statuscode == 200
+        # The window covers whole days, so a capture late on the last day counts.
+        delta = abs(record.timestamp.date() - date(2010, 1, 1))
         assert delta <= fetcher.search_window
 
     @pytest.mark.archive
     @skip_in_ci()
     def test_archived_html_is_raw_not_rewritten(self):
         """`id_` playback must yield the raw capture, not the Wayback wrapper."""
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         result = ArchiveFetcher("20100101").fetch_both("cnn.com", "")
         if not result.success:
@@ -147,7 +97,7 @@ class TestArchiveOrgIntegration:
     @skip_in_ci()
     def test_reports_the_realized_snapshot_timestamp(self):
         """The capture actually used is reported, not the requested date."""
-        from piedomains.fetchers import ArchiveFetcher
+        from piedomains.fetch import ArchiveFetcher
 
         result = ArchiveFetcher("20100101").fetch_both("cnn.com", "")
         if not result.success:
@@ -158,48 +108,11 @@ class TestArchiveOrgIntegration:
         assert result.snapshot_timestamp.startswith("20")
 
 
-class TestSecurityIntegration:
-    """Test security features across components."""
-
-    def test_path_traversal_protection(self):
-        """Test path traversal protection in utils."""
-        # Safe paths
-        assert is_within_directory("/safe/dir", "/safe/dir/file.txt") is True
-        assert is_within_directory("/safe/dir", "/safe/dir/subdir/file.txt") is True
-
-        # Dangerous paths
-        assert is_within_directory("/safe/dir", "/etc/passwd") is False
-        assert (
-            is_within_directory("/safe/dir", "/safe/dir/../../../etc/passwd") is False
-        )
-
-    def test_safe_extract_validation(self, tmp_path):
-        """A real archive with a traversing member is refused before anything lands."""
-        import io
-        import tarfile
-
-        from piedomains.utils import SecurityError, safe_extract
-
-        archive = tmp_path / "evil.tar"
-        with tarfile.open(archive, "w") as tar:
-            member = tarfile.TarInfo("../../../etc/passwd")
-            member.size = 4
-            tar.addfile(member, io.BytesIO(b"root"))
-        target = tmp_path / "extract"
-        target.mkdir()
-
-        with tarfile.open(archive) as tar, pytest.raises(SecurityError) as exc_info:
-            safe_extract(tar, str(target))
-
-        assert "Path traversal detected" in str(exc_info.value)
-        assert list(target.iterdir()) == []
-
-
 class TestResourceManagement:
     """Test resource cleanup and management."""
 
     @skip_if_no_browser()
-    def test_playwright_cleanup_on_exception(self):
+    def test_playwright_cleanup_on_exception(self, no_archive_fallback):
         """Test Playwright is properly cleaned up even when exceptions occur."""
         fetcher = PlaywrightFetcher()
 
@@ -208,10 +121,11 @@ class TestResourceManagement:
 
             # Use a URL that will definitely fail - invalid domain
             # This tests real error handling without mocking
-            success, error = fetcher.fetch_screenshot(
+            result = fetcher.fetch_both(
                 "https://this-domain-definitely-does-not-exist-12345.invalid",
                 output_path,
             )
+            success, error = result.success, result.error_code or result.error
 
             assert success is False
             assert error is not None
@@ -220,36 +134,13 @@ class TestResourceManagement:
             # cleanup is still exercised, and the outcome is now a taxonomy value.
             assert "dns_error" in error or "not resolve" in error.lower()
 
-    def test_temporary_file_cleanup(self):
-        """Test that temporary files are properly cleaned up."""
-        from piedomains.context_managers import temporary_directory
-
-        temp_path = None
-        with temporary_directory() as temp_dir:
-            temp_path = temp_dir
-            assert os.path.exists(temp_path)
-
-            # Create a test file
-            test_file = os.path.join(temp_path, "test.txt")
-            with open(test_file, "w") as f:
-                f.write("test content")
-
-            assert os.path.exists(test_file)
-
-        # Directory should be cleaned up after context
-        assert not os.path.exists(temp_path)
-
 
 class TestLoggingIntegration:
     """Test logging across different components."""
 
     def test_logging_configuration(self):
         """Test logging can be configured and used consistently."""
-        from piedomains.piedomains_logging import (
-            configure_logging,
-            get_effective_level,
-            get_logger,
-        )
+        from piedomains.logs import configure_logging, get_logger
 
         # Test configuration
         configure_logging(level="DEBUG", console_format="detailed")
@@ -257,20 +148,21 @@ class TestLoggingIntegration:
         test_logger = get_logger(__name__)
         assert test_logger is not None
 
-        # Test level checking
-        current_level = get_effective_level()
-        assert current_level in ["DEBUG", "INFO", "WARNING", "ERROR"]
+        assert get_logger().getEffectiveLevel() == logging.DEBUG
 
     @skip_if_no_browser()
-    def test_error_logging_integration(self):
+    def test_error_logging_integration(self, no_archive_fallback):
         """Test that errors are properly logged across components."""
         # Test error logging in fetcher with invalid domain
         fetcher = PlaywrightFetcher()
 
         # Use a domain that will definitely fail
-        success, content, error = fetcher.fetch_html(
-            "https://invalid-domain-that-does-not-exist-12345.invalid"
-        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = fetcher.fetch_both(
+                "https://invalid-domain-that-does-not-exist-12345.invalid",
+                os.path.join(temp_dir, "shot.png"),
+            )
+        success, error = result.success, result.error_code or result.error
 
         # Should fail with this invalid domain
         assert success is False
@@ -280,62 +172,3 @@ class TestLoggingIntegration:
         # Chromium happened to produce. This assertion used to pin
         # "ERR_NAME_NOT_RESOLVED", which was a browser message, not a contract.
         assert "dns_error" in error or "not resolve" in error.lower()
-
-
-@pytest.mark.integration
-class TestEndToEndWorkflows:
-    """Test complete end-to-end workflows."""
-
-    @patch("piedomains.data_collector.DataCollector.collect")
-    def test_classification_workflow_mocked(self, mock_collect):
-        """Test complete classification workflow with mocked dependencies."""
-        mock_collect.return_value = {
-            "collection_id": "test",
-            "domains": [
-                {
-                    "domain": "example.com",
-                    "text_path": "html/example.com.html",
-                    "image_path": None,
-                }
-            ],
-        }
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            classifier = DomainClassifier(cache_dir=temp_dir)
-
-            # Test that the infrastructure works even if models aren't available
-            # This verifies the content fetching and processing pipeline
-            # Mock the classify_from_collection method to avoid model loading
-            with patch.object(classifier, "classify_from_collection") as mock_classify:
-                mock_classify.return_value = [
-                    {
-                        "domain": "example.com",
-                        "category": "news",
-                        "confidence": 0.95,
-                        "text_path": "html/example.com.html",
-                        "image_path": None,
-                        "error": None,
-                        "model_used": "text/shallalist_ml",
-                        "date_time_collected": "2025-12-17T12:00:00Z",
-                        "reason": None,
-                        "raw_predictions": {},
-                    }
-                ]
-
-                # Test the content collection works
-                result = classifier.classify(["example.com"])["results"]
-
-                assert result is not None
-                assert len(result) == 1
-                assert result[0]["category"] == "news"
-                mock_collect.assert_called_once()
-
-
-if __name__ == "__main__":
-    # Run specific test categories
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "--integration-only":
-        pytest.main([__file__ + "::TestEndToEndWorkflows", "-v"])
-    else:
-        pytest.main([__file__, "-v"])
