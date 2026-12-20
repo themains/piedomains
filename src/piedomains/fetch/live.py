@@ -17,7 +17,13 @@ from .base import (
     FetchResult,
 )
 from .blocking import detect_block, is_thin
-from .consent import MARK_OVERLAYS, NOTICE_RE, OVERLAY_ATTR, ConsentHandler
+from .consent import (
+    MARK_OVERLAYS,
+    NOTICE_RE,
+    ConsentHandler,
+    adopt_marks,
+    new_mark,
+)
 from .content_checks import response_refusal, url_refusal
 
 logger = get_logger()
@@ -153,7 +159,9 @@ class PlaywrightFetcher(BaseFetcher):
                 await page.wait_for_timeout(500)
         return ""
 
-    async def _capture_screenshot(self, page: Page, screenshot_path: str | None) -> str:
+    async def _capture_screenshot(
+        self, page: Page, screenshot_path: str | None, mark: str = ""
+    ) -> str:
         """Write a screenshot of the loaded page, if one was asked for.
 
         Separate from text extraction because the two succeed independently: a
@@ -163,6 +171,8 @@ class PlaywrightFetcher(BaseFetcher):
         Args:
             page: The loaded Playwright page.
             screenshot_path: Where to write the PNG, or ``None`` to skip.
+            mark: The attribute this fetch marked notices with; marked elements are
+                hidden in the capture. ``""`` hides nothing.
 
         Returns:
             str: The path written, or ``""`` if none was.
@@ -182,12 +192,14 @@ class PlaywrightFetcher(BaseFetcher):
             caret="initial",
             # Notices marked by _mark_overlays are hidden for the capture only; the
             # page itself is not changed.
-            style=f"[{OVERLAY_ATTR}] {{ visibility: hidden !important; }}",
+            style=f"[{mark}] {{ visibility: hidden !important; }}" if mark else None,
         )
         logger.info(f"Screenshot saved to {screenshot_path}")
         return screenshot_path
 
-    async def _rendered_text(self, page: Page, url: str, html: str) -> str:
+    async def _rendered_text(
+        self, page: Page, url: str, html: str, mark: str = ""
+    ) -> str:
         """Return the page's visible text, falling back to the captured HTML.
 
         The in-page script runs in the site's own JavaScript realm, so a page
@@ -201,6 +213,8 @@ class PlaywrightFetcher(BaseFetcher):
             page: The loaded Playwright page.
             url: URL being fetched, for logging.
             html: The page HTML already captured.
+            mark: The attribute this fetch marked notices with; marked elements are
+                left out. ``""`` leaves nothing out.
 
         Returns:
             str: The rendered text, or text extracted from ``html``.
@@ -211,8 +225,8 @@ class PlaywrightFetcher(BaseFetcher):
                     // Remove script, style, and other non-content elements, and the
                     // notices _mark_overlays marked.
                     const elementsToRemove = document.querySelectorAll(
-                        'script, style, noscript, iframe, object, embed, applet, '
-                        + '[' + overlay + ']'
+                        'script, style, noscript, iframe, object, embed, applet'
+                        + (overlay ? ', [' + overlay + ']' : '')
                     );
                     elementsToRemove.forEach(el => el.remove());
 
@@ -229,7 +243,7 @@ class PlaywrightFetcher(BaseFetcher):
 
                     return textContent;
                 }""",
-                OVERLAY_ATTR,
+                mark,
             )
         except Exception as e:
             logger.warning(
@@ -241,7 +255,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             return TextProcessor.process_html_to_text(html)
 
-    async def _mark_overlays(self, page: Page, url: str) -> int:
+    async def _mark_overlays(self, page: Page, url: str, mark: str) -> int:
         """Mark cookie and privacy notices drawn fixed over the page.
 
         For notices consent handling cannot answer, such as a bar whose only control
@@ -252,12 +266,13 @@ class PlaywrightFetcher(BaseFetcher):
         Args:
             page: The loaded Playwright page.
             url: URL being fetched, for logging.
+            mark: The attribute to mark with, from :func:`~.consent.new_mark`.
 
         Returns:
             int: How many elements were marked; 0 if the script failed.
         """
         try:
-            return await page.evaluate(MARK_OVERLAYS, [OVERLAY_ATTR, NOTICE_RE])
+            return await page.evaluate(MARK_OVERLAYS, [mark, NOTICE_RE])
         except Exception as e:
             # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
             logger.warning(
@@ -353,9 +368,12 @@ class PlaywrightFetcher(BaseFetcher):
             # `networkidle` used to mask this by waiting for the redirect to
             # finish; wait explicitly instead of going back to it.
             # Marked after consent handling, so only what it left behind is marked.
-            if self.config.dismiss_consent:
-                await self._mark_overlays(page, url)
-            result.html = await self._content_after_navigation(page, timeout)
+            mark = new_mark() if self.config.dismiss_consent else ""
+            if mark:
+                await self._mark_overlays(page, url, mark)
+            result.html = adopt_marks(
+                await self._content_after_navigation(page, timeout), mark
+            )
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
             # HTML is parsed or cached.
@@ -423,7 +441,7 @@ class PlaywrightFetcher(BaseFetcher):
             # classification needs; the image path reports the missing screenshot.
             try:
                 result.screenshot_path = await self._capture_screenshot(
-                    page, screenshot_path
+                    page, screenshot_path, mark
                 )
             except Exception as e:
                 from ..outcomes import classify_exception
@@ -437,7 +455,7 @@ class PlaywrightFetcher(BaseFetcher):
                         "error_code": classify_exception(e).value,
                     },
                 )
-            result.text = await self._rendered_text(page, url, result.html)
+            result.text = await self._rendered_text(page, url, result.html, mark)
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is

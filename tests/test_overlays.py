@@ -100,8 +100,10 @@ def test_archive_renames_marks_the_parser_would_see():
         assert not document_fromstring(cleaned).xpath(f"//*[@{OVERLAY_ATTR}]")
 
 
-def _fetch(html: str):
+def _fetch(html: str, **settings):
     from playwright.async_api import async_playwright
+
+    from piedomains.config import get_config
 
     async def go():
         async with async_playwright() as p:
@@ -113,6 +115,7 @@ def _fetch(html: str):
                     lambda route: route.fulfill(body=html, content_type="text/html"),
                 )
                 fetcher = PlaywrightFetcher()
+                fetcher.config = get_config().model_copy(update=settings)
                 with patch.object(fetcher, "_be_polite", AsyncMock()):
                     return await fetcher._extract_from_page(tab, "https://x.test/")
             finally:
@@ -217,6 +220,42 @@ def test_marks_written_by_the_page_are_ignored():
     assert result.success, result.error
     assert result.html.count(OVERLAY_ATTR) == 1  # the notice, not <main>
     assert "bridgeport" in TextProcessor.process_html_to_text(result.html)
+
+
+@skip_if_no_browser()
+def test_page_written_marks_are_ignored_with_dismissal_off():
+    """Off, nothing is marked, but extraction still drops marks: the site's own."""
+    result = _fetch(
+        page().replace("<main>", f"<main {OVERLAY_ATTR}>"), dismiss_consent=False
+    )
+    assert result.success, result.error
+    assert OVERLAY_ATTR not in result.html
+    # Off, the notice is not marked either, so it can still win extraction; what
+    # matters is that the site's mark no longer removes <main>.
+    assert "Bridgeport" in drop_overlays(result.html)
+
+
+@skip_if_no_browser()
+def test_a_page_re_adding_the_mark_after_marking_cannot_hide_content():
+    """The published name is public, so a script can keep putting it on <main>."""
+    script = (
+        "<script>setInterval(() => document.querySelector('main')"
+        f".setAttribute('{OVERLAY_ATTR}', ''), 50);</script>"
+    )
+    html = (
+        page()
+        .replace("</body>", script + "</body>")
+        .replace(
+            'class="left x100 z1007 bottom fix"',
+            'class="left x100 z1007 bottom fix" style="position: fixed; bottom: 0"',
+        )
+    )
+    result = _fetch(html)
+    assert result.success, result.error
+    assert result.html.count(OVERLAY_ATTR) == 1  # the notice, not <main>
+    text = TextProcessor.process_html_to_text(result.html)
+    assert "bridgeport" in text
+    assert "we use technologies" not in text
 
 
 def test_marks_in_an_archived_page_are_ignored():

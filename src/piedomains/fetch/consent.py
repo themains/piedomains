@@ -19,8 +19,8 @@ Two layers, because no one mechanism covers both kinds:
    presses the acknowledge button ("Got it"), and only failing that, accept.
 2. **Mark what is left.** A notice with nothing to press (ctpost.com's bar has only a
    close icon) is not something autoconsent can answer. :data:`MARK_OVERLAYS` marks
-   such notices with :data:`OVERLAY_ATTR`; the screenshot hides marked elements and
-   text extraction drops them (:func:`piedomains.extract.text.drop_overlays`).
+   such notices; the screenshot hides marked elements and text extraction drops them
+   (:func:`piedomains.extract.text.drop_overlays`).
 
 Nothing here touches archive.org captures, which are read as raw HTML with nothing to
 press.
@@ -28,9 +28,12 @@ press.
 **What a page can do to this.** The content script runs in the page's own JavaScript
 world, so the page can see it, and can call the bridge function with messages of its
 own. The worst it achieves is running its own code in its own frame (an ``eval``
-message) or making the fetch wait out :attr:`~piedomains.config.Settings.consent_timeout_ms`;
-both are things a page can already do to itself. The marking script removes marks it
-did not write, so a page cannot pre-mark its own content to hide it.
+message) or making the fetch wait out ``consent_timeout_ms``; both are things a page can
+already do to itself. A page cannot mark its own content to hide it: the browser marks
+with a name drawn per fetch (:func:`new_mark`), and in the captured HTML every copy of
+the published name is renamed before the fetcher's own marks take it
+(:func:`adopt_marks`). A page that watches its DOM for new attributes could still copy
+the drawn name; that takes a script aimed at this fetcher.
 """
 
 from __future__ import annotations
@@ -39,6 +42,7 @@ import asyncio
 import contextlib
 import gzip
 import json
+import secrets
 import time
 from functools import cache
 from pathlib import Path
@@ -57,7 +61,9 @@ __all__ = [
     "NOTICE_RE",
     "OVERLAY_ATTR",
     "ConsentHandler",
+    "adopt_marks",
     "autoconsent_version",
+    "new_mark",
 ]
 
 VENDOR = Path(__file__).parent / "vendor" / "autoconsent"
@@ -65,6 +71,42 @@ VENDOR = Path(__file__).parent / "vendor" / "autoconsent"
 #: Set on elements drawn fixed over the page and worded as a notice. Marked rather than
 #: deleted, so the saved HTML still shows what was there; dropped before extraction.
 OVERLAY_ATTR = "data-piedomains-overlay"
+
+
+def new_mark() -> str:
+    """A fresh attribute name to mark notices with in one page.
+
+    The page sees the published :data:`OVERLAY_ATTR`, so marking with it would let a
+    page script copy the mark onto its own content after marking and before the
+    HTML is read. A name drawn per fetch cannot be guessed; :func:`adopt_marks`
+    turns it into the published name once the HTML is out of the page.
+
+    Returns:
+        str: An attribute name, not containing :data:`OVERLAY_ATTR`.
+    """
+    return f"data-pd-{secrets.token_hex(8)}"
+
+
+def adopt_marks(html: str, mark: str) -> str:
+    """Make the fetcher's own marks, and only those, the published mark.
+
+    Every copy of :data:`OVERLAY_ATTR` in the captured HTML was written by the site,
+    so it is renamed first; then the per-fetch ``mark`` becomes :data:`OVERLAY_ATTR`.
+    Runs on every live page, with ``mark`` empty when marking is off, so a site's own
+    marks never hide its content.
+
+    Args:
+        html: HTML captured from the page.
+        mark: The name :func:`new_mark` gave this fetch, or ``""``.
+
+    Returns:
+        str: The HTML, with only the fetcher's marks under :data:`OVERLAY_ATTR`.
+    """
+    from ..extract.text import neutralize_marks
+
+    html = neutralize_marks(html)
+    return html.replace(mark, OVERLAY_ATTR) if mark else html
+
 
 #: Words a cookie, privacy or consent notice uses. A fixed element is marked only if its
 #: text has one: fixed panels also hold chat buttons, carts and promotions, and on
