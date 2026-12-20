@@ -1,4 +1,6 @@
+<!-- py-canon:title:start -->
 # piedomains: what is this website about?
+<!-- py-canon:title:end -->
 
 Guess what a website is about from its homepage.
 
