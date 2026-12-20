@@ -319,7 +319,7 @@ class TextProcessor:
         hidden login box, placeholder lorem ipsum, a cookie notice. The title still
         says what the site is. On the 1,558 rows of the UT1 evaluation set, scored on the
         same cached live HTML both ways (a row with no page counts as wrong), correct
-        labels went from 878 to 944, and `adult` recall from 135 to 143 of 188 with
+        labels went from 878 to 942, and `adult` recall from 135 to 143 of 188 with
         false positives from 7 to 5. The model was
         trained without them; training builds its text with this function, so a
         retrain includes them.

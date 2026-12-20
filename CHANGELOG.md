@@ -33,9 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<title>` and meta description (`og:description` when that is missing). trafilatura is built for articles: on a
   page of thumbnails it drops the captions as boilerplate and keeps stray prose, such
   as a hidden login box, lorem ipsum or a cookie notice. On 1,558 cached live pages of
-  the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 944
-  (56.4% to 60.6%); `adult` recall from 71.8% to 76.1% and precision from 95.1% to
-  96.6%. 89 labels became right and 23 wrong, most of the 23 a store read as its
+  the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 942
+  (56.4% to 60.5%); `adult` recall from 71.8% to 76.1% and precision from 95.1% to
+  96.6%. 87 labels became right and 23 wrong, most of the 23 a store read as its
   topic (`rugbystore.co.uk` -> `sports`). The model was trained without titles;
   training builds its text with the same function, so a retrain includes them.
   Title words count toward the thin-page floor (`min_tokens`), in the live fetcher as
