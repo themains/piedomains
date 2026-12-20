@@ -30,8 +30,8 @@ ARTICLE = "".join(
 BANNER = """
 <div id="b" class="x1q2" role="dialog" aria-label="Cookie consent"
      style="position:fixed;bottom:0;left:0;right:0;padding:24px;background:#fff;z-index:99">
-  <p>We use cookies and similar technologies to personalise content and ads and to
-  analyse our traffic. You can accept all cookies or reject non-essential cookies.</p>
+  <p>We use cookies and similar technologies to personalize content and ads and to
+  analyze our traffic. You can accept all cookies or reject non-essential cookies.</p>
   <button id="accept" onclick="choose('accepted')">Accept all</button>
   <button id="reject" onclick="choose('rejected')">Reject all</button>
 </div>

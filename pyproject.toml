@@ -71,7 +71,7 @@ dependencies = [
     "trafilatura>=2.0",
     # Used directly to drop marked notices before extraction, with the parser
     # trafilatura itself uses; it already depends on lxml.
-    "lxml>=5.0",
+    "lxml>=5.3",
     "warcio>=1.8.2",
     "idna>=3.10",
     "pydantic-settings>=2.14.1",

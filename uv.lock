@@ -2185,7 +2185,7 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=1.27.0,<3" },
     { name = "idna", specifier = ">=3.10" },
     { name = "litellm", specifier = ">=1.106.0" },
-    { name = "lxml", specifier = ">=5.0" },
+    { name = "lxml", specifier = ">=5.3" },
     { name = "nltk", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=2.1.0" },
     { name = "pillow", specifier = ">=10.4.0" },
