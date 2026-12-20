@@ -26,8 +26,8 @@ for r in run["results"]:
     else:
         print(f"{r['domain']:16s} failed: {r['error_code']}")
 
-# nytimes.com      news       0.992
-# wikipedia.org    library    0.554
+# nytimes.com      news       0.998
+# wikipedia.org    library    0.592
 ```
 
 A domain that could not be fetched comes back with `category` set to `None` and
@@ -78,9 +78,9 @@ row = run["results"][0]
 {
   "domain": "nytimes.com",
   "category": "news",
-  "confidence": 0.992,
-  "categories": [{"category": "news", "probability": 0.992}],
-  "raw_predictions": {"news": 0.992, "politics": 0.002, "...": "all 44"},
+  "confidence": 0.998,
+  "categories": [{"category": "news", "probability": 0.998}],
+  "raw_predictions": {"news": 0.998, "webmail": 0.001, "...": "all 44"},
   "model_used": "text/shallalist_ml",
   "source": "live",
   "snapshot_timestamp": null,
@@ -99,9 +99,9 @@ The label set is not mutually exclusive. `shopping` says what a site does,
 label and ambiguous ones get several:
 
 ```
-nytimes.com      news 0.992
-wikipedia.org    library 0.554, searchengines 0.184
-nasa.gov         automobile 0.305, science 0.136, news 0.124, military 0.113
+nytimes.com      news 0.998
+wikipedia.org    library 0.592, searchengines 0.223
+nasa.gov         automobile 0.168, military 0.122
 ```
 
 Reporting the runners-up raises the chance of covering the right answer. Whether
@@ -114,9 +114,8 @@ candidates, not findings.
 Depends on the domain, and the honest answer is that this is not settled.
 
 The `nasa.gov` row above is the useful example. The top label is `automobile` at
-0.305, which is wrong, and the closest thing to a right answer sits third. Low
-confidence is doing its job there, and a caller reading `confidence` would have
-known not to trust it.
+0.168, which is wrong, and so is the runner-up. Low confidence is doing its job
+there, and a caller reading `confidence` would have known not to trust it.
 
 There are two numbers, and they disagree. On documents held out of its own
 training corpus, the shipped text checkpoint reports 0.818 accuracy and 0.758
@@ -205,16 +204,16 @@ classify_domains --file domains.txt --report run-report.json
 ```
 
 ```
-6/7 classified, 1 failed (run 961cfaf7a9f7)
-  dns_error: 1
+6/7 classified, 1 failed (run c6cd40c446d9)
+  cannot_classify: 1
   no result for: this-domain-does-not-exist-9z8x7.com
-wikipedia.org                          ok      library      0.554
-github.com                             ok      downloads    0.387
-nytimes.com                            ok      news         0.992
-this-domain-does-not-exist-9z8x7.com   failed  None         n/a     dns_error
-etsy.com                               ok      shopping     0.321
-espn.com                               ok      news         0.368
-nasa.gov                               ok      automobile   0.305
+wikipedia.org                          ok      library      0.592
+github.com                             ok      downloads    0.310
+nytimes.com                            ok      news         0.998
+this-domain-does-not-exist-9z8x7.com   failed  None         n/a     cannot_classify
+etsy.com                               ok      shopping     0.179
+espn.com                               ok      gamble       0.328
+nasa.gov                               ok      automobile   0.168
 ```
 
 The counts go to stderr and the rows to stdout, so they redirect separately.
@@ -272,8 +271,20 @@ before making any other request. It throttles per host and bounds concurrency.
 Its user-agent names the package and carries a contact URL.
 
 Robots failures are directional. A 5xx or an unparseable robots body fails
-closed, while an unreachable host fails open, so you get the real `dns_error`
-rather than a claim that the host refused you.
+closed, while an unreachable host fails open, so the failure is reported as the
+host's, not as a refusal. With archive fallback on, a domain that does not resolve
+is then looked up on archive.org, and one with no capture reports `cannot_classify`
+with the DNS error in `error`.
+
+## Cookie and consent pop-ups
+
+A consent pop-up can cover the screenshot and, on a page with little prose, become
+the text the model reads. Before reading a live page the fetcher answers it with
+DuckDuckGo's [autoconsent](https://github.com/duckduckgo/autoconsent), set to
+reject: it knows about 2,000 consent managers and finds others by their wording and
+buttons. A notice it cannot answer, such as a bar with only a close button, is
+hidden from the screenshot and left out of the text. `dismiss_consent=False` turns
+both off; `consent_timeout_ms` caps the wait for a pop-up being answered.
 
 ## Settings
 

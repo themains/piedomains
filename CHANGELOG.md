@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pop-ups on 23 across 20 consent managers, and cleared the consent walls of lemonde.fr
   and bol.de, at no added fetch time. Screenshots are visibly cleaner. A gain in text
   labels is not shown: labels changed on 9-11 of the 86 sites, against 6 between two
-  identical runs. Switch off with `dismiss_consent = false`.
+  identical runs. Switch off with `configure(dismiss_consent=False)` or
+  `PIEDOMAINS_DISMISS_CONSENT=false`.
 - Notices autoconsent cannot answer, such as a bar with only a close icon, are marked
   when drawn fixed over the page and worded as a notice (cookie, privacy, consent, ...),
   unless mostly links or more than half the page. The screenshot hides them and text
@@ -28,10 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   captures, extracts as before.
 
 ### Changed
-- PyPI metadata describes the package by its task.
-- Internal: the Kaggle training scripts share one setup module instead of copying it.
-- The text the model reads now leads with the page's `<title>` and meta description
-  (`og:description` when that is missing). trafilatura is built for articles: on a
+- **Predictions change.** The text the model reads now leads with the page's
+  `<title>` and meta description (`og:description` when that is missing). trafilatura is built for articles: on a
   page of thumbnails it drops the captions as boilerplate and keeps stray prose, such
   as a hidden login box, lorem ipsum or a cookie notice. On 1,558 cached live pages of
   the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 944
@@ -39,12 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   96.6%. 89 labels became right and 23 wrong, most of the 23 a store read as its
   topic (`rugbystore.co.uk` -> `sports`). The model was trained without titles;
   training builds its text with the same function, so a retrain includes them.
+  Title words count toward the thin-page floor (`min_tokens`), so a page with a title
+  but little body text can now be labeled instead of failing `thin_content`: 3 of 150
+  cached pages in the release comparison, 1 of them labeled right.
 - The UT1 evaluation set drops 12 `adult` rows whose sites no longer are adult: a
   Ukrainian state pharmacy agency, a phone-accessory store, a newspaper, two AI tools,
   parked and expired domains and others. All 200 `adult` rows were reviewed by one
   rule, whatever the model predicted; each removal is recorded in
   `tests/eval/ut1_reviewed.csv` with what the site was on 2026-12-19, and the builder
   takes the file as `--reviewed`. Other classes are not yet reviewed.
+- `lxml` is a direct dependency (it already came with trafilatura).
+- PyPI metadata describes the package by its task.
+- Internal: the Kaggle training scripts share one setup module instead of copying it.
 
 ## [0.17.1] - 2026-12-12
 
