@@ -180,9 +180,9 @@ source, and `__version__` comes from `importlib.metadata`. Tags stop at v0.3.2
 for 0.4.0–0.5.0 because those were published by manual `workflow_dispatch`; the
 baseline was re-established at `v0.6.0`.
 
-Publishing stays in `python-publish.yml`, **not** `release.yml`: this project's
-PyPI trusted publisher predates py-canon adoption and is keyed to that filename.
-OIDC claims reference the workflow file, so moving it breaks trusted publishing.
+Publishing runs from `release.yml` on a pushed `v*` tag (the `pypi` environment).
+PyPI's trusted publisher is keyed to that filename, because OIDC claims name the
+workflow file, so renaming it breaks trusted publishing.
 
 ## Conventions
 
