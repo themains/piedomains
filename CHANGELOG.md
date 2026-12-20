@@ -25,6 +25,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   labels. HTML without the marks, including the training corpus and archive.org
   captures, extracts as before.
 
+### Changed
+- The text the model reads now leads with the page's `<title>` and meta description
+  (`og:description` when that is missing). trafilatura is built for articles: on a
+  page of thumbnails it drops the captions as boilerplate and keeps stray prose, such
+  as a hidden login box, lorem ipsum or a cookie notice. On 1,558 cached live pages of
+  the UT1 evaluation set (same HTML both ways), correct labels went from 878 to 944
+  (56.4% to 60.6%); `adult` recall from 71.8% to 76.1% and precision from 95.1% to
+  96.6%. 89 labels became right and 23 wrong, most of the 23 a store read as its
+  topic (`rugbystore.co.uk` -> `sports`). The model was trained without titles;
+  training builds its text with the same function, so a retrain includes them.
+- The UT1 evaluation set drops 12 `adult` rows whose sites no longer are adult: a
+  Ukrainian state pharmacy agency, a phone-accessory store, a newspaper, two AI tools,
+  parked and expired domains and others. All 200 `adult` rows were reviewed by one
+  rule, whatever the model predicted; each removal is recorded in
+  `tests/eval/ut1_reviewed.csv` with what the site was on 2026-12-19, and the builder
+  takes the file as `--reviewed`. Other classes are not yet reviewed.
+
 ## [0.17.1] - 2026-12-12
 
 ### Fixed

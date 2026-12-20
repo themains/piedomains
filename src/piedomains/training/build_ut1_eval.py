@@ -37,6 +37,7 @@ Usage (``screenshot-index.tab`` comes with ``download_corpus.py --set labels``):
     uv run python -m piedomains.training.build_ut1_eval \\
         --ut1 data/ut1/blacklists --tranco data/tranco-GQ5JK.csv --tranco-id GQ5JK \\
         --ut1-date 2026-12-08 --corpus data/screenshot-index.tab \\
+        --reviewed tests/eval/ut1_reviewed.csv \\
         --per-class 200 --out tests/eval/ut1_tranco.csv
 """
 
@@ -115,6 +116,23 @@ def load_disqualified(root: Path) -> set[str]:
     for category in UT1_DISQUALIFYING:
         out |= _read_domains(root / category / "domains")
     return out
+
+
+def load_reviewed(path: Path) -> set[str]:
+    """Domains a human review found the UT1 label stale for.
+
+    The file (``tests/eval/ut1_reviewed.csv``) records what each site was on the
+    date it was checked, and the rule the review followed.
+
+    Args:
+        path: CSV with a ``domain`` column; ``#`` lines are comments.
+
+    Returns:
+        set[str]: The domains to exclude.
+    """
+    with open(path, encoding="utf-8") as fh:
+        rows = csv.DictReader(line for line in fh if not line.startswith("#"))
+        return {d for row in rows if (d := (row.get("domain") or "").strip().lower())}
 
 
 def load_train_domains(path: Path) -> set[str]:
@@ -205,8 +223,12 @@ def build(
     per_class: int,
     disqualified: AbstractSet[str] = frozenset(),
     train: AbstractSet[str] = frozenset(),
+    reviewed: AbstractSet[str] = frozenset(),
 ) -> tuple[list[dict[str, object]], dict[str, int]]:
     """Select the evaluation rows.
+
+    A reviewed domain is dropped before the per-class cap, so a rebuild fills its
+    place with the next domain in hash order rather than leaving the class short.
 
     Args:
         ut1: Output of :func:`load_ut1`.
@@ -214,12 +236,19 @@ def build(
         per_class: Most domains to keep for one class.
         disqualified: Output of :func:`load_disqualified`.
         train: Output of :func:`load_train_domains`.
+        reviewed: Output of :func:`load_reviewed`.
 
     Returns:
         tuple: The rows, and counts of why candidates were dropped.
     """
     train_parents = parents_of(train)
-    dropped = {"ambiguous": 0, "disqualified": 0, "train_split": 0, "train_site": 0}
+    dropped = {
+        "ambiguous": 0,
+        "disqualified": 0,
+        "reviewed": 0,
+        "train_split": 0,
+        "train_site": 0,
+    }
     by_class: dict[str, list[str]] = defaultdict(list)
     for domain in tranco:
         classes = ut1.get(domain)
@@ -230,6 +259,9 @@ def build(
             continue
         if domain in disqualified:
             dropped["disqualified"] += 1
+            continue
+        if domain in reviewed:
+            dropped["reviewed"] += 1
             continue
         if not is_held_out(domain):
             dropped["train_split"] += 1
@@ -277,6 +309,11 @@ def main(argv: list[str] | None = None) -> int:
         required=True,
         help="screenshot-index.tab, to exclude sites the model trained on",
     )
+    parser.add_argument(
+        "--reviewed",
+        type=Path,
+        help="ut1_reviewed.csv: domains whose UT1 label a review found stale",
+    )
     parser.add_argument("--per-class", type=int, default=200)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -287,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
         args.per_class,
         disqualified=load_disqualified(args.ut1),
         train=load_train_domains(args.corpus),
+        reviewed=load_reviewed(args.reviewed) if args.reviewed else frozenset(),
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="") as fh:
@@ -298,6 +336,11 @@ def main(argv: list[str] | None = None) -> int:
             f"# Tranco list {args.tranco_id}; UT1 downloaded {args.ut1_date}.\n"
             "# Held-out split only; read that module's docstring before trusting a score.\n"
         )
+        if args.reviewed:
+            fh.write(
+                f"# Rows listed in {args.reviewed.name} are excluded (UT1 label "
+                "stale); see that file.\n"
+            )
         writer = csv.DictWriter(
             fh, fieldnames=["domain", "expected", "tranco_rank"], lineterminator="\n"
         )
