@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The UT1 evaluation set drops 12 `adult` rows whose sites no longer are adult: a
+  Ukrainian state pharmacy agency, a phone-accessory store, a newspaper, two AI tools,
+  parked and expired domains and others. All 200 `adult` rows were reviewed by one
+  rule, whatever the model predicted; each removal is recorded in
+  `tests/eval/ut1_reviewed.csv` with what the site was on 2026-12-19, and the builder
+  takes the file as `--reviewed`. Other classes are not yet reviewed.
+
 ## [0.17.1] - 2026-12-12
 
 ### Fixed
