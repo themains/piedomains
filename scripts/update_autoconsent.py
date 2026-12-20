@@ -46,8 +46,10 @@ def install(tarball: bytes, dest: Path, source: bytes) -> None:
 
     Every file is read and checked, then written beside the old copy; only when
     all are written are they renamed into place. A missing file or a failed write
-    leaves the old copy untouched. The renames themselves are not one atomic step,
-    but each is, and none can run short of disk.
+    leaves the old copy untouched. The renames are each atomic but not atomic as a
+    set, so a failure between them can still mix versions; ``git diff`` on the
+    vendor directory shows it before anything is committed. Run one refresh at a
+    time: the staging names are fixed.
 
     Args:
         tarball: The verified npm tarball.
