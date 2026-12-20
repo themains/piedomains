@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
 ### Added
 - Cookie and consent pop-ups are answered before a live page is read. The fetcher runs
   DuckDuckGo's autoconsent (vendored at 19.4.0; refresh with
@@ -26,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   captures, extracts as before.
 
 ### Changed
+- PyPI metadata describes the package by its task.
+- Internal: the Kaggle training scripts share one setup module instead of copying it.
 - The text the model reads now leads with the page's `<title>` and meta description
   (`og:description` when that is missing). trafilatura is built for articles: on a
   page of thumbnails it drops the captions as boilerplate and keeps stray prose, such
