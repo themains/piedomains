@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-19
+
+### Changed
+
+- PyPI metadata describes the package by its task.
+- Internal: the Kaggle training scripts share one setup module instead of
+  copying it. Classification code and predictions are unchanged from 0.17.1.
+
 ## [0.17.1] - 2026-12-12
 
 ### Fixed
