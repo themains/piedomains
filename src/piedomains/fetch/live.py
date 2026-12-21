@@ -44,6 +44,19 @@ def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
     )
 
 
+def _drop_page(result: FetchResult) -> None:
+    """Forget everything read from a page that must not be used, screenshot file too.
+
+    Args:
+        result: The result to empty.
+    """
+    if result.screenshot_path:
+        with contextlib.suppress(OSError):
+            Path(result.screenshot_path).unlink(missing_ok=True)
+    result.html = result.text = result.title = result.meta_description = ""
+    result.screenshot_path = ""
+
+
 def _log_consent(consent: ConsentHandler | None) -> None:
     """Log what autoconsent did, without letting a logging failure undo the fetch.
 
@@ -329,14 +342,14 @@ class PlaywrightFetcher(BaseFetcher):
         # is not read, and its host is not sent a robots.txt request as well.
         refused = await self._address_check(landed)
         if refused is not None:
-            result.html = ""
+            _drop_page(result)
             result.error = f"redirected to {landed}, a refused address"
             result.error_code = refused
             logger.warning(f"{url}: {result.error}")
             return True
         if await self._robots_allow(landed):
             return False
-        result.html = ""
+        _drop_page(result)
         result.error = f"redirected to {landed}, which robots.txt disallows"
         result.error_code = ErrorCode.ROBOTS_BLOCKED.value
         logger.info(f"{url}: {result.error}")
@@ -437,9 +450,6 @@ class PlaywrightFetcher(BaseFetcher):
             result.html = adopt_marks(
                 await self._content_after_navigation(page, timeout), mark
             )
-            # Asked again: a script can redirect after the first check.
-            if await self._landed_disallowed(page, url, result):
-                return result
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
             # HTML is parsed or cached.
@@ -522,6 +532,10 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
             result.text = await self._rendered_text(page, url, result.html, mark)
+            # Asked again after the last read of the page: a script can navigate
+            # at any point since the first check.
+            if await self._landed_disallowed(page, url, result):
+                return result
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is

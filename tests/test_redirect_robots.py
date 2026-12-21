@@ -104,3 +104,62 @@ def test_a_redirect_to_a_refused_address_is_dropped_without_asking_its_robots():
     assert result.error_code == "private_address"
     assert result.html == "" and result.text == ""
     assert asked == []
+
+
+@skip_if_no_browser()
+def test_a_navigation_during_extraction_drops_everything_read(tmp_path):
+    """A page that moves to a disallowed URL after its HTML is read leaves nothing."""
+    from playwright.async_api import async_playwright
+
+    async def serve(reader, writer):
+        while (await reader.readline()) not in (b"\r\n", b"\n", b""):
+            pass
+        body = PAGE.encode()
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        await writer.drain()
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(serve, "127.0.0.1", 0)
+        base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        shot = tmp_path / "shot.png"
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            try:
+                page = await browser.new_page()
+                fetcher = PlaywrightFetcher()
+                real_shot = fetcher._capture_screenshot
+
+                async def shoot_then_move(page, path, mark):
+                    written = await real_shot(page, path, mark)
+                    await page.goto(f"{base}/private")
+                    return written
+
+                robots = AsyncMock(side_effect=lambda url: "/private" not in url)
+                with (
+                    patch.object(fetcher, "_be_polite", AsyncMock()),
+                    patch.object(fetcher, "_robots_allow", robots),
+                    patch.object(
+                        fetcher, "_address_check", AsyncMock(return_value=None)
+                    ),
+                    patch.object(fetcher, "_capture_screenshot", shoot_then_move),
+                ):
+                    result = await fetcher._extract_from_page(
+                        page, f"{base}/", str(shot)
+                    )
+                return result, shot
+            finally:
+                await browser.close()
+                server.close()
+
+    result, shot = asyncio.run(go())
+    assert not result.success
+    assert result.error_code == ErrorCode.ROBOTS_BLOCKED.value
+    assert (result.html, result.text, result.title, result.meta_description) == (
+        "",
+    ) * 4
+    assert result.screenshot_path == "" and not shot.exists()

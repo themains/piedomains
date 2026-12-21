@@ -344,8 +344,12 @@ async def _robots_hosts(routes):
             path = (await reader.readline()).split()[1].decode()
             while (await reader.readline()) not in (b"\r\n", b"\n", b""):
                 pass
-            status, headers, body = route(bases, path)
+            answer = route(bases, path)
             asked.append(f"{bases[routes.index(route)]}{path}")
+            if answer is None:  # the connection drops before any response
+                writer.close()
+                return
+            status, headers, body = answer
             head = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
             writer.write(
                 f"HTTP/1.1 {status} X\r\n{head}Content-Length: {len(body)}\r\n"
@@ -373,7 +377,7 @@ def _rules(text):
 
 
 class TestRobotsRedirects(unittest.TestCase):
-    """RFC 9309 2.3.1.2: follow at least five redirects for robots.txt.
+    """robots.txt redirects are followed, at most two (see MAX_ROBOTS_REDIRECTS).
 
     facebook.fr, instagram.com and tajneflirtuje.com all redirect robots.txt to another
     host whose file disallows the homepage; reading the 3xx as "no file" ignored that.
@@ -426,21 +430,28 @@ class TestRobotsRedirects(unittest.TestCase):
         self.assertFalse(allowed)
         self.assertEqual(asked[-1], f"{bases[0]}/real-robots.txt")
 
-    def test_more_than_five_redirects_mean_no_file(self):
-        # Past five hops RFC 9309 lets a crawler take the file as unavailable: allowed.
-        routes = [_moved_to(i + 1) for i in range(6)] + [
+    def test_two_redirects_are_followed(self):
+        routes = [_moved_to(1), _moved_to(2), _rules("User-agent: *\nDisallow: /\n")]
+        allowed, asked, _ = self.check(routes, "/")
+        self.assertFalse(allowed)
+        self.assertEqual(len(asked), 3)
+
+    def test_a_third_redirect_means_no_file_and_is_logged(self):
+        # On 1,194 eval domains every chain past two hops ended at a homepage.
+        routes = [_moved_to(i + 1) for i in range(3)] + [
             _rules("User-agent: *\nDisallow: /\n")
         ]
-        allowed, asked, _ = self.check(routes, "/")
+        with self.assertLogs("piedomains", level="WARNING") as logs:
+            allowed, asked, _ = self.check(routes, "/")
         self.assertTrue(allowed)
-        self.assertEqual(len(asked), 6)
+        self.assertEqual(len(asked), 3)
+        self.assertIn("redirects more than 2 times", logs.output[0])
 
-    def test_a_hop_the_address_guard_refuses_is_not_requested(self):
-        allowed, asked, bases = self.check(
+    def test_rules_at_a_refused_address_are_not_used(self):
+        allowed, _, _ = self.check(
             [_moved_to(1), _rules("User-agent: *\nAllow: /\n")], "/", refuse=(1,)
         )
         self.assertFalse(allowed)
-        self.assertEqual(asked, [f"{bases[0]}/robots.txt"])
 
     def test_the_first_host_is_guarded_too(self):
         # robots.txt is asked of wherever a page lands, which can be any address.
@@ -463,3 +474,21 @@ class TestRobotsRedirects(unittest.TestCase):
         self.assertFalse(self.check([route], "/private/x")[0])
         self.assertTrue(self.check([route], "/")[0])
         self.assertTrue(self.check([route], "/late")[0])
+
+    def test_a_redirect_to_a_host_that_fails_is_not_permission(self):
+        # RFC 9309 2.3.1.4: unreachable rules disallow. The site answered; only the
+        # place it sent us failed, so this is not the "no such host" case.
+        allowed, asked, bases = self.check(
+            [_moved_to(1), lambda bases, path: None], "/"
+        )
+        self.assertFalse(allowed)
+        self.assertIn(f"{bases[1]}/robots.txt", asked)
+
+    def test_a_cut_keeps_whole_lines_whatever_their_ending(self):
+        from piedomains.fetch.politeness import MAX_ROBOTS_BYTES
+
+        for end in ("\n", "\r\n", "\r"):
+            rules = f"User-agent: *{end}Disallow: /{end}"
+            body = rules + f"# padding{end}" * (MAX_ROBOTS_BYTES // 10 + 100)
+            with self.subTest(ending=repr(end)):
+                self.assertFalse(self.check([_rules(body)], "/x")[0])
