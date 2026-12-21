@@ -302,6 +302,35 @@ class PlaywrightFetcher(BaseFetcher):
             )
             return 0
 
+    async def _landed_disallowed(
+        self, page: Page, url: str, result: FetchResult
+    ) -> bool:
+        """Whether the page ended up somewhere robots.txt forbids; if so, say so.
+
+        Chromium follows a redirect by itself, so the rules asked before navigating
+        were the first host's only: wunderland.com redirects to new.wunderland.com,
+        whose robots.txt is ``Disallow: /``. The request to it has been made by now
+        and cannot be taken back; what can be done is not to read and keep the page.
+
+        Args:
+            page: The page after navigation.
+            url: The URL navigated to, already allowed.
+            result: Marked ``robots_blocked`` when the landing page is disallowed.
+
+        Returns:
+            bool: True when the page must not be used.
+        """
+        landed = page.url
+        if not landed.startswith(("http://", "https://")) or landed == url:
+            return False
+        if await self._robots_allow(landed):
+            return False
+        result.html = ""
+        result.error = f"redirected to {landed}, which robots.txt disallows"
+        result.error_code = ErrorCode.ROBOTS_BLOCKED.value
+        logger.info(f"{url}: {result.error}")
+        return True
+
     async def _extract_from_page(
         self,
         page: Page,
@@ -338,6 +367,8 @@ class PlaywrightFetcher(BaseFetcher):
                 response = await page.goto(
                     url, wait_until="domcontentloaded", timeout=timeout
                 )
+            if await self._landed_disallowed(page, url, result):
+                return result
             # An error status is judged below whatever its content type: a JSON 503 is
             # the server failing, which the archive can answer, not a file.
             refused = (
@@ -395,6 +426,9 @@ class PlaywrightFetcher(BaseFetcher):
             result.html = adopt_marks(
                 await self._content_after_navigation(page, timeout), mark
             )
+            # Asked again: a script can redirect after the first check.
+            if await self._landed_disallowed(page, url, result):
+                return result
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
             # HTML is parsed or cached.

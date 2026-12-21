@@ -32,9 +32,10 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from ..logs import get_logger
 
@@ -47,6 +48,9 @@ MAX_ROBOTS_BYTES = 512_000
 
 #: How long a parsed robots.txt stays good.
 ROBOTS_TTL_SECONDS = 86_400
+
+#: RFC 9309 2.3.1.2: follow at least five consecutive redirects for robots.txt.
+MAX_ROBOTS_REDIRECTS = 5
 
 
 def user_agent_token(user_agent: str) -> str:
@@ -94,10 +98,16 @@ class RobotsCache:
     timeout: float = 10.0
     ttl: float = ROBOTS_TTL_SECONDS
     proxy: str = ""
+    check: Callable[[str], Awaitable[str | None]] | None = None
     _cache: dict[str, _Entry] = field(default_factory=dict)
 
     async def _download(self, origin: str) -> tuple[str | None, bool]:
-        """Fetch one robots.txt.
+        """Fetch one robots.txt, following up to five redirects.
+
+        RFC 9309 says to follow at least five. Common hosts redirect robots.txt from
+        the apex to ``www`` or to a regional host (facebook.fr to fr-fr.facebook.com),
+        so reading the redirect itself as "no file" ignored their rules. Each hop goes
+        through ``check`` first, the same address guard as the page.
 
         Args:
             origin: Scheme and host, e.g. ``https://example.com``.
@@ -108,28 +118,61 @@ class RobotsCache:
         """
         import aiohttp
 
+        url = f"{origin}/robots.txt"
+        try:
+            session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+                headers={"User-Agent": self.user_agent},
+            )
+        except Exception as exc:  # nothing was sent: unreachable, as below
+            logger.debug("robots.txt unreachable for %s: %s", origin, exc)
+            return "", True
+        async with session:
+            for hop in range(MAX_ROBOTS_REDIRECTS + 1):
+                if hop and self.check is not None and await self.check(url) is not None:
+                    # A redirect to an address we refuse: the host answered, and where
+                    # its rules are is somewhere we will not go.
+                    logger.debug("robots.txt redirect refused for %s: %s", origin, url)
+                    return None, False
+                body, reachable, location = await self._get(session, url, origin)
+                if location is None:
+                    return body, reachable
+                url = urljoin(url, location)
+                if urlsplit(url).scheme not in ("http", "https"):
+                    return "", True
+        # Past five hops RFC 9309 lets the file be taken as unavailable, which allows.
+        logger.debug("robots.txt redirected too often for %s", origin)
+        return "", True
+
+    async def _get(
+        self, session: Any, url: str, origin: str
+    ) -> tuple[str | None, bool, str | None]:
+        """One robots.txt request, without following a redirect.
+
+        Args:
+            session: The aiohttp session.
+            url: This hop's URL.
+            origin: The origin whose rules these are, for logging.
+
+        Returns:
+            tuple[str | None, bool, str | None]: ``_download``'s body and reachability,
+            and the redirect's target when the answer was a redirect.
+        """
         answered = False
         try:
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
-            headers = {"User-Agent": self.user_agent}
-            async with (
-                aiohttp.ClientSession(timeout=timeout, headers=headers) as session,
-                # allow_redirects=False: aiohttp follows by default, and a redirected
-                # robots.txt is not worth a second place for a hostile host to send us.
-                # RFC 9309 permits following up to five hops; treating a 3xx as "no
-                # robots file" is the safer reading and costs almost nothing in practice.
-                session.get(
-                    f"{origin}/robots.txt",
-                    allow_redirects=False,
-                    proxy=self.proxy or None,
-                ) as response,
-            ):
+            async with session.get(
+                url, allow_redirects=False, proxy=self.proxy or None
+            ) as response:
                 answered = True
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.headers.get("Location", "")
+                    return ("", True, location) if location else ("", True, None)
                 if response.status >= 500:
-                    return None, False
-                if response.status >= 400:
-                    # No robots.txt means everything is allowed.
-                    return "", True
+                    return None, False, None
+                if response.status >= 300:
+                    # No robots.txt means everything is allowed; an odd 3xx with no
+                    # place to go is read the same way.
+                    return "", True, None
                 # One read(n) returns whatever has arrived, which can be the first
                 # packet of the file; rules parsed from part of it can allow what
                 # the rest disallows. Read to the end, stopping past the limit.
@@ -137,21 +180,21 @@ class RobotsCache:
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     body += chunk
                     if len(body) > MAX_ROBOTS_BYTES:
-                        return None, False
-                return body.decode("utf-8", errors="replace"), True
+                        return None, False, None
+                return body.decode("utf-8", errors="replace"), True, None
         except Exception as exc:
             # The host has rules and the transfer broke off: what is missing may forbid
             # the page.
             if answered:
                 logger.debug("robots.txt cut short for %s: %s", origin, exc)
-                return None, False
+                return None, False, None
             # Fail *open* when the host itself is unreachable, and let the real fetch
             # report the accurate reason. Failing closed here would label an
             # unresolvable domain `robots_blocked`, which says the host refused us when
             # in fact there is no host. Genuine refusals -- a 5xx, an oversized or
             # unparseable body -- still fail closed above.
-            logger.debug("robots.txt unreachable for %s: %s", origin, exc)
-            return "", True
+            logger.debug("robots.txt unreachable for %s: %s", url, exc)
+            return "", True, None
 
     async def rules_for(self, url: str) -> tuple[Any, bool]:
         """Return parsed rules for a URL's origin.

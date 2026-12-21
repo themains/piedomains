@@ -326,3 +326,118 @@ class TestRobotsGoesThroughTheProxy(unittest.TestCase):
         )
         self.assertFalse(run(cache.allowed("http://site.example/private/x")))
         self.assertEqual(_Proxy.asked, ["http://site.example/robots.txt"])
+
+
+async def _robots_hosts(routes):
+    """Serve each of ``routes`` on a loopback port of its own.
+
+    A route is called with every server's base URL and the requested path, and returns
+    ``(status, headers, body)``, so one host can redirect robots.txt to the next.
+
+    Returns:
+        The servers, their base URLs, and every URL requested, in order.
+    """
+    asked, servers, bases = [], [], []
+
+    def handler(route):
+        async def serve(reader, writer):
+            path = (await reader.readline()).split()[1].decode()
+            while (await reader.readline()) not in (b"\r\n", b"\n", b""):
+                pass
+            status, headers, body = route(bases, path)
+            asked.append(f"{bases[routes.index(route)]}{path}")
+            head = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+            writer.write(
+                f"HTTP/1.1 {status} X\r\n{head}Content-Length: {len(body)}\r\n"
+                f"Connection: close\r\n\r\n".encode()
+                + body
+            )
+            await writer.drain()
+            writer.close()
+
+        return serve
+
+    for route in routes:
+        server = await asyncio.start_server(handler(route), "127.0.0.1", 0)
+        servers.append(server)
+        bases.append(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+    return servers, bases, asked
+
+
+def _moved_to(host):
+    return lambda bases, path: (301, {"Location": f"{bases[host]}/robots.txt"}, b"")
+
+
+def _rules(text):
+    return lambda bases, path: (200, {}, text.encode())
+
+
+class TestRobotsRedirects(unittest.TestCase):
+    """RFC 9309 2.3.1.2: follow at least five redirects for robots.txt.
+
+    facebook.fr, instagram.com and tajneflirtuje.com all redirect robots.txt to another
+    host whose file disallows the homepage; reading the 3xx as "no file" ignored that.
+    """
+
+    def check(self, routes, path, refuse=()):
+        """Ask whether ``path`` on the first host is allowed.
+
+        Args:
+            routes: One route per host.
+            path: The page path on the first host.
+            refuse: Indexes of hosts the address guard refuses.
+
+        Returns:
+            The verdict, the URLs requested, and the hosts' base URLs.
+        """
+
+        async def go():
+            servers, bases, asked = await _robots_hosts(routes)
+
+            async def guard(url):
+                refused = any(url.startswith(bases[i]) for i in refuse)
+                return "private_address" if refused else None
+
+            try:
+                cache = RobotsCache(
+                    user_agent="piedomains-test", timeout=2, check=guard
+                )
+                return await cache.allowed(f"{bases[0]}{path}"), asked, bases
+            finally:
+                for server in servers:
+                    server.close()
+
+        return run(go())
+
+    def test_rules_behind_a_redirect_are_obeyed(self):
+        allowed, asked, bases = self.check(
+            [_moved_to(1), _rules("User-agent: *\nDisallow: /\n")], "/"
+        )
+        self.assertFalse(allowed)
+        self.assertEqual(asked, [f"{bases[0]}/robots.txt", f"{bases[1]}/robots.txt"])
+
+    def test_a_relative_redirect_is_followed(self):
+        def route(bases, path):
+            if path == "/robots.txt":
+                return 302, {"Location": "/real-robots.txt"}, b""
+            return 200, {}, b"User-agent: *\nDisallow: /private\n"
+
+        allowed, asked, bases = self.check([route], "/private/x")
+        self.assertFalse(allowed)
+        self.assertEqual(asked[-1], f"{bases[0]}/real-robots.txt")
+
+    def test_more_than_five_redirects_mean_no_file(self):
+        # Past five hops RFC 9309 lets a crawler take the file as unavailable: allowed.
+        routes = [_moved_to(i + 1) for i in range(6)] + [
+            _rules("User-agent: *\nDisallow: /\n")
+        ]
+        allowed, asked, _ = self.check(routes, "/")
+        self.assertTrue(allowed)
+        self.assertEqual(len(asked), 6)
+
+    def test_a_hop_the_address_guard_refuses_is_not_requested(self):
+        allowed, asked, bases = self.check(
+            [_moved_to(1), _rules("User-agent: *\nAllow: /\n")], "/", refuse=(1,)
+        )
+        self.assertFalse(allowed)
+        self.assertEqual(asked, [f"{bases[0]}/robots.txt"])
