@@ -20,7 +20,7 @@ PAGE = (
 )
 
 
-def _land(allowed):
+def _land(allowed, refused=None):
     """Load a page on one loopback port that 302s to another; ``allowed`` decides robots.
 
     Real servers, because Playwright does not follow a redirect from ``route.fulfill``.
@@ -62,9 +62,11 @@ def _land(allowed):
                 page = await browser.new_page()
                 fetcher = PlaywrightFetcher()
                 robots = AsyncMock(side_effect=lambda url: allowed(url, landing))
+                guard = AsyncMock(side_effect=lambda url, **_: refused)
                 with (
                     patch.object(fetcher, "_be_polite", AsyncMock()),
                     patch.object(fetcher, "_robots_allow", robots),
+                    patch.object(fetcher, "_address_check", guard),
                 ):
                     result = await fetcher._extract_from_page(page, first)
                 return result, [c.args[0] for c in robots.await_args_list], landing
@@ -93,3 +95,12 @@ def test_a_redirect_to_an_allowed_page_is_used():
     # Asked after navigating and again before the HTML is kept (a script can redirect
     # in between); the second is a cache hit.
     assert asked == [landing, landing]
+
+
+@skip_if_no_browser()
+def test_a_redirect_to_a_refused_address_is_dropped_without_asking_its_robots():
+    result, asked, _ = _land(lambda url, landing: True, refused="private_address")
+    assert not result.success
+    assert result.error_code == "private_address"
+    assert result.html == "" and result.text == ""
+    assert asked == []

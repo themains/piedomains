@@ -441,3 +441,25 @@ class TestRobotsRedirects(unittest.TestCase):
         )
         self.assertFalse(allowed)
         self.assertEqual(asked, [f"{bases[0]}/robots.txt"])
+
+    def test_the_first_host_is_guarded_too(self):
+        # robots.txt is asked of wherever a page lands, which can be any address.
+        allowed, asked, _ = self.check(
+            [_rules("User-agent: *\nAllow: /\n")], "/", refuse=(0,)
+        )
+        self.assertFalse(allowed)
+        self.assertEqual(asked, [])
+
+    def test_a_robots_file_past_the_size_limit_is_read_to_the_limit(self):
+        # RFC 9309 2.5: parse at least the first 500 KiB and ignore the rest, as Google
+        # does. Refusing the whole file blocked bbcshop.com, whose robots.txt redirects
+        # to a 949 KB homepage and has no rules at all.
+        from piedomains.fetch.politeness import MAX_ROBOTS_BYTES
+
+        rules = "User-agent: *\nDisallow: /private\n"
+        filler = "# padding\n" * (MAX_ROBOTS_BYTES // 10 + 100)
+        late = "User-agent: *\nDisallow: /late\n"
+        route = _rules(rules + filler + late)
+        self.assertFalse(self.check([route], "/private/x")[0])
+        self.assertTrue(self.check([route], "/")[0])
+        self.assertTrue(self.check([route], "/late")[0])

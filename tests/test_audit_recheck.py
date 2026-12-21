@@ -132,6 +132,8 @@ def test_one_page_that_cannot_open_or_close_costs_no_other(tmp_path, broken):
 
     def new_page():
         page = AsyncMock()
+        # A string, as Playwright's is; these pages are not about redirects.
+        page.url = "about:blank"
         page.goto.return_value = SimpleNamespace(
             headers={"content-type": "text/html"}, status=200
         )
@@ -281,6 +283,7 @@ def test_an_error_status_is_judged_before_the_content_type(tmp_path, status, cod
         check_addresses=False, obey_robots=False, crawl_delay=0, network_quiet_ms=0
     )
     page = AsyncMock()
+    page.url = "about:blank"
     page.goto.return_value = SimpleNamespace(
         headers={"content-type": "application/json"}, status=status
     )

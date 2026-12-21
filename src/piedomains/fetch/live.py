@@ -305,7 +305,9 @@ class PlaywrightFetcher(BaseFetcher):
     async def _landed_disallowed(
         self, page: Page, url: str, result: FetchResult
     ) -> bool:
-        """Whether the page ended up somewhere robots.txt forbids; if so, say so.
+        """Whether the page ended up somewhere it must not be read; if so, say so.
+
+        That is an address the guard refuses, or a page robots.txt disallows.
 
         Chromium follows a redirect by itself, so the rules asked before navigating
         were the first host's only: wunderland.com redirects to new.wunderland.com,
@@ -323,6 +325,15 @@ class PlaywrightFetcher(BaseFetcher):
         landed = page.url
         if not landed.startswith(("http://", "https://")) or landed == url:
             return False
+        # The redirect itself cannot be stopped (see netsafety), but what it led to
+        # is not read, and its host is not sent a robots.txt request as well.
+        refused = await self._address_check(landed)
+        if refused is not None:
+            result.html = ""
+            result.error = f"redirected to {landed}, a refused address"
+            result.error_code = refused
+            logger.warning(f"{url}: {result.error}")
+            return True
         if await self._robots_allow(landed):
             return False
         result.html = ""

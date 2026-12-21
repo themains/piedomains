@@ -43,7 +43,8 @@ logger = get_logger(__name__)
 
 __all__ = ["HostThrottle", "RobotsCache", "user_agent_token"]
 
-#: Cap the robots body. RFC 9309 says 500 KiB; more than that is not a robots file.
+#: How much of a robots.txt is read. RFC 9309 2.5: parse at least the first 500 KiB;
+#: what follows is ignored, as Google ignores it.
 MAX_ROBOTS_BYTES = 512_000
 
 #: How long a parsed robots.txt stays good.
@@ -80,7 +81,8 @@ class _Entry:
 class RobotsCache:
     """Fetch, parse and cache robots.txt per origin.
 
-    Fail-closed where we cannot know: a 5xx, a timeout or an unparseable body disallows.
+    Fail-closed where we cannot know: a 5xx, a broken transfer or an unparseable body
+    disallows. A file past 500 KiB is read to that limit, per RFC 9309.
     A 4xx allows, which is what RFC 9309 specifies and is overwhelmingly the common case
     (most hosts simply have no robots.txt).
 
@@ -128,10 +130,11 @@ class RobotsCache:
             logger.debug("robots.txt unreachable for %s: %s", origin, exc)
             return "", True
         async with session:
-            for hop in range(MAX_ROBOTS_REDIRECTS + 1):
-                if hop and self.check is not None and await self.check(url) is not None:
-                    # A redirect to an address we refuse: the host answered, and where
-                    # its rules are is somewhere we will not go.
+            for _ in range(MAX_ROBOTS_REDIRECTS + 1):
+                if self.check is not None and await self.check(url) is not None:
+                    # Every hop, the first included: robots.txt is also asked of where a
+                    # page landed, which can be any address. Where the rules are is
+                    # somewhere we will not go, so nothing is allowed.
                     logger.debug("robots.txt redirect refused for %s: %s", origin, url)
                     return None, False
                 body, reachable, location = await self._get(session, url, origin)
@@ -180,7 +183,12 @@ class RobotsCache:
                 async for chunk in response.content.iter_chunked(64 * 1024):
                     body += chunk
                     if len(body) > MAX_ROBOTS_BYTES:
-                        return None, False, None
+                        # Read to the limit, not refused: a redirect to a large
+                        # homepage (bbcshop.com, 949 KB) is a site with no rules.
+                        # The line the limit cuts through is dropped, since half a
+                        # rule is a different rule.
+                        body = body[:MAX_ROBOTS_BYTES].rpartition(b"\n")[0]
+                        break
                 return body.decode("utf-8", errors="replace"), True, None
         except Exception as exc:
             # The host has rules and the transfer broke off: what is missing may forbid
