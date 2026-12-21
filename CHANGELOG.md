@@ -11,26 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **robots.txt is obeyed when it or the page redirects** (#192). A redirected
-  robots.txt was read as "no file", which allows everything; it is now followed for up
-  to two hops. On 1,194 evaluation domains every robots file was reached within two;
-  all 6 longer chains ended at a homepage or ad network, so a longer chain is logged
-  and read as no file. The first and last URL go through the address guard. A page Chromium follows to
-  another URL is checked against that URL's robots.txt before its HTML is kept.
-  facebook.fr, instagram.com and tajneflirtuje.com redirect robots.txt to a host that
-  disallows `/`; wunderland.com redirects to new.wunderland.com, which does too. All
-  four were fetched and classified in 0.18.0 and are now `robots_blocked`, each checked
-  against its robots.txt with protego by hand. On 150 UT1 evaluation domains no site is
-  unblocked. `configure(obey_robots=False)` still
-  switches robots.txt off.
-- A robots.txt over 500 KiB is read to that limit, as RFC 9309 says, instead of blocking
-  the site. bbcshop.com's robots.txt redirects to its 949 KB homepage.
-- A page that lands on an address the guard refuses is dropped with that code, and its
-  host is not asked for robots.txt. A dropped page leaves nothing: its HTML, text,
-  title and description are cleared and its screenshot file is deleted. The landing
-  check runs after the last read of the page, so a script that navigates late is caught.
-- A robots.txt that redirects to a host that then fails disallows, as RFC 9309 says
-  of unreachable rules. An unreachable site still fails open, so a domain that does not
-  resolve reports `dns_error`.
+  robots.txt was read as "no file", which allows everything. It is now followed for up
+  to two hops, each checked by the address guard before it is requested. On 1,194
+  evaluation domains every robots file was reached within two; all 6 longer chains
+  ended at a homepage or ad network, so a longer chain is logged and read as no file.
+- A page the browser is redirected to is checked against the robots.txt and the address
+  guard of where it landed: after navigation, where its HTML is read, and after the
+  last read. A refused page is dropped, its screenshot included.
+- facebook.fr, instagram.com, tajneflirtuje.com and wunderland.com, whose robots.txt
+  disallows `/` behind such redirects, were classified in 0.18.0 and are now
+  `robots_blocked`. `configure(obey_robots=False)` still switches robots.txt off.
+- A robots.txt over 500 KiB is read to that limit, as RFC 9309 says, instead of
+  blocking the site.
+- A robots.txt that redirects to a host that then fails disallows. An unreachable site
+  still fails open, so a domain that does not resolve reports `dns_error`.
 
 ## [0.18.0] - 2026-12-19
 

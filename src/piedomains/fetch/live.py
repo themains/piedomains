@@ -51,8 +51,10 @@ def _drop_page(result: FetchResult) -> None:
         result: The result to empty.
     """
     if result.screenshot_path:
-        with contextlib.suppress(OSError):
+        try:
             Path(result.screenshot_path).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(f"{result.url}: could not delete its screenshot ({e})")
     result.html = result.text = result.title = result.meta_description = ""
     result.screenshot_path = ""
 
@@ -450,6 +452,10 @@ class PlaywrightFetcher(BaseFetcher):
             result.html = adopt_marks(
                 await self._content_after_navigation(page, timeout), mark
             )
+            # Asked where the HTML was read, and again after the last read: a script
+            # can navigate, and back, at any point.
+            if await self._landed_disallowed(page, url, result):
+                return result
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
             # HTML is parsed or cached.
@@ -532,8 +538,6 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
             result.text = await self._rendered_text(page, url, result.html, mark)
-            # Asked again after the last read of the page: a script can navigate
-            # at any point since the first check.
             if await self._landed_disallowed(page, url, result):
                 return result
 

@@ -35,7 +35,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from ..logs import get_logger
 
@@ -96,8 +96,8 @@ class RobotsCache:
             goes through the same checks as the page. aiohttp takes an ``http://`` or
             ``https://`` proxy; with any other kind the request fails before
             connecting, and the fetch goes ahead as if there were no robots.txt.
-        check: The address guard, asked of the first and last URL of each robots.txt
-            request. ``BaseFetcher`` passes its own; without one, nothing is checked.
+        check: The address guard, asked of every URL before robots.txt is requested
+            from it. ``BaseFetcher`` passes its own; without one, nothing is checked.
     """
 
     user_agent: str
@@ -120,16 +120,21 @@ class RobotsCache:
         import aiohttp
 
         url = f"{origin}/robots.txt"
-        # The first and last URL go through the same address guard as the page. The
-        # client follows any hop between them unchecked, as Chromium does for the page.
         if self.check is not None and await self.check(url) is not None:
             return None, False
         answered = False
         redirected = False
 
-        async def on_redirect(*_: Any) -> None:
+        # aiohttp calls this before it requests the next hop, so raising here means a
+        # refused address is never contacted.
+        async def on_redirect(_session: Any, _context: Any, params: Any) -> None:
             nonlocal redirected
             redirected = True
+            target = urljoin(
+                str(params.response.url), params.response.headers.get("Location", "")
+            )
+            if self.check is not None and await self.check(target) is not None:
+                raise ValueError(f"redirected to a refused address: {target}")
 
         trace = aiohttp.TraceConfig()
         trace.on_request_redirect.append(on_redirect)
@@ -148,12 +153,6 @@ class RobotsCache:
                 ) as response,
             ):
                 answered = True
-                final = str(response.url)
-                if self.check is not None and await self.check(final) is not None:
-                    logger.debug(
-                        "robots.txt redirected to a refused address: %s", final
-                    )
-                    return None, False
                 if response.status >= 500:
                     return None, False
                 if response.status >= 400:

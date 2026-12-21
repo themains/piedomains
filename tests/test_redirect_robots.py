@@ -92,9 +92,7 @@ def test_a_redirect_to_an_allowed_page_is_used():
     result, asked, landing = _land(lambda url, landing: True)
     assert result.success, result.error
     assert "ferry" in result.text.lower()
-    # Asked after navigating and again before the HTML is kept (a script can redirect
-    # in between); the second is a cache hit.
-    assert asked == [landing, landing]
+    assert set(asked) == {landing}
 
 
 @skip_if_no_browser()
@@ -106,9 +104,16 @@ def test_a_redirect_to_a_refused_address_is_dropped_without_asking_its_robots():
     assert asked == []
 
 
-@skip_if_no_browser()
-def test_a_navigation_during_extraction_drops_everything_read(tmp_path):
-    """A page that moves to a disallowed URL after its HTML is read leaves nothing."""
+def _extract_while_moving(shot, moves):
+    """Extract an allowed page that navigates during the extraction.
+
+    Args:
+        shot: Where the screenshot goes.
+        moves: Fetcher method name -> path the page goes to just before it runs.
+
+    Returns:
+        The result. Only ``/private`` is disallowed.
+    """
     from playwright.async_api import async_playwright
 
     async def serve(reader, writer):
@@ -126,19 +131,23 @@ def test_a_navigation_during_extraction_drops_everything_read(tmp_path):
     async def go():
         server = await asyncio.start_server(serve, "127.0.0.1", 0)
         base = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        shot = tmp_path / "shot.png"
         async with async_playwright() as p:
             browser = await p.chromium.launch()
             try:
                 page = await browser.new_page()
                 fetcher = PlaywrightFetcher()
-                real_shot = fetcher._capture_screenshot
 
-                async def shoot_then_move(page, path, mark):
-                    written = await real_shot(page, path, mark)
-                    await page.goto(f"{base}/private")
-                    return written
+                def moving(step, path):
+                    real = getattr(fetcher, step)
 
+                    async def run(*args):
+                        await page.goto(base + path)
+                        return await real(*args)
+
+                    return run
+
+                for step, path in moves.items():
+                    setattr(fetcher, step, moving(step, path))
                 robots = AsyncMock(side_effect=lambda url: "/private" not in url)
                 with (
                     patch.object(fetcher, "_be_polite", AsyncMock()),
@@ -146,20 +155,34 @@ def test_a_navigation_during_extraction_drops_everything_read(tmp_path):
                     patch.object(
                         fetcher, "_address_check", AsyncMock(return_value=None)
                     ),
-                    patch.object(fetcher, "_capture_screenshot", shoot_then_move),
                 ):
-                    result = await fetcher._extract_from_page(
-                        page, f"{base}/", str(shot)
-                    )
-                return result, shot
+                    return await fetcher._extract_from_page(page, f"{base}/", str(shot))
             finally:
                 await browser.close()
                 server.close()
 
-    result, shot = asyncio.run(go())
+    return asyncio.run(go())
+
+
+def _assert_nothing_kept(result, shot):
     assert not result.success
     assert result.error_code == ErrorCode.ROBOTS_BLOCKED.value
     assert (result.html, result.text, result.title, result.meta_description) == (
         "",
     ) * 4
     assert result.screenshot_path == "" and not shot.exists()
+
+
+@skip_if_no_browser()
+def test_a_late_move_to_a_disallowed_page_leaves_nothing(tmp_path):
+    shot = tmp_path / "shot.png"
+    _assert_nothing_kept(
+        _extract_while_moving(shot, {"_rendered_text": "/private"}), shot
+    )
+
+
+@skip_if_no_browser()
+def test_html_read_at_a_disallowed_page_is_dropped_though_it_moves_back(tmp_path):
+    shot = tmp_path / "shot.png"
+    moves = {"_content_after_navigation": "/private", "_rendered_text": "/"}
+    _assert_nothing_kept(_extract_while_moving(shot, moves), shot)

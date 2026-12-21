@@ -447,11 +447,13 @@ class TestRobotsRedirects(unittest.TestCase):
         self.assertEqual(len(asked), 3)
         self.assertIn("redirects more than 2 times", logs.output[0])
 
-    def test_rules_at_a_refused_address_are_not_used(self):
-        allowed, _, _ = self.check(
-            [_moved_to(1), _rules("User-agent: *\nAllow: /\n")], "/", refuse=(1,)
-        )
-        self.assertFalse(allowed)
+    def test_a_refused_hop_is_never_contacted(self):
+        allow = _rules("User-agent: *\nAllow: /\n")
+        for routes in ([_moved_to(1), allow], [_moved_to(1), _moved_to(2), allow]):
+            with self.subTest(hosts=len(routes)):
+                allowed, asked, bases = self.check(routes, "/", refuse=(1,))
+                self.assertFalse(allowed)
+                self.assertEqual(asked, [f"{bases[0]}/robots.txt"])
 
     def test_the_first_host_is_guarded_too(self):
         # robots.txt is asked of wherever a page lands, which can be any address.
