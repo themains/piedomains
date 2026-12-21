@@ -324,6 +324,7 @@ class BaseFetcher:
                     user_agent=config.user_agent,
                     timeout=config.http_timeout,
                     proxy=config.proxy_server.strip(),
+                    check=self._address_check,
                 ),
                 HostThrottle(
                     delay=config.crawl_delay,

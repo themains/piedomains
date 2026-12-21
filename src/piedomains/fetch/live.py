@@ -44,6 +44,21 @@ def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
     )
 
 
+def _drop_page(result: FetchResult) -> None:
+    """Forget everything read from a page that must not be used, screenshot file too.
+
+    Args:
+        result: The result to empty.
+    """
+    if result.screenshot_path:
+        try:
+            Path(result.screenshot_path).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning(f"{result.url}: could not delete its screenshot ({e})")
+    result.html = result.text = result.title = result.meta_description = ""
+    result.screenshot_path = ""
+
+
 def _log_consent(consent: ConsentHandler | None) -> None:
     """Log what autoconsent did, without letting a logging failure undo the fetch.
 
@@ -302,6 +317,46 @@ class PlaywrightFetcher(BaseFetcher):
             )
             return 0
 
+    async def _landed_disallowed(
+        self, page: Page, url: str, result: FetchResult
+    ) -> bool:
+        """Whether the page ended up somewhere it must not be read; if so, say so.
+
+        That is an address the guard refuses, or a page robots.txt disallows.
+
+        Chromium follows a redirect by itself, so the rules asked before navigating
+        were the first host's only: wunderland.com redirects to new.wunderland.com,
+        whose robots.txt is ``Disallow: /``. The request to it has been made by now
+        and cannot be taken back; what can be done is not to read and keep the page.
+
+        Args:
+            page: The page after navigation.
+            url: The URL navigated to, already allowed.
+            result: Marked ``robots_blocked`` when the landing page is disallowed.
+
+        Returns:
+            bool: True when the page must not be used.
+        """
+        landed = page.url
+        if not landed.startswith(("http://", "https://")) or landed == url:
+            return False
+        # The redirect itself cannot be stopped (see netsafety), but what it led to
+        # is not read, and its host is not sent a robots.txt request as well.
+        refused = await self._address_check(landed)
+        if refused is not None:
+            _drop_page(result)
+            result.error = f"redirected to {landed}, a refused address"
+            result.error_code = refused
+            logger.warning(f"{url}: {result.error}")
+            return True
+        if await self._robots_allow(landed):
+            return False
+        _drop_page(result)
+        result.error = f"redirected to {landed}, which robots.txt disallows"
+        result.error_code = ErrorCode.ROBOTS_BLOCKED.value
+        logger.info(f"{url}: {result.error}")
+        return True
+
     async def _extract_from_page(
         self,
         page: Page,
@@ -338,6 +393,8 @@ class PlaywrightFetcher(BaseFetcher):
                 response = await page.goto(
                     url, wait_until="domcontentloaded", timeout=timeout
                 )
+            if await self._landed_disallowed(page, url, result):
+                return result
             # An error status is judged below whatever its content type: a JSON 503 is
             # the server failing, which the archive can answer, not a file.
             refused = (
@@ -395,6 +452,10 @@ class PlaywrightFetcher(BaseFetcher):
             result.html = adopt_marks(
                 await self._content_after_navigation(page, timeout), mark
             )
+            # Asked where the HTML was read, and again after the last read: a script
+            # can navigate, and back, at any point.
+            if await self._landed_disallowed(page, url, result):
+                return result
             # The in-page measurement above runs in the page's own world, which its
             # scripts can fake or outgrow; this one they cannot. Checked before the
             # HTML is parsed or cached.
@@ -477,6 +538,8 @@ class PlaywrightFetcher(BaseFetcher):
                     },
                 )
             result.text = await self._rendered_text(page, url, result.html, mark)
+            if await self._landed_disallowed(page, url, result):
+                return result
 
             # A page whose entire rendered body is a handful of words did not
             # load as text; caching that makes the failure permanent, which is

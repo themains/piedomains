@@ -267,8 +267,14 @@ blocked domains report `bot_blocked`.
 ## Crawling politely
 
 The fetcher reads robots.txt through `protego`, Scrapy's parser, and obeys it
-before making any other request. It throttles per host and bounds concurrency.
+before requesting the page. It throttles per host and bounds concurrency.
 Its user-agent names the package and carries a contact URL.
+
+A redirected robots.txt is followed for up to two hops; a longer chain is logged
+and read as no file. A redirect the browser follows has already been requested, so
+the page it lands on is checked against its own robots.txt afterwards and dropped,
+screenshot included, when disallowed. A robots.txt past 500 KiB is read to that
+limit. Switch robots.txt off with `configure(obey_robots=False)`.
 
 Robots failures are directional. A 5xx or an unparseable robots body fails
 closed, while an unreachable host fails open, so the failure is reported as the
