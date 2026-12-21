@@ -270,6 +270,11 @@ The fetcher reads robots.txt through `protego`, Scrapy's parser, and obeys it
 before making any other request. It throttles per host and bounds concurrency.
 Its user-agent names the package and carries a contact URL.
 
+A redirected robots.txt is followed for up to five hops, and a page the browser is
+redirected to is checked against its own robots.txt before its HTML is kept. A
+robots.txt past 500 KiB is read to that limit. Switch robots.txt off with
+`configure(obey_robots=False)`.
+
 Robots failures are directional. A 5xx or an unparseable robots body fails
 closed, while an unreachable host fails open, so the failure is reported as the
 host's, not as a refusal. With archive fallback on, a domain that does not resolve

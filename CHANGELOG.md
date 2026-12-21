@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-20
+
+### Fixed
+- **robots.txt is obeyed when it or the page redirects** (#192). A redirected
+  robots.txt was read as "no file", which allows everything; it is now followed for up
+  to five hops (RFC 9309), each through the address guard. A page Chromium follows to
+  another URL is checked against that URL's robots.txt before its HTML is kept.
+  facebook.fr, instagram.com and tajneflirtuje.com redirect robots.txt to a host that
+  disallows `/`; wunderland.com redirects to new.wunderland.com, which does too. All
+  four were fetched and classified in 0.18.0 and are now `robots_blocked`, each checked
+  against its robots.txt with protego by hand. On 150 UT1 evaluation domains no site is
+  unblocked. `configure(obey_robots=False)` still
+  switches robots.txt off.
+- A robots.txt over 500 KiB is read to that limit, as RFC 9309 says, instead of blocking
+  the site. bbcshop.com's robots.txt redirects to its 949 KB homepage.
+- A page that lands on an address the guard refuses is dropped with that code, and its
+  host is not asked for robots.txt.
+
 ## [0.18.0] - 2026-12-19
 
 ### Added
