@@ -368,8 +368,8 @@ async def _robots_hosts(routes):
     return servers, bases, asked
 
 
-def _moved_to(host):
-    return lambda bases, path: (301, {"Location": f"{bases[host]}/robots.txt"}, b"")
+def _moved_to(host, header="Location"):
+    return lambda bases, path: (301, {header: f"{bases[host]}/robots.txt"}, b"")
 
 
 def _rules(text):
@@ -449,7 +449,11 @@ class TestRobotsRedirects(unittest.TestCase):
 
     def test_a_refused_hop_is_never_contacted(self):
         allow = _rules("User-agent: *\nAllow: /\n")
-        for routes in ([_moved_to(1), allow], [_moved_to(1), _moved_to(2), allow]):
+        for routes in (
+            [_moved_to(1), allow],
+            [_moved_to(1), _moved_to(2), allow],
+            [_moved_to(1, "URI"), allow],  # which aiohttp follows too
+        ):
             with self.subTest(hosts=len(routes)):
                 allowed, asked, bases = self.check(routes, "/", refuse=(1,))
                 self.assertFalse(allowed)

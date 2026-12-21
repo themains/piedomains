@@ -130,9 +130,10 @@ class RobotsCache:
         async def on_redirect(_session: Any, _context: Any, params: Any) -> None:
             nonlocal redirected
             redirected = True
-            target = urljoin(
-                str(params.response.url), params.response.headers.get("Location", "")
-            )
+            sent = params.response.headers
+            # The header aiohttp follows, chosen as it chooses.
+            location = sent.get("Location") or sent.get("URI") or ""
+            target = urljoin(str(params.response.url), location)
             if self.check is not None and await self.check(target) is not None:
                 raise ValueError(f"redirected to a refused address: {target}")
 
