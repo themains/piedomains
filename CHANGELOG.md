@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The archive.org fallback no longer loses every domain that meets a refusal.**
+  archive.org refuses connections for about a minute at a time. A batch gave each
+  domain about 11 seconds of retries and moved on, so the whole stretch failed: in a
+  1,570-domain evaluation run, 221 of the 403 domains without a label never reached
+  archive.org. A batch now pauses (60 seconds, doubling) and asks about the same domain
+  again, and stops only after `archive_unavailable_wait` seconds (600) with no answer.
+  On 59 of those domains, refusals fell from 27 to 1 and recovered pages rose from 15
+  to 25.
+- Archive searches are paced at 24 a minute (`archive_search_rate=0.4`), down from 60:
+  the `wayback` library's default since it matched archive.org's hard limits.
+
 ## [0.18.1] - 2026-12-20
 
 ### Fixed

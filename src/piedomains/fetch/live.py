@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from dataclasses import replace
 from pathlib import Path
 
 from playwright.async_api import Page, async_playwright
@@ -27,6 +28,9 @@ from .consent import (
 from .content_checks import response_refusal, url_refusal
 
 logger = get_logger()
+
+# archive.org's refusals were seen to last about a minute.
+_ARCHIVE_FIRST_PAUSE = 60.0
 
 
 def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
@@ -867,9 +871,12 @@ class PlaywrightFetcher(BaseFetcher):
         :meth:`fetch_single` falls back on; it used to cover bot walls only, so a
         batch left timeouts and certificate failures unrecovered that a single
         fetch would have recovered. Serialized because archive.org is
-        rate-limited, and stops at the first rate-limit answer: the rest of the
-        batch would only be refused too, each after its own retries. Domains not
-        tried keep their live verdict, which says whether to retry them.
+        rate-limited. When archive.org refuses or rate-limits, the batch pauses
+        (60 seconds, doubling) and asks about the same domain again. Only an
+        unbroken stretch counts against ``archive_unavailable_wait``: archive.org
+        that answers between refusals is pacing the batch, not down. Past that,
+        the batch stops, because the rest would only be refused too. Domains not tried keep their live verdict,
+        which says whether to retry them.
 
         Args:
             fetched: Live results, in the order of ``screenshot_paths``.
@@ -879,18 +886,41 @@ class PlaywrightFetcher(BaseFetcher):
             list[FetchResult]: ``fetched``, with recoverable failures replaced
             by the archive's answer.
         """
+        unavailable = {
+            ErrorCode.ARCHIVE_RATE_LIMITED.value,
+            ErrorCode.CONNECTION_ERROR.value,
+        }
+        budget = self.config.archive_unavailable_wait
+        waited, pause = 0.0, _ARCHIVE_FIRST_PAUSE
         for i, result in enumerate(fetched):
             if result.error_code not in _ARCHIVE_RECOVERABLE:
                 continue
-            fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
-            if fetched[i].archive_error_code == ErrorCode.ARCHIVE_RATE_LIMITED.value:
-                skipped = sum(
-                    r.error_code in _ARCHIVE_RECOVERABLE for r in fetched[i + 1 :]
+            while True:
+                # A copy, because the fallback writes the archive's error onto it.
+                answer = await self._archive_fallback(
+                    replace(result), screenshot_paths[i]
                 )
-                logger.warning(
-                    f"archive.org is rate-limiting; skipping the archive fallback "
-                    f"for the remaining {skipped} failed domains in this batch",
+                if answer.archive_error_code not in unavailable:
+                    waited, pause = 0.0, _ARCHIVE_FIRST_PAUSE
+                    break
+                if waited + pause > budget:
+                    fetched[i] = answer
+                    skipped = sum(
+                        r.error_code in _ARCHIVE_RECOVERABLE for r in fetched[i + 1 :]
+                    )
+                    logger.warning(
+                        f"archive.org is still unavailable after {waited:.0f}s; "
+                        f"skipping the archive fallback for the remaining {skipped} "
+                        f"failed domains in this batch",
+                        extra={"stage": "fetch", "source": "archive"},
+                    )
+                    return fetched
+                logger.info(
+                    f"archive.org is unavailable; pausing {pause:.0f}s",
                     extra={"stage": "fetch", "source": "archive"},
                 )
-                break
+                await asyncio.sleep(pause)
+                waited += pause
+                pause *= 2
+            fetched[i] = answer
         return fetched

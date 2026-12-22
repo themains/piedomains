@@ -160,28 +160,98 @@ class TestFallbackTriggers(unittest.TestCase):
         self.assertEqual(archive.call_count, 2)
         self.assertEqual([r.source for r in out], ["archive", "archive", "live"])
 
-    def test_batch_stops_asking_once_archive_rate_limits(self):
-        fetched = [
+    def _batch(self, n):
+        return [
             FetchResult(
                 url=f"https://test.org/{i}",
                 success=False,
+                error="live timeout",
                 error_code=ErrorCode.TIMEOUT.value,
             )
-            for i in range(4)
+            for i in range(n)
         ]
-        limited = FetchResult(
+
+    def _unavailable(self, code):
+        return FetchResult(
             url="https://web.archive.org/...",
             success=False,
-            error="archive.org rate limited",
-            error_code=ErrorCode.ARCHIVE_RATE_LIMITED.value,
+            error="archive.org unreachable",
+            error_code=code,
             source="archive",
         )
-        with patch.object(
-            ArchiveFetcher, "fetch_single", return_value=limited
-        ) as archive:
-            out = run(PlaywrightFetcher()._recover_batch(fetched, ["p"] * 4))
+
+    def _recovered(self):
+        return FetchResult(
+            url="https://web.archive.org/...",
+            success=True,
+            text="archived text",
+            snapshot_timestamp="20260726153506",
+            source="archive",
+        )
+
+    def test_batch_waits_out_archive_refusals_and_retries_the_same_domain(self):
+        # archive.org refuses connections in stretches of about a minute. Moving on
+        # to the next domain lost every domain in the stretch.
+        for code in (ErrorCode.CONNECTION_ERROR, ErrorCode.ARCHIVE_RATE_LIMITED):
+            with self.subTest(code=code.value):
+                answers = [
+                    self._unavailable(code.value),
+                    self._recovered(),
+                    self._recovered(),
+                ]
+                with (
+                    patch.object(ArchiveFetcher, "fetch_single", side_effect=answers),
+                    patch("piedomains.fetch.live.asyncio.sleep") as sleep,
+                ):
+                    out = run(
+                        PlaywrightFetcher()._recover_batch(self._batch(2), ["p"] * 2)
+                    )
+                self.assertEqual([r.source for r in out], ["archive", "archive"])
+                self.assertEqual([c.args[0] for c in sleep.call_args_list], [60])
+
+    def test_batch_gives_up_when_archive_stays_unavailable(self):
+        fetcher = PlaywrightFetcher()
+        down = self._unavailable(ErrorCode.CONNECTION_ERROR.value)
+        with (
+            patch.object(fetcher.config, "archive_unavailable_wait", 300),
+            patch.object(ArchiveFetcher, "fetch_single", return_value=down) as archive,
+            patch("piedomains.fetch.live.asyncio.sleep") as sleep,
+        ):
+            out = run(fetcher._recover_batch(self._batch(4), ["p"] * 4))
+        # 60 + 120 fit in 300 seconds; 240 more would not.
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [60, 120])
+        self.assertEqual(archive.call_count, 3)
+        # Every domain keeps its retryable live verdict, and retries do not pile up
+        # copies of the archive's error.
+        self.assertEqual({r.error_code for r in out}, {ErrorCode.TIMEOUT.value})
+        self.assertEqual(out[0].error.count("archive.org unreachable"), 1)
+        self.assertEqual(out[1].error, "live timeout")
+
+    def test_refusals_between_answers_do_not_use_up_the_wait(self):
+        # archive.org that answers between refusals is pacing the batch, not down.
+        fetcher = PlaywrightFetcher()
+        down = self._unavailable(ErrorCode.CONNECTION_ERROR.value)
+        answers = [down, self._recovered()] * 5
+        with (
+            patch.object(fetcher.config, "archive_unavailable_wait", 100),
+            patch.object(ArchiveFetcher, "fetch_single", side_effect=answers),
+            patch("piedomains.fetch.live.asyncio.sleep") as sleep,
+        ):
+            out = run(fetcher._recover_batch(self._batch(5), ["p"] * 5))
+        self.assertEqual({r.source for r in out}, {"archive"})
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [60] * 5)
+
+    def test_no_wait_budget_stops_at_the_first_refusal(self):
+        fetcher = PlaywrightFetcher()
+        down = self._unavailable(ErrorCode.ARCHIVE_RATE_LIMITED.value)
+        with (
+            patch.object(fetcher.config, "archive_unavailable_wait", 0),
+            patch.object(ArchiveFetcher, "fetch_single", return_value=down) as archive,
+            patch("piedomains.fetch.live.asyncio.sleep") as sleep,
+        ):
+            out = run(fetcher._recover_batch(self._batch(4), ["p"] * 4))
         archive.assert_called_once()
-        # Every domain keeps its retryable live verdict.
+        sleep.assert_not_called()
         self.assertEqual({r.error_code for r in out}, {ErrorCode.TIMEOUT.value})
 
     def test_disabled_by_config(self):
