@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Words from the page's link paths join the model text**, after the title and
+  description: the 50 most frequent words in its `<a href>` paths
+  (`/casino/slots/bonus` gives `casino slots bonus`), following Homepage2Vec. Only
+  paths are read, not the linked sites' names. Chosen on half the UT1 evaluation set,
+  then confirmed on 1,024 held-out UT1 x Tranco domains never used before: correct
+  labels 682 to 697 (+25 / -10, McNemar p=0.017), `adult` recall 149 to 152 of 200,
+  one new `adult` false positive; no class lower. The model was not retrained, and a
+  retrain builds its text the same way. The fetcher's thin-page floor does not count
+  them, so a page of links with no text is still thin. Meta keywords were measured the
+  same way and left out: no gain on either set.
+
 ## [0.19.0] - 2026-12-22
 
 ### Added
