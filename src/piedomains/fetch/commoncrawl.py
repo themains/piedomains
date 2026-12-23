@@ -310,7 +310,7 @@ def _watch(seconds: float, parent: int) -> None:
     end = time.monotonic() + seconds
     posix = sys.platform != "win32"
     while time.monotonic() < end and not (posix and os.getppid() != parent):
-        time.sleep(0.2)
+        time.sleep(max(0.0, min(0.2, end - time.monotonic())))
     os._exit(3)
 
 

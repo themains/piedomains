@@ -431,14 +431,16 @@ class TestChild(_Isolated):
 
         async def go():
             task = asyncio.create_task(commoncrawl._lookup("example.com", 3, 60, 1))
-            await asyncio.sleep(1)
+            # Cancel only once the condition is real: asyncio has paused the pipe.
+            async with asyncio.timeout(10):
+                while not (_stdouts and _stdouts[0]._paused):
+                    await asyncio.sleep(0.01)
             task.cancel()
             await asyncio.wait({task}, timeout=10)
             finished = task.done()
             if not finished:
-                # Unstick it so the test can end: the reader was all it lacked.
-                for proc_stdout in _stdouts:
-                    proc_stdout.feed_eof()
+                # Unstick it so the test can end: reading was all it lacked.
+                await _stdouts[0].read()
                 await asyncio.wait({task}, timeout=10)
             return finished and task.cancelled()
 
@@ -450,12 +452,14 @@ class TestChild(_Isolated):
             self.assertTrue(run(go()))
 
     def test_the_child_ends_itself_at_its_deadline(self):
+        # Deadline 0.25 s, marker at 0.33 s: a watchdog that only woke every 0.2 s
+        # would exit at 0.4 s, after the marker.
         marker = self.pause_file.with_name("outlived")
         child = (
             "import os, pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
-            "threading.Thread(target=_watch, args=(0.3, os.getppid()), daemon=True).start(); "
-            f"time.sleep(2); pathlib.Path({str(marker)!r}).write_text('x')"
+            "threading.Thread(target=_watch, args=(0.25, os.getppid()), daemon=True).start(); "
+            f"time.sleep(0.33); pathlib.Path({str(marker)!r}).write_text('x')"
         )
         # stdin held open, so only the deadline can end it.
         proc = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE)  # noqa: S603 -- our own code string
