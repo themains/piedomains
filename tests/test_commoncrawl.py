@@ -409,7 +409,7 @@ class TestChild(_Isolated):
         time.sleep(4)
         self.assertFalse(marker.exists())
 
-    def test_a_cancelled_lookup_finishes_with_output_unread(self):
+    def test_a_canceled_lookup_finishes_with_output_unread(self):
         # Megabytes of output nobody reads: asyncio pauses the pipe, and a pipe
         # paused before end-of-file keeps Process.wait() from ever returning.
         code = (
@@ -442,7 +442,13 @@ class TestChild(_Isolated):
                 # Unstick it so the test can end: reading was all it lacked.
                 await _stdouts[0].read()
                 await asyncio.wait({task}, timeout=10)
-            return finished and task.cancelled()
+            if not finished:
+                return False
+            try:
+                task.result()
+            except asyncio.CancelledError:
+                return True
+            return False
 
         with (
             self._worker(code),
