@@ -202,9 +202,8 @@ class TestFetcher(_Isolated):
         self.assertEqual(fetcher.calls, [])
         self.assertIn("paused", out.error)
 
-    @pytest.mark.skipif(
-        sys.platform == "win32", reason="os.kill(pid, 0) terminates on Windows"
-    )
+    # unittest's own marker, which both runners honor.
+    @unittest.skipIf(sys.platform == "win32", "os.kill(pid, 0) terminates on Windows")
     def test_a_slow_lookup_is_killed_at_the_deadline(self):
         # The child records that it started, then would make requests for 30 s.
         marker = self.pause_file.with_name("alive")
@@ -336,7 +335,7 @@ class TestChild(_Isolated):
             patch.object(commoncrawl, "_watch"),
             patch.object(commoncrawl.sys, "stdout", SimpleNamespace(buffer=out)),
         ):
-            commoncrawl._main(["example.com", "3", "30", str(limit)])
+            commoncrawl._main(["example.com", "3", "30", str(limit), str(os.getpid())])
         return out.getvalue()
 
     def test_the_child_records_a_refusal_before_answering(self):
@@ -373,9 +372,9 @@ class TestChild(_Isolated):
     def test_the_child_ends_itself_when_its_parent_dies(self):
         marker = self.pause_file.with_name("outlived")
         child = (
-            "import pathlib, threading, time; "
+            "import os, pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
-            "threading.Thread(target=_watch, args=(30,), daemon=True).start(); "
+            "threading.Thread(target=_watch, args=(30, os.getppid()), daemon=True).start(); "
             f"time.sleep(3); pathlib.Path({str(marker)!r}).write_text('x')"
         )
         # The parent holds the child's stdin, as _lookup does, then dies at once.
@@ -388,12 +387,74 @@ class TestChild(_Isolated):
         time.sleep(4)
         self.assertFalse(marker.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "needs fork")
+    def test_the_child_ends_itself_when_a_forked_sibling_keeps_the_pipe(self):
+        marker = self.pause_file.with_name("outlived")
+        child = (
+            "import os, pathlib, sys, threading, time; "
+            "from piedomains.fetch.commoncrawl import _watch; "
+            "threading.Thread(target=_watch, args=(30, int(sys.argv[1])), "
+            "daemon=True).start(); "
+            f"time.sleep(3); pathlib.Path({str(marker)!r}).write_text('x')"
+        )
+        # The sibling inherits the write end of the child's stdin and outlives the
+        # parent, so end-of-file never comes; only the parent-id check can work.
+        parent = (
+            "import subprocess, sys, os, time; "
+            f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())], "
+            "stdin=subprocess.PIPE); "
+            "os.fork() or time.sleep(6); os._exit(0)"
+        )
+        subprocess.run([sys.executable, "-c", parent], timeout=30)  # noqa: S603 -- our own code string
+        time.sleep(4)
+        self.assertFalse(marker.exists())
+
+    def test_a_cancelled_lookup_finishes_with_output_unread(self):
+        # Megabytes of output nobody reads: asyncio pauses the pipe, and a pipe
+        # paused before end-of-file keeps Process.wait() from ever returning.
+        code = (
+            "import sys, time; sys.stdout.buffer.write(b'x' * 8_000_000); "
+            "sys.stdout.buffer.flush(); time.sleep(30)"
+        )
+
+        _stdouts = []
+        spawn = asyncio.create_subprocess_exec
+
+        async def spawn_and_keep(*args, **kwargs):
+            proc = await spawn(*args, **kwargs)
+            _stdouts.append(proc.stdout)
+            return proc
+
+        async def never_read(awaitable, _seconds):
+            awaitable.close()
+            await asyncio.sleep(3600)
+
+        async def go():
+            task = asyncio.create_task(commoncrawl._lookup("example.com", 3, 60, 1))
+            await asyncio.sleep(1)
+            task.cancel()
+            await asyncio.wait({task}, timeout=10)
+            finished = task.done()
+            if not finished:
+                # Unstick it so the test can end: the reader was all it lacked.
+                for proc_stdout in _stdouts:
+                    proc_stdout.feed_eof()
+                await asyncio.wait({task}, timeout=10)
+            return finished and task.cancelled()
+
+        with (
+            self._worker(code),
+            patch.object(commoncrawl.asyncio, "wait_for", never_read),
+            patch.object(commoncrawl.asyncio, "create_subprocess_exec", spawn_and_keep),
+        ):
+            self.assertTrue(run(go()))
+
     def test_the_child_ends_itself_at_its_deadline(self):
         marker = self.pause_file.with_name("outlived")
         child = (
-            "import pathlib, threading, time; "
+            "import os, pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
-            "threading.Thread(target=_watch, args=(0.3,), daemon=True).start(); "
+            "threading.Thread(target=_watch, args=(0.3, os.getppid()), daemon=True).start(); "
             f"time.sleep(2); pathlib.Path({str(marker)!r}).write_text('x')"
         )
         # stdin held open, so only the deadline can end it.

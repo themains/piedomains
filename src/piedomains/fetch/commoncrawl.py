@@ -26,6 +26,7 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -222,6 +223,9 @@ def _worker_argv(url: str, crawls: int, seconds: float, limit: int) -> list[str]
         str(crawls),
         str(seconds),
         str(limit),
+        # The parent's id from the parent: a child that asked for it could start
+        # after the parent died and read its adoptive parent instead.
+        str(os.getpid()),
     ]
 
 
@@ -260,10 +264,14 @@ async def _lookup(
         # Not communicate(): it closes stdin at once, which would end the child.
         out = await asyncio.wait_for(proc.stdout.read(), seconds)
     finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()
         proc.stdin.close()
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        # Drained to the end first: unread output in the pipe keeps wait() from
+        # returning (see asyncio's Process.wait), which would hold the lookup lock.
+        await proc.stdout.read()
+        await proc.wait()
     try:
         answer = json.loads(out.decode("utf-8"))
     except ValueError:
@@ -278,22 +286,31 @@ async def _lookup(
     return None if found is None else (found[0], found[1], found[2])
 
 
-def _watch(seconds: float) -> None:
+def _exit_at_eof() -> None:
+    """End this child when its stdin reaches end-of-file."""
+    sys.stdin.buffer.read()
+    os._exit(3)
+
+
+def _watch(seconds: float, parent: int) -> None:
     """End this child at its deadline, or as soon as its parent is gone.
 
     The parent kills the child at the deadline, but a parent that is itself killed
-    cannot, and cdx-toolkit would go on retrying without a limit. The parent holds
-    this process's stdin open and never writes to it, so end-of-file there means the
-    parent closed it or died: portable, unlike watching the parent's process id,
-    which Windows keeps reporting after the parent exits.
+    cannot, and cdx-toolkit would go on retrying without a limit. Two signals, since
+    neither covers every case: end-of-file on the stdin the parent holds open (the
+    only one Windows gives, where ``os.getppid`` keeps reporting a dead parent), and
+    on POSIX a change of parent id (which still works when a process the parent
+    forked holds the pipe open).
 
     Args:
         seconds: The lifetime limit.
+        parent: The parent's process id.
     """
-    timer = threading.Timer(seconds, os._exit, args=(3,))
-    timer.daemon = True
-    timer.start()
-    sys.stdin.buffer.read()
+    threading.Thread(target=_exit_at_eof, daemon=True).start()
+    end = time.monotonic() + seconds
+    posix = sys.platform != "win32"
+    while time.monotonic() < end and not (posix and os.getppid() != parent):
+        time.sleep(0.2)
     os._exit(3)
 
 
@@ -301,10 +318,10 @@ def _main(argv: list[str]) -> None:
     """Child-process entry point: look one page up, write the answer as UTF-8 JSON.
 
     Args:
-        argv: ``[url, crawls, seconds, limit]``.
+        argv: ``[url, crawls, seconds, limit, parent pid]``.
     """
     url, crawls, seconds, limit = argv[0], int(argv[1]), float(argv[2]), int(argv[3])
-    threading.Thread(target=_watch, args=(seconds,), daemon=True).start()
+    threading.Thread(target=_watch, args=(seconds, int(argv[4])), daemon=True).start()
     try:
         found = fetch_page(url, crawls=crawls)
         if found is not None and len(found[0].encode("utf-8", "replace")) > limit:
