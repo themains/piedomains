@@ -54,7 +54,7 @@ class TestTheSavedFileIsTheOneRead(unittest.TestCase):
     def _text_read(self, **kwargs):
         seen = []
 
-        def score(_self, _result, _domain, text):
+        def score(_self, _result, _domain, text, _countable):
             seen.append(text.split()[0])
 
         with (

@@ -109,7 +109,8 @@ def read_capture(result: FetchResult, html: str, label: str) -> bool:
     # itself; neutralize it rather than let it hide content.
     html = neutralize_marks(html)
     result.html = html
-    result.text = TextProcessor.process_html_to_text(html)
+    texts = TextProcessor.page_texts(html)
+    result.text = texts.model
 
     blocked = detect_block(html, domain=domain_of(result.url))
     if blocked:
@@ -120,10 +121,10 @@ def read_capture(result: FetchResult, html: str, label: str) -> bool:
     # Unlike the live path, a thin capture fails outright rather than keeping the
     # screenshot: a live page with no text usually renders fine and is real input for
     # the image model, whereas a 114-byte capture has nothing to render.
-    if is_thin(result.text, min_tokens=config.min_tokens):
+    if is_thin(texts.countable, min_tokens=config.min_tokens):
         result.error = (
             f"{label} {result.snapshot_timestamp} has only "
-            f"{len(result.text.split())} words, below the {config.min_tokens}-word floor"
+            f"{len(texts.countable.split())} words, below the {config.min_tokens}-word floor"
         )
         result.error_code = ErrorCode.THIN_CONTENT.value
         logger.warning(

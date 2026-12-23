@@ -213,8 +213,10 @@ class TextClassifier:
             # Process HTML to text
             from ..extract.text import TextProcessor
 
-            processed_text = TextProcessor.process_html_to_text(html_content)
-            self._score_or_refuse(result, result["domain"], processed_text)
+            texts = TextProcessor.page_texts(html_content)
+            self._score_or_refuse(
+                result, result["domain"], texts.model, texts.countable
+            )
 
         except FileNotFoundError:
             result["error"] = f"HTML file not found: {html_path}"
@@ -223,7 +225,9 @@ class TextClassifier:
 
         return result
 
-    def _score_or_refuse(self, result: dict, domain: str, text: str) -> None:
+    def _score_or_refuse(
+        self, result: dict, domain: str, text: str, countable: str
+    ) -> None:
         """Label the page, or record why it is not labelable.
 
         Below the token floor the model's output is dominated by its prior
@@ -235,18 +239,19 @@ class TextClassifier:
         Args:
             result: Row to write into, mutated in place.
             domain: Domain being classified, prepended as a model feature.
-            text: Processed page text.
+            text: Processed page text, as the model reads it.
+            countable: The same without link words: what the floors count.
         """
-        if not text.strip():
+        if not countable.strip():
             result["error"] = "No meaningful text extracted"
             result["error_code"] = ErrorCode.EMPTY_TEXT.value
             result["stage"] = Stage.PROCESS.value
             return
 
         floor = get_config().min_tokens
-        if is_thin(text, min_tokens=floor):
+        if is_thin(countable, min_tokens=floor):
             result["error"] = (
-                f"only {len(text.split())} usable tokens, below the {floor}-token "
+                f"only {len(countable.split())} usable tokens, below the {floor}-token "
                 "floor for a meaningful label"
             )
             result["error_code"] = ErrorCode.THIN_CONTENT.value
@@ -338,8 +343,8 @@ class TextClassifier:
                 # Process HTML to text
                 from ..extract.text import TextProcessor
 
-                processed_text = TextProcessor.process_html_to_text(html_content)
-                self._score_or_refuse(result, domain, processed_text)
+                texts = TextProcessor.page_texts(html_content)
+                self._score_or_refuse(result, domain, texts.model, texts.countable)
 
             except FileNotFoundError:
                 result["error"] = f"HTML file not found: {text_path}"

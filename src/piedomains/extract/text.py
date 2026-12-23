@@ -7,6 +7,7 @@ Handles HTML content extraction, text cleaning, and preprocessing.
 import re
 import string
 from collections import Counter
+from typing import NamedTuple
 
 from bs4 import BeautifulSoup
 from bs4.element import Comment
@@ -119,6 +120,13 @@ def page_head(html_content: str) -> str:
     )
 
 
+class PageTexts(NamedTuple):
+    """What the model reads, and what a thin-page floor counts."""
+
+    model: str
+    countable: str
+
+
 #: Link targets that are not pages of the site: nothing in their path names a topic.
 _NOT_A_PAGE = ("mailto:", "tel:", "javascript:", "#")
 _DIGITS = re.compile(r"[0-9]+")
@@ -140,8 +148,11 @@ def link_words(html_content: str, k: int = 50) -> str:
     without them): on 1,024 held-out UT1 x Tranco domains never used to choose the
     change, correct labels went from 682 to 697 (+25 fixed, -10 broken, McNemar
     p=0.017), ``adult`` recall from 149 to 152 of 200, with one new false positive.
-    Splitting on whitespace too (so ``2024.html`` leaves no blank "word") was added
-    after that measurement, for correctness; it changes 5 of those labels, to 700.
+    Two corrections came after that measurement, neither chosen by score: splitting on
+    whitespace too (so ``2024.html`` leaves no blank "word"), and keeping link words
+    out of every thin-page floor (:meth:`TextProcessor.page_texts`), which refuses
+    three pages link words alone had carried over it. As shipped: 697 correct, +26
+    fixed, -11 broken, p=0.020.
 
     Args:
         html_content: Raw HTML.
@@ -385,14 +396,33 @@ class TextProcessor:
         Returns:
             str: Clean, processed text ready for model input
         """
+        return cls.page_texts(html_content).model
+
+    @classmethod
+    def page_texts(cls, html_content: str) -> PageTexts:
+        """The model text, and the text every thin-page floor counts.
+
+        They differ by the link words: the model reads them (measured, see
+        :func:`link_words`), but a floor that counted them would let a page of links
+        and no prose, such as a parking page's link farm, pass as content.
+
+        Args:
+            html_content: Raw HTML content.
+
+        Returns:
+            PageTexts: ``model`` and ``countable``, both cleaned.
+        """
         raw_text = cls.extract_text(html_content)
-        # Link words follow the title and description, as measured; they are not
-        # part of page_head, which the fetcher's thin-page floor also reads, so a
-        # link farm with no text still counts as thin there.
-        head = " ".join(
-            part for part in (page_head(html_content), link_words(html_content)) if part
+        head = page_head(html_content)
+        links = link_words(html_content)
+        countable = cls.clean_and_normalize_text(
+            f"{head}\n{raw_text}" if head else raw_text
         )
-        return cls.clean_and_normalize_text(f"{head}\n{raw_text}" if head else raw_text)
+        lead = " ".join(part for part in (head, links) if part)
+        model = cls.clean_and_normalize_text(
+            f"{lead}\n{raw_text}" if lead else raw_text
+        )
+        return PageTexts(model=model, countable=countable)
 
     @staticmethod
     def extract_with_trafilatura(html_content: str) -> str:

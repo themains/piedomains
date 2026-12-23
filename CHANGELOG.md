@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then confirmed on 1,024 held-out UT1 x Tranco domains never used before: correct
   labels 682 to 697 (+25 / -10, McNemar p=0.017), `adult` recall 149 to 152 of 200,
   one new `adult` false positive; no class lower. The model was not retrained, and a
-  retrain builds its text the same way. The fetcher's thin-page floor does not count
-  them, so a page of links with no text is still thin. Meta keywords were measured the
+  retrain builds its text the same way. No thin-page floor counts them (live fetch,
+  archive and Common Crawl captures, the classifier, training), so a page of links
+  with no text is still thin everywhere; `TextProcessor.page_texts` returns the
+  model text and the countable text together. Meta keywords were measured the
   same way and left out: no gain on either set.
 
 ## [0.19.0] - 2026-12-22
