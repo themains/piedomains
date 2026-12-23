@@ -284,15 +284,31 @@ only Common Crawl could read, accuracy was 0.816.
 A lookup takes 10-20 seconds, because the index server is slow. The fallback follows
 Common Crawl's [published guidance](https://commoncrawl.org/faq): one lookup at a time
 in the process, at least a second apart, with the spacing and slow-down handling
-`cdx-toolkit` builds in. Each lookup runs in its own Python process, and one longer
-than `commoncrawl_timeout` (120 s) is killed, so no request outlives it; Common Crawl
-is then not asked again for an hour. If Common Crawl could not answer (timeout, refusal,
-pause), the domain keeps its live verdict (`dns_error`, `timeout`, `robots_blocked`...)
-rather than `cannot_classify`, and that verdict's `retryable` says whether to try again.
-Each lookup is a child process, so on Windows it needs the default Proactor event loop. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
-FAQ asks, recorded under `~/.cache/piedomains/` so a new process honors it too.
-`cdx-toolkit` cannot be pointed at a proxy, so with `proxy_server` set Common Crawl
-is not used. `configure(commoncrawl_fallback=False)` turns this off.
+`cdx-toolkit` builds in. Each lookup runs in its own Python process, so a lookup that
+outlasts its deadline is killed and no request outlives it. If Common Crawl could not
+answer (timeout, refusal, pause), the domain keeps its live verdict (`dns_error`,
+`timeout`, `robots_blocked`...) rather than `cannot_classify`, and that verdict's
+`retryable` says whether to try again. Each lookup is a child process, so on Windows
+it needs the default Proactor event loop. `cdx-toolkit` cannot be pointed at a proxy,
+so with `proxy_server` set Common Crawl is not used.
+
+Every limit is a setting (`configure(...)` or `PIEDOMAINS_<NAME>`):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `commoncrawl_fallback` | `True` | Use Common Crawl at all |
+| `commoncrawl_crawls` | 3 | Newest crawls searched; a miss costs about 10 s per crawl, so 1 makes a large batch much faster at some cost in coverage |
+| `commoncrawl_timeout` | 120 | Seconds one lookup may take before that domain is skipped |
+| `commoncrawl_max_timeouts` | 3 | Lookups in a row that may time out before Common Crawl is paused |
+| `commoncrawl_timeout_pause` | 3600 | Seconds of that pause, in this process |
+| `commoncrawl_block_pause` | 86400 | Seconds not to ask after a 403, in any process; 0 ignores refusals |
+
+The 24 hours after a 403 follow the FAQ's "If your IP is temporarily blocked, please
+wait 24 hours before trying again." The FAQ does not say which status a block returns;
+treating 403 as one is our reading. The refusal's time is recorded under
+`~/.cache/piedomains/`, so a new process honors it too, and the pause's length is read
+from the setting when it is checked, so lowering it applies to a refusal already
+recorded.
 
 ## Crawling politely
 
