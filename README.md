@@ -194,8 +194,8 @@ retry = [r["url"] for r in run["results"] if r.get("retryable")]
 `browser_missing`, `no_archive_snapshot`, `archive_rate_limited`, `empty_text`,
 `missing_input_path`, `missing_screenshot`, `model_load_error`, `model_error`,
 `llm_error`, `bot_blocked`, `thin_content`, `cannot_classify`, `unknown`.
-`cannot_classify` means the live site failed and archive.org has no capture
-to fall back on; `unknown` is a failure no other code describes.
+`cannot_classify` means the live site failed and neither archive.org nor Common
+Crawl has a capture to fall back on; `unknown` is a failure no other code describes.
 
 ## Command line
 
@@ -264,6 +264,32 @@ is refused rather than passed off as the live page, and those domains report
 `cannot_classify`. Set `archive_fallback=False` to turn this off and have
 blocked domains report `bot_blocked`.
 
+## Common Crawl
+
+When archive.org has nothing either, the page is looked up in the newest of the
+last three [Common Crawl](https://commoncrawl.org/) crawls that has it, through
+`cdx-toolkit`, Common Crawl's own client. Those rows report `source="commoncrawl"`
+and the capture time in `snapshot_timestamp`. They are text only: Common Crawl
+stores pages, not renderings.
+
+Common Crawl is also asked about pages robots.txt keeps us from. Its crawler obeys
+robots.txt for itself, so a page it holds it was allowed to take, and reading
+Common Crawl's public copy asks nothing of the site.
+
+On the 1,558-domain evaluation set the newest crawl held 531 homepages. Where both
+the live fetch and Common Crawl gave a label (443 domains), accuracy was 0.770 on
+Common Crawl's copy and 0.777 live, and the two agreed on 96%. On the 49 domains
+only Common Crawl could read, accuracy was 0.816.
+
+A lookup takes 10-20 seconds, because the index server is slow. The fallback follows
+Common Crawl's [published guidance](https://commoncrawl.org/faq): one domain at a
+time, with the spacing and slow-down handling `cdx-toolkit` builds in. A lookup longer
+than `commoncrawl_timeout` (120 s) is abandoned, and Common Crawl is not asked again
+for an hour. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
+FAQ asks, recorded under `~/.cache/piedomains/` so a new process honors it too.
+`cdx-toolkit` cannot be pointed at a proxy, so with `proxy_server` set Common Crawl
+is not used. `configure(commoncrawl_fallback=False)` turns this off.
+
 ## Crawling politely
 
 The fetcher reads robots.txt through `protego`, Scrapy's parser, and obeys it
@@ -278,9 +304,9 @@ limit. Switch robots.txt off with `configure(obey_robots=False)`.
 
 Robots failures are directional. A 5xx or an unparseable robots body fails
 closed, while an unreachable host fails open, so the failure is reported as the
-host's, not as a refusal. With archive fallback on, a domain that does not resolve
-is then looked up on archive.org, and one with no capture reports `cannot_classify`
-with the DNS error in `error`.
+host's, not as a refusal. With the fallbacks on, a domain that does not resolve
+is then looked up on archive.org and Common Crawl, and one with no capture reports
+`cannot_classify` with the DNS error in `error`.
 
 ## Cookie and consent pop-ups
 

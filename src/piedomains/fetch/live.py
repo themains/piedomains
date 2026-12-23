@@ -633,7 +633,7 @@ class PlaywrightFetcher(BaseFetcher):
             # still be on archive.org, which is what the fallback is for. Refusals of
             # private addresses are final.
             if bad == ErrorCode.DNS_ERROR.value:
-                return await self._archive_fallback(refused, screenshot_path)
+                return await self._fallback(refused, screenshot_path)
             return refused
 
         why = url_refusal(url, self.config)
@@ -646,11 +646,13 @@ class PlaywrightFetcher(BaseFetcher):
             )
 
         if not await self._robots_allow(url):
-            return FetchResult(
-                url=url,
-                success=False,
-                error="disallowed by robots.txt",
-                error_code=ErrorCode.ROBOTS_BLOCKED.value,
+            return await self._fallback(
+                FetchResult(
+                    url=url,
+                    success=False,
+                    error="disallowed by robots.txt",
+                    error_code=ErrorCode.ROBOTS_BLOCKED.value,
+                )
             )
 
         try:
@@ -660,7 +662,7 @@ class PlaywrightFetcher(BaseFetcher):
 
         # Outside the browser block on purpose: the fallback launches its own
         # browser for the archived screenshot, and nesting them is needless.
-        return await self._archive_fallback(result, screenshot_path)
+        return await self._fallback(result, screenshot_path)
 
     async def _load(self, url: str, screenshot_path: str | None) -> FetchResult:
         """Load one page in a browser of its own.
@@ -708,7 +710,8 @@ class PlaywrightFetcher(BaseFetcher):
         # order of completion nor the URL can say which input a result belongs to.
         slots: list[FetchResult | None] = [None] * len(urls)
         to_fetch: list[tuple[int, str, str]] = []
-        # Names that did not resolve go to the archive with the failed fetches.
+        # Names that did not resolve, and pages robots.txt keeps us from, go to the
+        # fallbacks with the failed fetches.
         unresolved: list[tuple[int, FetchResult, str]] = []
 
         for index, (url, shot) in enumerate(zip(urls, screenshot_paths, strict=True)):
@@ -739,12 +742,14 @@ class PlaywrightFetcher(BaseFetcher):
                 continue
 
             if not await self._robots_allow(normalized_url):
-                slots[index] = FetchResult(
+                refused = FetchResult(
                     url=normalized_url,
                     success=False,
                     error="disallowed by robots.txt",
                     error_code=ErrorCode.ROBOTS_BLOCKED.value,
                 )
+                slots[index] = refused
+                unresolved.append((index, refused, shot))
                 continue
 
             to_fetch.append((index, normalized_url, shot))
@@ -861,36 +866,35 @@ class PlaywrightFetcher(BaseFetcher):
     async def _recover_batch(
         self, fetched: list[FetchResult], screenshot_paths: list[str]
     ) -> list[FetchResult]:
-        """Give each batch failure the archive can answer one archive.org attempt.
+        """Give each batch failure one try at archive.org, then Common Crawl.
 
         Runs after the live browser is down, on the same verdicts
-        :meth:`fetch_single` falls back on; it used to cover bot walls only, so a
-        batch left timeouts and certificate failures unrecovered that a single
-        fetch would have recovered. Serialized because archive.org is
-        rate-limited, and stops at the first rate-limit answer: the rest of the
-        batch would only be refused too, each after its own retries. Domains not
-        tried keep their live verdict, which says whether to retry them.
+        :meth:`fetch_single` falls back on. Serialized: both are shared services that
+        ask clients not to send requests in parallel. archive.org is dropped for the
+        rest of the batch at its first rate-limit answer, since the rest would only be
+        refused too, each after its own retries; Common Crawl paces and pauses itself
+        (:mod:`piedomains.fetch.commoncrawl`). Domains neither recovers keep their
+        verdict, which says whether to retry them.
 
         Args:
             fetched: Live results, in the order of ``screenshot_paths``.
             screenshot_paths: Where each domain's screenshot goes.
 
         Returns:
-            list[FetchResult]: ``fetched``, with recoverable failures replaced
-            by the archive's answer.
+            list[FetchResult]: ``fetched``, with recoverable failures replaced by the
+            first usable copy.
         """
+        archive_on = True
         for i, result in enumerate(fetched):
-            if result.error_code not in _ARCHIVE_RECOVERABLE:
-                continue
-            fetched[i] = await self._archive_fallback(result, screenshot_paths[i])
-            if fetched[i].archive_error_code == ErrorCode.ARCHIVE_RATE_LIMITED.value:
-                skipped = sum(
-                    r.error_code in _ARCHIVE_RECOVERABLE for r in fetched[i + 1 :]
-                )
-                logger.warning(
-                    f"archive.org is rate-limiting; skipping the archive fallback "
-                    f"for the remaining {skipped} failed domains in this batch",
-                    extra={"stage": "fetch", "source": "archive"},
-                )
-                break
+            live_code = result.error_code
+            if archive_on and live_code in _ARCHIVE_RECOVERABLE:
+                result = await self._archive_fallback(result, screenshot_paths[i])
+                if result.archive_error_code == ErrorCode.ARCHIVE_RATE_LIMITED.value:
+                    archive_on = False
+                    logger.warning(
+                        "archive.org is rate-limiting; skipping the archive fallback "
+                        "for the rest of this batch",
+                        extra={"stage": "fetch", "source": "archive"},
+                    )
+            fetched[i] = await self._commoncrawl_fallback(result, live_code)
         return fetched

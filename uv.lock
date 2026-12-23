@@ -301,6 +301,19 @@ wheels = [
 ]
 
 [[package]]
+name = "cdx-toolkit"
+version = "0.9.39"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "requests" },
+    { name = "warcio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c2/92/ab18e28629867f3af01f64974ef75075dd5775ad9cbd1dca42faba1504af/cdx_toolkit-0.9.39.tar.gz", hash = "sha256:7fd85cd5b00ec3ac57bfa21e7f70ba633e1df59760eb54dae3a85e63596af4bc", size = 92815, upload-time = "2026-06-01T11:49:02.752Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/93/22/5cda1ba55a88188b5b19ae60961244759b8b0cc5fe97fb29516afef32adf/cdx_toolkit-0.9.39-py3-none-any.whl", hash = "sha256:577ae9a9578f33ce4bae6c887074f0f70331bf4d6a66a26d1e20836b3004e431", size = 32685, upload-time = "2026-06-01T11:49:01.507Z" },
+]
+
+[[package]]
 name = "certifi"
 version = "2026.11.20"
 source = { registry = "https://pypi.org/simple" }
@@ -2116,6 +2129,7 @@ dependencies = [
     { name = "aiohttp" },
     { name = "batchlane" },
     { name = "beautifulsoup4" },
+    { name = "cdx-toolkit" },
     { name = "filelock" },
     { name = "huggingface-hub" },
     { name = "idna" },
@@ -2133,7 +2147,6 @@ dependencies = [
     { name = "torchvision" },
     { name = "trafilatura" },
     { name = "transformers" },
-    { name = "warcio" },
     { name = "wayback" },
 ]
 
@@ -2181,6 +2194,7 @@ requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.2" },
     { name = "batchlane", specifier = ">=0.2.0" },
     { name = "beautifulsoup4", specifier = ">=4.10.0" },
+    { name = "cdx-toolkit", specifier = ">=0.9.39" },
     { name = "filelock", specifier = ">=3.20" },
     { name = "huggingface-hub", specifier = ">=1.27.0,<3" },
     { name = "idna", specifier = ">=3.10" },
@@ -2198,7 +2212,6 @@ requires-dist = [
     { name = "torchvision", specifier = ">=0.21.0" },
     { name = "trafilatura", specifier = ">=2.0" },
     { name = "transformers", specifier = ">=5.0.0" },
-    { name = "warcio", specifier = ">=1.8.2" },
     { name = "wayback", specifier = ">=0.5.1" },
 ]
 

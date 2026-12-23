@@ -1,258 +1,308 @@
-#!/usr/bin/env python
+"""Tests for the Common Crawl source and fallback.
 
-"""Tests for the Common Crawl source.
-
-The index server is the reason this module is shaped the way it is: four of five probes
-during development returned 502, 504 or an HTML error page. So the tests that must always
-pass are offline, and the live one skips rather than fails when the index does not answer
--- otherwise this file goes red on someone else's machine for reasons unrelated to their
-change.
-
-The WARC fixture is built at test time by ``warcio``'s own writer. That tests the parsing
-against a real record without checking a binary into the repository, and without trusting
-a hand-written byte string to be a valid WARC.
+Offline tests stand ``cdx-toolkit`` in with a fake: the index server answered 504 for
+hours during development. What they pin down is Common Crawl's published guidance --
+one request at a time, a bounded wait, and 24 hours of silence after a 403 -- and where
+the fallback sits: after archive.org, and for robots.txt refusals too.
 """
 
-import io
+import asyncio
+import time
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import pytest
+import requests
 
-from piedomains.fetch import commoncrawl
+from piedomains.config import configure, get_config
+from piedomains.fetch import ArchiveFetcher, FetchResult, PlaywrightFetcher, commoncrawl
+from piedomains.fetch.commoncrawl import CommonCrawlFetcher, RefusedError
 from piedomains.outcomes import ErrorCode
 
-
-def warc_bytes(url="https://example.com/", body=b"<html><body>hello</body></html>"):
-    """One gzipped WARC response record, exactly as a byte-range fetch would return."""
-    from warcio.statusandheaders import StatusAndHeaders
-    from warcio.warcwriter import WARCWriter
-
-    buffer = io.BytesIO()
-    writer = WARCWriter(buffer, gzip=True)
-    record = writer.create_warc_record(
-        url,
-        "response",
-        payload=io.BytesIO(body),
-        http_headers=StatusAndHeaders(
-            "200 OK", [("Content-Type", "text/html")], protocol="HTTP/1.1"
-        ),
-    )
-    try:
-        writer.write_record(record)
-    finally:
-        # create_warc_record buffers the payload in a SpooledTemporaryFile
-        # that write_record does not close.
-        record.raw_stream.close()
-    return buffer.getvalue()
+PAGE = (
+    "<html><head><title>Example Bank</title></head><body>"
+    + " ".join(["checking savings loans mortgage rates branch"] * 20)
+    + "</body></html>"
+).encode()
 
 
-class _Response:
-    """Minimal stand-in for a requests response."""
-
-    def __init__(self, content=b"", text="", status_code=200):
-        self.content = content
-        self.text = text
-        self.status_code = status_code
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError(f"HTTP {self.status_code}")
-
-    def json(self):
-        import json
-
-        return json.loads(self.text)
+def run(coro):
+    return asyncio.run(coro)
 
 
-class TestRecordParsing(unittest.TestCase):
-    """warcio does the parsing; this pins that we hand it the right thing."""
-
-    def test_a_real_warc_record_round_trips(self):
-        body = b"<html><head><title>Fixture</title></head><body>content</body></html>"
-        raw = warc_bytes(body=body)
-        with patch("requests.get", return_value=_Response(content=raw)):
-            html = commoncrawl.fetch_record(
-                {"filename": "x.warc.gz", "offset": 0, "length": len(raw)}
-            )
-        self.assertEqual(html, body.decode())
-
-    def test_a_truncated_record_returns_none_rather_than_raising(self):
-        # A byte range that lands mid-record must not take the run down with it.
-        raw = warc_bytes()[:40]
-        with patch("requests.get", return_value=_Response(content=raw)):
-            html = commoncrawl.fetch_record(
-                {"filename": "x.warc.gz", "offset": 0, "length": 40}
-            )
-        self.assertIsNone(html)
-
-    def test_a_failed_range_request_returns_none(self):
-        with patch("requests.get", side_effect=OSError("connection reset")):
-            self.assertIsNone(
-                commoncrawl.fetch_record(
-                    {"filename": "x.warc.gz", "offset": 0, "length": 10}
-                )
-            )
+class _Capture(dict):
+    def __init__(self, timestamp, url="https://www.example.com/", body=PAGE):
+        super().__init__(timestamp=timestamp, url=url)
+        self.content = body
 
 
-class TestRecordSelection(unittest.TestCase):
-    """Which index rows are worth fetching."""
+class _Fetcher:
+    def __init__(self, captures=(), error=None):
+        self.captures, self.error, self.calls = list(captures), error, []
 
-    def test_prefers_the_site_root_over_an_article(self):
-        root = {
-            "url": "https://example.com/",
-            "status": "200",
-            "mime": "text/html",
-            "filename": "f",
-            "offset": "0",
-            "length": "1",
-        }
-        article = dict(root, url="https://example.com/news/some-story")
-        self.assertTrue(commoncrawl._is_usable(root, "example.com"))
-        # "Classify this domain" does not mean "classify a random article on it".
-        self.assertFalse(commoncrawl._is_usable(article, "example.com"))
-
-    def test_rejects_non_html_and_non_200(self):
-        base = {
-            "url": "https://example.com/",
-            "status": "200",
-            "mime": "text/html",
-            "filename": "f",
-            "offset": "0",
-            "length": "1",
-        }
-        self.assertFalse(
-            commoncrawl._is_usable(dict(base, status="404"), "example.com")
-        )
-        self.assertFalse(
-            commoncrawl._is_usable(dict(base, mime="text/plain"), "example.com")
-        )
-        # This is how a robots.txt row sneaks in -- it is 200 but not html.
-        robots = dict(base, url="https://example.com/robots.txt", mime="text/plain")
-        self.assertFalse(commoncrawl._is_usable(robots, "example.com"))
-
-    def test_rejects_a_row_missing_its_byte_range(self):
-        self.assertFalse(
-            commoncrawl._is_usable(
-                {"url": "https://example.com/", "status": "200", "mime": "text/html"},
-                "example.com",
-            )
-        )
+    def get(self, url, **params):
+        self.calls.append((url, params))
+        if self.error:
+            raise self.error
+        return self.captures
 
 
-class TestIndexResilience(unittest.TestCase):
-    """The index is unreliable, and that is the module's central assumption."""
-
-    def test_a_502_is_retried_then_gives_up_quietly(self):
-        calls = []
-
-        def flaky(*args, **kwargs):
-            calls.append(1)
-            return _Response(status_code=502)
-
-        with patch("requests.get", side_effect=flaky), patch("time.sleep"):
-            self.assertIsNone(
-                commoncrawl._query_index("CC-MAIN-2026-25", "example.com", timeout=1)
-            )
-        # Retried rather than failing on the first 502, which is what makes the feature
-        # work at all against this server.
-        self.assertEqual(len(calls), commoncrawl.INDEX_RETRIES)
-
-    def test_a_502_then_success_still_finds_the_record(self):
-        row = (
-            '{"url": "https://example.com/", "status": "200", "mime": "text/html",'
-            ' "filename": "f.warc.gz", "offset": "0", "length": "10",'
-            ' "timestamp": "20260101000000"}'
-        )
-        responses = [_Response(status_code=504), _Response(text=row)]
-        with patch("requests.get", side_effect=responses), patch("time.sleep"):
-            record = commoncrawl._query_index(
-                "CC-MAIN-2026-25", "example.com", timeout=1
-            )
-        self.assertIsNotNone(record)
-        self.assertEqual(record["timestamp"], "20260101000000")
-
-    def test_an_html_error_page_is_not_mistaken_for_records(self):
-        # The index returns an nginx error page rather than JSON often enough to matter.
-        with patch("requests.get", return_value=_Response(text="<html>502</html>")):
-            self.assertIsNone(
-                commoncrawl._query_index("CC-MAIN-2026-25", "example.com", timeout=1)
-            )
-
-    def test_no_record_maps_to_the_shared_error_code(self):
-        # Same string the R sibling uses, so results aggregate across the two.
-        self.assertEqual(commoncrawl.NO_RECORD, ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
-        self.assertEqual(commoncrawl.NO_RECORD, "no_archive_snapshot")
+def _http_error(status):
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status} error", response=response)
 
 
-class TestCrawlSelection(unittest.TestCase):
-    """Picking which crawl to ask."""
+class _Isolated(unittest.TestCase):
+    """No real fetcher, no real pause file, no pause left over between tests."""
 
     def setUp(self):
-        commoncrawl._crawls = [
-            {"id": "CC-MAIN-2026-30"},
-            {"id": "CC-MAIN-2024-10"},
-            {"id": "CC-MAIN-2020-05"},
-        ]
+        commoncrawl._fetchers.clear()
+        commoncrawl._paused_until = 0.0
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pause_file = Path(tmp.name) / "paused-until"
+        patcher = patch.object(commoncrawl, "PAUSE_FILE", self.pause_file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(setattr, commoncrawl, "_paused_until", 0.0)
 
-    def tearDown(self):
-        commoncrawl._crawls = None
+    def _with(self, fetcher):
+        return patch.object(commoncrawl, "_fetcher", return_value=fetcher)
 
-    def test_without_a_date_the_order_is_as_published(self):
-        self.assertEqual(commoncrawl.crawls_for()[0], "CC-MAIN-2026-30")
 
-    def test_with_a_date_the_nearest_crawl_comes_first(self):
-        self.assertEqual(commoncrawl.crawls_for(near="20200101")[0], "CC-MAIN-2020-05")
-        self.assertEqual(commoncrawl.crawls_for(near="20240201")[0], "CC-MAIN-2024-10")
+class TestFetchPage(_Isolated):
+    def test_the_newest_capture_wins(self):
+        old = _Capture("20260101000000", body=b"old")
+        new = _Capture("20261201000000", body=b"new")
+        with self._with(_Fetcher([new, old])):
+            found = commoncrawl.fetch_page("example.com")
+        self.assertEqual(found, ("new", "20261201000000", "https://www.example.com/"))
 
-    def test_a_year_end_date_picks_the_year_end_crawl(self):
-        # The case a month*4 approximation gets wrong: 31 December is ISO week 1 of the
-        # next year, not week 48. Ranked by that approximation a week-48 crawl came first
-        # and the genuinely closest one could fall outside the max_crawls window.
-        commoncrawl._crawls = [
-            {"id": "CC-MAIN-2025-52"},
-            {"id": "CC-MAIN-2025-48"},
-            {"id": "CC-MAIN-2025-30"},
-        ]
-        self.assertEqual(commoncrawl.crawls_for(near="20251231")[0], "CC-MAIN-2025-52")
+    def test_asks_for_the_page_that_was_requested(self):
+        cases = {
+            "Example.COM": "example.com/",
+            "https://example.com:443/a/b?x=1": "example.com/a/b?x=1",
+            "http://example.com/a": "example.com/a",
+        }
+        for typed, key in cases.items():
+            fetcher = _Fetcher()
+            with self.subTest(typed=typed), self._with(fetcher):
+                commoncrawl.fetch_page(typed)
+                self.assertEqual(fetcher.calls[0][0], key)
 
-    def test_ranking_across_a_year_boundary_uses_real_distance(self):
-        # The case the `year * 53 + week` fix still got wrong. 31 December 2025 is ISO
-        # 2026-W01, so pseudo-week arithmetic scored both of these 3 away and the stable
-        # sort kept the newest-first order -- picking the January crawl. In real days
-        # they are 19 and 16 away, so the December one is closer.
-        commoncrawl._crawls = [{"id": "CC-MAIN-2026-04"}, {"id": "CC-MAIN-2025-51"}]
-        self.assertEqual(commoncrawl.crawls_for(near="20251231")[0], "CC-MAIN-2025-51")
+    def test_a_page_on_another_port_is_not_asked_about(self):
+        fetcher = _Fetcher()
+        with self._with(fetcher):
+            self.assertIsNone(commoncrawl.fetch_page("https://example.com:8443/"))
+        self.assertEqual(fetcher.calls, [])
 
-    def test_a_malformed_week_sorts_last_rather_than_raising(self):
-        # 2025 has 52 ISO weeks, so week 53 is not a date. Rank it last; do not guess.
-        commoncrawl._crawls = [{"id": "CC-MAIN-2025-53"}, {"id": "CC-MAIN-2025-40"}]
-        self.assertEqual(commoncrawl.crawls_for(near="20251001")[0], "CC-MAIN-2025-40")
+    def test_the_filter_and_limit(self):
+        fetcher = _Fetcher()
+        with self._with(fetcher):
+            commoncrawl.fetch_page("example.com")
+        url, params = fetcher.calls[0]
+        self.assertEqual(params["filter"], ["status:200", "mime-detected:text/html"])
+        # One capture: cdx-toolkit stops at the first crawl that has it.
+        self.assertEqual(params["limit"], 1)
 
-    def test_an_unparseable_date_leaves_the_order_alone(self):
-        self.assertEqual(
-            commoncrawl.crawls_for(near="not-a-date")[0], "CC-MAIN-2026-30"
+    def test_no_capture_is_none(self):
+        with self._with(_Fetcher()):
+            self.assertIsNone(commoncrawl.fetch_page("example.com"))
+
+    def test_an_input_naming_no_host_queries_nothing(self):
+        fetcher = _Fetcher()
+        with self._with(fetcher):
+            self.assertIsNone(commoncrawl.fetch_page("not a domain"))
+        self.assertEqual(fetcher.calls, [])
+
+    def test_bytes_that_are_not_utf8_do_not_raise(self):
+        with self._with(_Fetcher([_Capture("20261201000000", body=b"ol\xe9")])):
+            html, _, _ = commoncrawl.fetch_page("example.com")
+        self.assertEqual(html, "ol\ufffd")
+
+    def test_a_403_is_a_refusal_and_other_errors_pass_through(self):
+        with self._with(_Fetcher(error=_http_error(403))):
+            self.assertRaises(RefusedError, commoncrawl.fetch_page, "example.com")
+        with self._with(_Fetcher(error=_http_error(500))):
+            self.assertRaises(requests.HTTPError, commoncrawl.fetch_page, "example.com")
+
+
+class TestFetcher(_Isolated):
+    def test_a_capture_becomes_a_commoncrawl_page(self):
+        with self._with(_Fetcher([_Capture("20261201000000")])):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertTrue(out.success, out.error)
+        self.assertEqual(out.source, "commoncrawl")
+        self.assertEqual(out.snapshot_timestamp, "20261201000000")
+        self.assertEqual(out.title, "Example Bank")
+        self.assertEqual(out.screenshot_path, "")
+
+    def test_no_capture_is_no_snapshot(self):
+        with self._with(_Fetcher()):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error_code, ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
+
+    def test_a_stub_capture_is_thin_not_content(self):
+        with self._with(_Fetcher([_Capture("20261201000000", body=b"<p>hi</p>")])):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertFalse(out.success)
+        self.assertEqual(out.error_code, ErrorCode.THIN_CONTENT.value)
+
+    def test_a_refusal_pauses_for_24_hours_on_disk(self):
+        with self._with(_Fetcher(error=_http_error(403))):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
+        until = float(self.pause_file.read_text())
+        self.assertAlmostEqual(until - time.time(), 24 * 3600, delta=60)
+
+    def test_a_proxied_run_does_not_reach_common_crawl(self):
+        before = get_config().proxy_server
+        configure(proxy_server="http://proxy.internal:3128")
+        self.addCleanup(configure, proxy_server=before)
+        fetcher = _Fetcher([_Capture("20261201000000")])
+        with self._with(fetcher):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(fetcher.calls, [])
+        self.assertFalse(out.success)
+
+    def test_while_paused_nothing_is_asked(self):
+        self.pause_file.write_text(str(time.time() + 3600))
+        fetcher = _Fetcher([_Capture("20261201000000")])
+        with self._with(fetcher):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(fetcher.calls, [])
+        self.assertIn("paused", out.error)
+
+    def test_a_slow_lookup_is_abandoned_and_pauses_the_process(self):
+        def slow(*_, **__):
+            time.sleep(2)
+
+        before = get_config().commoncrawl_timeout
+        configure(commoncrawl_timeout=0.2)
+        self.addCleanup(configure, commoncrawl_timeout=before)
+        started = time.time()
+        with patch.object(commoncrawl, "fetch_page", side_effect=slow):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertLess(time.time() - started, 1.5)
+        self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
+        self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
+        self.assertFalse(self.pause_file.exists())
+
+
+def _failed(code, domain="example.com"):
+    return FetchResult(
+        url=f"https://{domain}/", success=False, error="live failed", error_code=code
+    )
+
+
+def _page(source):
+    return FetchResult(
+        url="https://example.com/", success=True, html="<p>x</p>", source=source
+    )
+
+
+class TestFallback(unittest.TestCase):
+    """Where Common Crawl sits: after archive.org, on the same verdicts plus robots."""
+
+    def setUp(self):
+        configure(commoncrawl_fallback=True)
+        self.addCleanup(configure, commoncrawl_fallback=False)
+
+    def _chain(self, live, archive, cc):
+        with (
+            patch.object(ArchiveFetcher, "fetch_single", return_value=archive) as a,
+            patch.object(CommonCrawlFetcher, "fetch_single", return_value=cc) as c,
+        ):
+            out = run(PlaywrightFetcher()._fallback(live))
+        return out, a, c
+
+    def test_archive_first_and_common_crawl_not_asked_when_it_answers(self):
+        out, a, c = self._chain(
+            _failed(ErrorCode.BOT_BLOCKED.value), _page("archive"), None
         )
-        self.assertEqual(commoncrawl.crawls_for(near="20261301")[0], "CC-MAIN-2026-30")
+        self.assertEqual(out.source, "archive")
+        c.assert_not_called()
 
-    def test_an_unreachable_crawl_list_is_empty_not_an_error(self):
-        commoncrawl._crawls = None
-        with patch("requests.get", side_effect=OSError("down")):
-            self.assertEqual(commoncrawl.crawls_for(), [])
+    def test_common_crawl_when_archive_has_nothing(self):
+        none = _failed(ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
+        out, a, c = self._chain(
+            _failed(ErrorCode.BOT_BLOCKED.value), none, _page("commoncrawl")
+        )
+        a.assert_called_once()
+        self.assertEqual(out.source, "commoncrawl")
+        self.assertEqual(out.url, "https://example.com/")
+
+    def test_robots_refusals_skip_archive_and_go_to_common_crawl(self):
+        out, a, c = self._chain(
+            _failed(ErrorCode.ROBOTS_BLOCKED.value), None, _page("commoncrawl")
+        )
+        a.assert_not_called()
+        self.assertTrue(out.success)
+
+    def test_a_common_crawl_miss_keeps_the_verdict(self):
+        miss = _failed(ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
+        out, _, _ = self._chain(_failed(ErrorCode.ROBOTS_BLOCKED.value), None, miss)
+        self.assertEqual(out.error_code, ErrorCode.ROBOTS_BLOCKED.value)
+
+    def test_verdicts_about_the_page_itself_are_not_sent(self):
+        out, a, c = self._chain(_failed(ErrorCode.THIN_CONTENT.value), None, None)
+        a.assert_not_called()
+        c.assert_not_called()
+
+    def test_disabled_by_config(self):
+        configure(commoncrawl_fallback=False)
+        out, _, c = self._chain(_failed(ErrorCode.ROBOTS_BLOCKED.value), None, None)
+        c.assert_not_called()
+
+    def test_batch_asks_common_crawl_after_archive_stops(self):
+        limited = _failed(ErrorCode.BOT_BLOCKED.value)
+        limited.archive_error_code = ErrorCode.ARCHIVE_RATE_LIMITED.value
+        fetched = [_failed(ErrorCode.BOT_BLOCKED.value, d) for d in ("a.com", "b.com")]
+        with (
+            patch.object(
+                PlaywrightFetcher, "_archive_fallback", return_value=limited
+            ) as a,
+            patch.object(
+                CommonCrawlFetcher, "fetch_single", return_value=_page("commoncrawl")
+            ) as c,
+        ):
+            out = run(PlaywrightFetcher()._recover_batch(fetched, ["p", "q"]))
+        self.assertEqual(a.call_count, 1)
+        self.assertEqual(c.call_count, 2)
+        self.assertEqual([r.source for r in out], ["commoncrawl"] * 2)
+
+
+def test_a_text_only_page_is_served_from_the_cache(tmp_path):
+    from piedomains import DataCollector
+
+    page = FetchResult(
+        "https://a.example/", True, html=PAGE.decode(), source="commoncrawl"
+    )
+    collector = DataCollector(str(tmp_path))
+    with patch.object(collector.fetcher, "fetch_both", return_value=page) as fetch:
+        first = collector.collect(["a.example"])["domains"][0]
+        second = collector.collect(["a.example"])["domains"][0]
+    assert fetch.call_count == 1
+    assert (first["cached"], second["cached"]) == (False, True)
+    assert second["source"] == "commoncrawl"
+    assert second["image_path"] is None
 
 
 @pytest.mark.integration
 @pytest.mark.live
 class TestLive(unittest.TestCase):
-    """Skips rather than fails: the index answered 1 of 5 probes during development."""
+    """One real homepage; skips when Common Crawl does not answer in time."""
 
-    def test_a_real_lookup_if_the_index_is_up(self):
-        record = commoncrawl.find_record("bbc.com", crawl="CC-MAIN-2026-25", timeout=45)
-        if record is None:
-            self.skipTest("Common Crawl index did not answer")
-        self.assertIn("filename", record)
-        html = commoncrawl.fetch_record(record, timeout=90)
-        self.assertTrue(html and len(html) > 500)
+    def test_a_real_homepage(self):
+        out = run(CommonCrawlFetcher().fetch_single("onemainfinancial.com"))
+        if not out.success:
+            self.skipTest(f"Common Crawl did not answer: {out.error}")
+        self.assertEqual(out.source, "commoncrawl")
+        self.assertEqual(len(out.snapshot_timestamp), 14)
+        self.assertIn("OneMain", out.title)
 
 
 if __name__ == "__main__":
