@@ -347,14 +347,18 @@ class TestChild(_Isolated):
 
     def test_an_oversized_capture_is_not_sent(self):
         page = "水" * 1000
-        sent = self._run_main(found=(page, "20261201000000", "https://e/"), limit=500)
+        sent = self._run_main(
+            found=(page, "20261201000000", "https://example.com/"), limit=500
+        )
         self.assertLess(len(sent), 200)
         answer = json.loads(sent)
         self.assertEqual(answer["kind"], "too_large")
         self.assertEqual(answer["timestamp"], "20261201000000")
 
     def test_the_answer_is_utf8_whatever_the_terminal(self):
-        sent = self._run_main(found=("a+b 水", "20261201000000", "https://e/a+b"))
+        sent = self._run_main(
+            found=("a+b 水", "20261201000000", "https://example.com/a+b")
+        )
         self.assertEqual(json.loads(sent.decode("utf-8"))["found"][0], "a+b 水")
 
     def test_too_large_becomes_content_too_large(self):
