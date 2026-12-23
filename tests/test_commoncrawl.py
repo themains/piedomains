@@ -7,6 +7,8 @@ the fallback sits: after archive.org, and for robots.txt refusals too.
 """
 
 import asyncio
+import contextlib
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -68,9 +70,27 @@ class _Isolated(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(setattr, commoncrawl, "_paused_until", 0.0)
+        for name, value in (("LOOKUP_GAP", 0.0), ("_last_lookup_ended", 0.0)):
+            patcher = patch.object(commoncrawl, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _with(self, fetcher):
-        return patch.object(commoncrawl, "_fetcher", return_value=fetcher)
+        """Stand ``fetcher`` in for cdx-toolkit, and look up in this process."""
+
+        async def in_process(url, crawls, seconds):
+            return commoncrawl.fetch_page(url, crawls=crawls)
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(commoncrawl, "_fetcher", return_value=fetcher))
+        stack.enter_context(patch.object(commoncrawl, "_lookup", in_process))
+        return stack
+
+    def _worker(self, code):
+        """Run ``code`` as the lookup's child process."""
+        return patch.object(
+            commoncrawl, "_worker_argv", return_value=[sys.executable, "-c", code]
+        )
 
 
 class TestFetchPage(_Isolated):
@@ -177,20 +197,104 @@ class TestFetcher(_Isolated):
         self.assertEqual(fetcher.calls, [])
         self.assertIn("paused", out.error)
 
-    def test_a_slow_lookup_is_abandoned_and_pauses_the_process(self):
-        def slow(*_, **__):
-            time.sleep(2)
-
+    def test_a_slow_lookup_is_killed_at_the_deadline(self):
+        # The child records that it started, then would make requests for 30 s.
+        marker = self.pause_file.with_name("alive")
+        code = (
+            "import pathlib, sys, time; "
+            f"p = pathlib.Path({str(marker)!r}); p.write_text('start'); "
+            "time.sleep(30); p.write_text('outlived the deadline')"
+        )
         before = get_config().commoncrawl_timeout
-        configure(commoncrawl_timeout=0.2)
+        configure(commoncrawl_timeout=1.0)
         self.addCleanup(configure, commoncrawl_timeout=before)
         started = time.time()
-        with patch.object(commoncrawl, "fetch_page", side_effect=slow):
+        with self._worker(code):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
-        self.assertLess(time.time() - started, 1.5)
+        self.assertLess(time.time() - started, 5)
         self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
         self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
         self.assertFalse(self.pause_file.exists())
+        # Killed, not abandoned: nothing runs on after the deadline.
+        time.sleep(1)
+        self.assertEqual(marker.read_text(), "start")
+
+    def test_a_refusal_from_the_child_is_kept(self):
+        code = (
+            "import json; "
+            "print(json.dumps({'kind': 'refused', 'detail': '403 Forbidden'}))"
+        )
+        with self._worker(code):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
+        self.assertTrue(self.pause_file.exists())
+
+    def test_the_child_looks_the_page_up(self):
+        """The real child process, with no network: an input naming no host."""
+        found = run(commoncrawl._lookup("not a domain", 3, 30))
+        self.assertIsNone(found)
+
+    def test_lookups_never_overlap(self):
+        active, peak = 0, 0
+
+        async def lookup(url, crawls, seconds):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.05)
+            active -= 1
+
+        async def both():
+            await asyncio.gather(
+                CommonCrawlFetcher().fetch_single("a.example"),
+                CommonCrawlFetcher().fetch_single("b.example"),
+            )
+
+        with patch.object(commoncrawl, "_lookup", lookup):
+            run(both())
+        self.assertEqual(peak, 1)
+
+    def test_a_refusal_stops_the_lookup_waiting_behind_it(self):
+        calls = []
+
+        async def lookup(url, crawls, seconds):
+            calls.append(url)
+            await asyncio.sleep(0.05)
+            raise RefusedError("403")
+
+        async def both():
+            return await asyncio.gather(
+                CommonCrawlFetcher().fetch_single("a.example"),
+                CommonCrawlFetcher().fetch_single("b.example"),
+            )
+
+        with patch.object(commoncrawl, "_lookup", lookup):
+            run(both())
+        self.assertEqual(len(calls), 1)
+
+
+class TestCrawlSelection(unittest.TestCase):
+    """The crawl count, read by the real cdx-toolkit against a made-up crawl list."""
+
+    def test_the_newest_n_crawls_are_asked(self):
+        import cdx_toolkit
+
+        crawls = [
+            f"https://index.commoncrawl.org/CC-MAIN-2026-{w:02d}-index"
+            for w in range(1, 13)
+        ]
+        for n in (1, 3, 10, 12):
+            commoncrawl._fetchers.clear()
+            with (
+                self.subTest(n=n),
+                patch.object(
+                    cdx_toolkit, "get_cc_endpoints", return_value=sorted(crawls)
+                ),
+            ):
+                selected = commoncrawl._fetcher(n).customize_index_list({})
+                self.assertEqual(len(selected), n)
+                self.assertIn(crawls[-1], selected)
+        commoncrawl._fetchers.clear()
 
 
 def _failed(code, domain="example.com"):
@@ -248,6 +352,24 @@ class TestFallback(unittest.TestCase):
         out, _, _ = self._chain(_failed(ErrorCode.ROBOTS_BLOCKED.value), None, miss)
         self.assertEqual(out.error_code, ErrorCode.ROBOTS_BLOCKED.value)
 
+    def test_an_unanswered_lookup_keeps_the_domain_retryable(self):
+        # archive.org's miss makes the verdict terminal; Common Crawl never answered.
+        archive_miss = _failed(ErrorCode.NO_ARCHIVE_SNAPSHOT.value)
+        for cc_code in (ErrorCode.TIMEOUT.value, ErrorCode.CONNECTION_ERROR.value):
+            with self.subTest(cc=cc_code):
+                out, _, _ = self._chain(
+                    _failed(ErrorCode.DNS_ERROR.value), archive_miss, _failed(cc_code)
+                )
+                self.assertEqual(out.error_code, ErrorCode.DNS_ERROR.value)
+
+    def test_a_definite_miss_everywhere_is_cannot_classify(self):
+        out, _, _ = self._chain(
+            _failed(ErrorCode.DNS_ERROR.value),
+            _failed(ErrorCode.NO_ARCHIVE_SNAPSHOT.value),
+            _failed(ErrorCode.NO_ARCHIVE_SNAPSHOT.value),
+        )
+        self.assertEqual(out.error_code, ErrorCode.CANNOT_CLASSIFY.value)
+
     def test_verdicts_about_the_page_itself_are_not_sent(self):
         out, a, c = self._chain(_failed(ErrorCode.THIN_CONTENT.value), None, None)
         a.assert_not_called()
@@ -294,6 +416,19 @@ def test_a_text_only_page_is_served_from_the_cache(tmp_path):
     assert (first["cached"], second["cached"]) == (False, True)
     assert second["source"] == "commoncrawl"
     assert second["image_path"] is None
+
+
+def test_a_stray_screenshot_beside_a_text_only_live_record_is_no_hit(tmp_path):
+    from piedomains import DataCollector
+
+    page = FetchResult("https://a.example/", True, html=PAGE.decode(), source="live")
+    collector = DataCollector(str(tmp_path))
+    with patch.object(collector.fetcher, "fetch_both", return_value=page) as fetch:
+        collector.collect(["a.example"])
+        (tmp_path / "images" / "a.example.png").write_bytes(b"not this page")
+        again = collector.collect(["a.example"])["domains"][0]
+    assert fetch.call_count == 2
+    assert again["cached"] is False
 
 
 @pytest.mark.integration

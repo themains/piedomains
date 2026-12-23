@@ -36,6 +36,11 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
     }
 )
 
+#: Common Crawl outcomes that say nothing about whether it holds the page.
+_UNANSWERED: frozenset[str] = frozenset(
+    {ErrorCode.TIMEOUT.value, ErrorCode.CONNECTION_ERROR.value}
+)
+
 #: Verdicts Common Crawl may answer: everything archive.org may, plus a robots.txt
 #: refusal. Common Crawl's own crawler obeys robots.txt for itself, so a capture it
 #: holds was taken with the site's permission; reading it from Common Crawl's public
@@ -421,6 +426,15 @@ class BaseFetcher:
                 extra={"domain": domain, "stage": "fetch", "source": "commoncrawl"},
             )
             result.error = f"{result.error}; {recovered.error}"
+            # archive.org's miss made the verdict terminal before Common Crawl was
+            # asked. If Common Crawl could not answer at all (timeout, refusal, pause),
+            # the question is still open, so the live verdict, which says whether to
+            # retry, comes back.
+            if (
+                result.error_code == ErrorCode.CANNOT_CLASSIFY.value
+                and recovered.error_code in _UNANSWERED
+            ):
+                result.error_code = live_code
             return result
         logger.info(
             f"{domain}: recovered from Common Crawl capture "

@@ -18,12 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to take them. On 1,558 evaluation domains: 531 captured; 0.770 accuracy on Common
   Crawl's copy vs 0.777 live where both labeled (443); 0.816 on the 49 only Common
   Crawl could read. Follows Common Crawl's published guidance: one domain at a time;
-  abandoned after `commoncrawl_timeout` (120 s), then paused for an hour; a 403 pauses
-  it for 24 hours across processes. Settings: `commoncrawl_fallback`,
+  each lookup in its own process, killed after `commoncrawl_timeout` (120 s), then
+  paused for an hour; a 403 pauses it for 24 hours across processes. A domain Common
+  Crawl could not answer for keeps its retryable live verdict. Settings: `commoncrawl_fallback`,
   `commoncrawl_crawls`, `commoncrawl_timeout`. Not used when `proxy_server` is set,
   since `cdx-toolkit` cannot be pointed at a proxy.
   A Common Crawl page is served from the cache without a screenshot; other text-only
   pages are still refetched so their screenshot can be retried.
+
+### Removed
+- `piedomains.fetch.commoncrawl`'s unreleased lookup API, never wired into the
+  pipeline: `CommonCrawlRecord`, `crawls_for`, `fetch_record`, `find_record`, and
+  `fetch_page`'s `near`, `crawl` and `timeout` arguments. Use `CommonCrawlFetcher`;
+  `fetch_page(url, crawls=3)` now returns `None` on a miss instead of a tuple of Nones.
+- With `archive_fallback=False` alone, a bot-walled domain no longer always reports
+  `bot_blocked`: Common Crawl may recover it. Set `commoncrawl_fallback=False` too.
 
 ### Fixed
 - **The archive.org fallback no longer loses every domain that meets a refusal.**
@@ -34,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and stops only after `archive_unavailable_wait` seconds (600) with no answer.
   On 59 of those domains, refusals fell from 27 to 1 and recovered pages rose from 15
   to 25.
+- The wait counts the time spent asking as well as the pauses, and the last pause is
+  cut to what is left, so a batch waits the whole budget. The pauses apply to batches
+  (more than `batch_size` domains, 10 by default), restarting for each chunk.
 - Archive searches are paced at 24 a minute (`archive_search_rate=0.4`), down from 60:
   the `wayback` library's default since it matched archive.org's hard limits.
 

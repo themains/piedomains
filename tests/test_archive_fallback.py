@@ -218,9 +218,12 @@ class TestFallbackTriggers(unittest.TestCase):
             patch("piedomains.fetch.live.asyncio.sleep") as sleep,
         ):
             out = run(fetcher._recover_batch(self._batch(4), ["p"] * 4))
-        # 60 + 120 fit in 300 seconds; 240 more would not.
-        self.assertEqual([c.args[0] for c in sleep.call_args_list], [60, 120])
-        self.assertEqual(archive.call_count, 3)
+        # 60 + 120, then the last pause is cut to the ~120 seconds left: the batch
+        # waits the whole budget, and asks once more at its end.
+        naps = [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual(naps[:2], [60, 120])
+        self.assertAlmostEqual(sum(naps), 300, delta=1)
+        self.assertEqual(archive.call_count, 4)
         # Every domain keeps its retryable live verdict, and retries do not pile up
         # copies of the archive's error.
         self.assertEqual({r.error_code for r in out}, {ErrorCode.TIMEOUT.value})

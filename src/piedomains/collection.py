@@ -313,8 +313,10 @@ class DataCollector:
         if not isinstance(saved["date_time_collected"], str):
             return False
         try:
-            # A Common Crawl page records no image checksum and has no image to read.
-            image = _sha256(image_file) if saved["sha256"][1] is not None else None
+            # A Common Crawl page has no image to read. Every other record must match
+            # its image, so a stray file beside a text-only record is no hit.
+            text_only = saved["source"] == "commoncrawl"
+            image = None if text_only else _sha256(image_file)
             return saved["sha256"] == [_sha256(html_file), image]
         except (OSError, TypeError, IndexError, KeyError):
             return False

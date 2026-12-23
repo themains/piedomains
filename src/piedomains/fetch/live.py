@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -904,6 +905,7 @@ class PlaywrightFetcher(BaseFetcher):
             live_code = result.error_code
             if archive_on and live_code in _ARCHIVE_RECOVERABLE:
                 while True:
+                    started = time.monotonic()
                     # A copy, because the fallback writes the archive's error onto it.
                     answer = await self._archive_fallback(
                         replace(result), screenshot_paths[i]
@@ -911,7 +913,9 @@ class PlaywrightFetcher(BaseFetcher):
                     if answer.archive_error_code not in unavailable:
                         waited, pause = 0.0, _ARCHIVE_FIRST_PAUSE
                         break
-                    if waited + pause > budget:
+                    # The stretch counts the time spent asking as well as the pauses.
+                    waited += time.monotonic() - started
+                    if waited >= budget:
                         archive_on = False
                         logger.warning(
                             f"archive.org is still unavailable after {waited:.0f}s; "
@@ -919,12 +923,15 @@ class PlaywrightFetcher(BaseFetcher):
                             extra={"stage": "fetch", "source": "archive"},
                         )
                         break
+                    # The last pause is cut to what is left, so the batch waits the
+                    # whole budget rather than giving up a pause early.
+                    nap = min(pause, budget - waited)
                     logger.info(
-                        f"archive.org is unavailable; pausing {pause:.0f}s",
+                        f"archive.org is unavailable; pausing {nap:.0f}s",
                         extra={"stage": "fetch", "source": "archive"},
                     )
-                    await asyncio.sleep(pause)
-                    waited += pause
+                    await asyncio.sleep(nap)
+                    waited += nap
                     pause *= 2
                 result = answer
             fetched[i] = await self._commoncrawl_fallback(result, live_code)

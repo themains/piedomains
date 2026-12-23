@@ -11,12 +11,13 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
 (https://commoncrawl.org/faq, https://status.commoncrawl.org/):
 
 - **Sleep between calls, one at a time.** cdx-toolkit spaces requests to each host
-  (1 s to the index, 0.55 s to the data), and the fallback asks for one domain at a
-  time, never in parallel.
+  (1 s to the index, 0.55 s to the data), and a process-wide lock lets one lookup run
+  at a time, whichever fetcher or event loop asks.
 - **A 503 means slow down.** cdx-toolkit waits and retries with doubling sleeps,
-  without a limit. A classification run cannot wait without a limit, so a lookup
-  that outlasts ``commoncrawl_timeout`` is abandoned and Common Crawl is not asked
-  again for an hour in this process.
+  without a limit. A classification run cannot wait without a limit, so each lookup
+  runs in its own Python process, killed at ``commoncrawl_timeout``: no request
+  outlives the deadline, which a thread could not promise. Common Crawl is then not
+  asked again for an hour in this process.
 - **A blocked address waits 24 hours.** Common Crawl's rate limiting answers 403. On
   one, the pause is written to disk, so a new process does not try again for 24 hours.
 """
@@ -24,11 +25,11 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import json
 import os
+import sys
 import threading
 import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -55,6 +56,12 @@ PAUSE_FILE = (
 
 _paused_until = 0.0
 _fetchers: dict[int, Any] = {}
+#: One lookup at a time across every fetcher and event loop in the process.
+_one_at_a_time = threading.Lock()
+#: cdx-toolkit spaces requests within a process, and each lookup is a new process, so
+#: the spacing between lookups is kept here: at least its 1 s index interval.
+LOOKUP_GAP = 1.0
+_last_lookup_ended = 0.0
 
 
 class RefusedError(RuntimeError):
@@ -92,7 +99,7 @@ def pause(seconds: float, *, persist: bool = False) -> None:
 
 
 def _fetcher(crawls: int) -> Any:
-    """One ``CDXFetcher`` per crawl count; it reads the crawl list once, on creation.
+    """One ``CDXFetcher`` per crawl count. The crawl list is cached on disk by it.
 
     Args:
         crawls: How many of the newest crawls to search.
@@ -103,7 +110,9 @@ def _fetcher(crawls: int) -> Any:
     if crawls not in _fetchers:
         import cdx_toolkit
 
-        _fetchers[crawls] = cdx_toolkit.CDXFetcher(source="cc", crawl=str(crawls))
+        # A one-element list: cdx-toolkit reads a bare "10" as the crawl names "1"
+        # and "0".
+        _fetchers[crawls] = cdx_toolkit.CDXFetcher(source="cc", crawl=[str(crawls)])
     return _fetchers[crawls]
 
 
@@ -171,42 +180,72 @@ def fetch_page(url: str, *, crawls: int = 3) -> tuple[str, str, str] | None:
     return html, str(best["timestamp"]), str(best["url"])
 
 
-async def _with_deadline(work: Callable[[], Any], seconds: float) -> Any:
-    """Run blocking work in a thread, giving up on it after ``seconds``.
-
-    A daemon thread rather than ``asyncio.to_thread``: the default executor is joined
-    when the event loop closes, so an abandoned lookup would hold up the caller's run
-    anyway. The abandoned thread keeps cdx-toolkit's pacing until it ends.
+def _worker_argv(url: str, crawls: int) -> list[str]:
+    """The command that looks one page up in a separate process.
 
     Args:
-        work: The blocking call.
+        url: The page.
+        crawls: How many of the newest crawls to search.
+
+    Returns:
+        list[str]: The argv.
+    """
+    entry = "import sys; from piedomains.fetch.commoncrawl import _main; _main(sys.argv[1:])"
+    return [sys.executable, "-c", entry, url, str(crawls)]
+
+
+async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str] | None:
+    """Run :func:`fetch_page` in a child process, killed at ``seconds``.
+
+    Args:
+        url: The page.
+        crawls: How many of the newest crawls to search.
         seconds: The deadline.
 
     Returns:
-        Any: What ``work`` returned. ``TimeoutError`` when the deadline passes.
+        tuple[str, str, str] | None: What :func:`fetch_page` returned. Its errors are
+        raised here: ``RefusedError`` for a 403, ``TimeoutError`` past the deadline,
+        ``RuntimeError`` otherwise.
     """
-    loop = asyncio.get_running_loop()
-    future: asyncio.Future[Any] = loop.create_future()
+    proc = await asyncio.create_subprocess_exec(
+        *_worker_argv(url, crawls),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), seconds)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        raise RuntimeError(f"lookup process exited with {proc.returncode}") from None
+    if answer["kind"] == "refused":
+        raise RefusedError(answer["detail"])
+    if answer["kind"] == "error":
+        raise RuntimeError(answer["detail"])
+    found = answer["found"]
+    return None if found is None else (found[0], found[1], found[2])
 
-    def settle(value: Any, error: BaseException | None) -> None:
-        if future.done():
-            return
-        if error is None:
-            future.set_result(value)
-        else:
-            future.set_exception(error)
 
-    def run() -> None:
-        try:
-            outcome: tuple[Any, BaseException | None] = (work(), None)
-        except Exception as exc:
-            outcome = (None, exc)
-        # The loop may have closed after the deadline passed.
-        with contextlib.suppress(RuntimeError):
-            loop.call_soon_threadsafe(settle, *outcome)
+def _main(argv: list[str]) -> None:
+    """Child-process entry point: look one page up, print the answer as JSON.
 
-    threading.Thread(target=run, daemon=True, name="commoncrawl").start()
-    return await asyncio.wait_for(future, seconds)
+    Args:
+        argv: ``[url, crawls]``.
+    """
+    try:
+        answer: dict[str, Any] = {
+            "kind": "ok",
+            "found": fetch_page(argv[0], crawls=int(argv[1])),
+        }
+    except RefusedError as exc:
+        answer = {"kind": "refused", "detail": str(exc)}
+    except Exception as exc:
+        answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
+    sys.stdout.write(json.dumps(answer))
 
 
 class CommonCrawlFetcher(BaseFetcher):
@@ -237,17 +276,38 @@ class CommonCrawlFetcher(BaseFetcher):
             result.error = "Common Crawl is not used when proxy_server is set"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
+        while not _one_at_a_time.acquire(blocking=False):
+            await asyncio.sleep(0.05)
+        try:
+            return await self._fetch_locked(url, result)
+        finally:
+            _one_at_a_time.release()
+
+    async def _fetch_locked(self, url: str, result: FetchResult) -> FetchResult:
+        """The lookup, with the lock held.
+
+        Args:
+            url: The page.
+            result: The record to fill.
+
+        Returns:
+            FetchResult: The outcome.
+        """
+        # Checked with the lock held, so a refusal the previous lookup met counts.
         until = paused_until()
         if time.time() < until:
             result.error = f"Common Crawl paused until {time.ctime(until)}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
 
+        global _last_lookup_ended
+        await asyncio.sleep(
+            max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
+        )
         config = self.config
         try:
-            found = await _with_deadline(
-                lambda: fetch_page(url, crawls=config.commoncrawl_crawls),
-                config.commoncrawl_timeout,
+            found = await _lookup(
+                url, config.commoncrawl_crawls, config.commoncrawl_timeout
             )
         except TimeoutError:
             pause(TIMEOUT_PAUSE)
@@ -271,9 +331,11 @@ class CommonCrawlFetcher(BaseFetcher):
             result.error = f"Common Crawl error: {exc}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
+        finally:
+            _last_lookup_ended = time.monotonic()
 
         if found is None:
-            result.error = "no Common Crawl capture of the homepage"
+            result.error = "no Common Crawl capture of the page"
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
         html, result.snapshot_timestamp, captured = found

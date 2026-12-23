@@ -261,8 +261,8 @@ for r in run["results"]:
 Which domains hit a wall changes week to week, so `source` is worth reading
 rather than assuming. A capture older than `archive_max_age_days` (default 365)
 is refused rather than passed off as the live page, and those domains report
-`cannot_classify`. Set `archive_fallback=False` to turn this off and have
-blocked domains report `bot_blocked`.
+`cannot_classify`. Set `archive_fallback=False` and `commoncrawl_fallback=False` to
+turn both fallbacks off and have blocked domains report `bot_blocked`.
 
 ## Common Crawl
 
@@ -282,10 +282,12 @@ Common Crawl's copy and 0.777 live, and the two agreed on 96%. On the 49 domains
 only Common Crawl could read, accuracy was 0.816.
 
 A lookup takes 10-20 seconds, because the index server is slow. The fallback follows
-Common Crawl's [published guidance](https://commoncrawl.org/faq): one domain at a
-time, with the spacing and slow-down handling `cdx-toolkit` builds in. A lookup longer
-than `commoncrawl_timeout` (120 s) is abandoned, and Common Crawl is not asked again
-for an hour. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
+Common Crawl's [published guidance](https://commoncrawl.org/faq): one lookup at a time
+in the process, at least a second apart, with the spacing and slow-down handling
+`cdx-toolkit` builds in. Each lookup runs in its own Python process, and one longer
+than `commoncrawl_timeout` (120 s) is killed, so no request outlives it; Common Crawl
+is then not asked again for an hour. If Common Crawl could not answer (timeout, refusal,
+pause), the domain keeps its retryable live verdict rather than `cannot_classify`. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
 FAQ asks, recorded under `~/.cache/piedomains/` so a new process honors it too.
 `cdx-toolkit` cannot be pointed at a proxy, so with `proxy_server` set Common Crawl
 is not used. `configure(commoncrawl_fallback=False)` turns this off.
@@ -374,15 +376,19 @@ cache/html/cnn.com@20150101.html   # 2015 snapshot
 
 The cache holds one copy of each page and date. Fetching a page again replaces that
 copy. This happens with `use_cache=False`, and whenever the cached copy lacks its HTML
-or its screenshot, even if the run needs only the one it has. A collection saved earlier
+or its screenshot, even if the run needs only the one it has. A page from Common
+Crawl is the exception: it never has a screenshot, so it is served without one. A collection saved earlier
 points to the same files, so classifying it again reads the new content, with no
 warning. To reproduce a result later, give each collection its own `cache_dir`.
 
 archive.org refuses connections for about a minute at a time when it is busy or is
 slowing a client down. A batch then pauses, 60 seconds and doubling, and asks about the
 same domain again. It stops asking only after archive.org has given no answer at all for
-`archive_unavailable_wait` seconds (600 by default); the domains not tried keep their
-live, retryable verdict. Searches are paced at 24 a minute, the `wayback` library's own
+`archive_unavailable_wait` seconds (600 by default), counting the pauses and the time
+spent asking; the domains not tried keep their live, retryable verdict and still go to
+Common Crawl. The pauses apply to a batch, which `classify()` uses for more than
+`batch_size` domains (10 by default) and restarts for each chunk of that size; a
+smaller run asks archive.org once per domain. Searches are paced at 24 a minute, the `wayback` library's own
 default.
 
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
