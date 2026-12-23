@@ -204,6 +204,13 @@ class Config(BaseSettings):
     # hour. One slow answer is one domain's problem; a run of them means the index
     # server is overloaded, and waiting on it would stall the batch.
     commoncrawl_max_timeouts: Annotated[int, Field(ge=1)] = 3
+    # Seconds Common Crawl is not asked after those timeouts, in this process.
+    commoncrawl_timeout_pause: Annotated[float, Field(ge=0)] = 3600.0
+    # Seconds Common Crawl is not asked after it refuses us (403), in any process. Its
+    # FAQ: "If your IP is temporarily blocked, please wait 24 hours before trying
+    # again." The FAQ does not name the status a block returns; 403 is what its
+    # rate limiting answers. 0 ignores refusals, including one already recorded.
+    commoncrawl_block_pause: Annotated[float, Field(ge=0)] = 24 * 3600.0
 
     # Resource types the browser does not load.
     block_resources: list[str] = ["media", "video", "font", "websocket", "manifest"]

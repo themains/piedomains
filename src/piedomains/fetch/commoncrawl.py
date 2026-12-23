@@ -19,9 +19,10 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
   ends itself at that deadline or when its parent dies, so no request outlives the
   deadline, which a thread could not promise. That domain is given up on; after
   ``commoncrawl_max_timeouts`` lookups in a row time out, Common Crawl is not asked
-  again for an hour in this process.
-- **A blocked address waits 24 hours.** Common Crawl's rate limiting answers 403. On
-  one, the pause is written to disk, so a new process does not try again for 24 hours.
+  again in this process for ``commoncrawl_timeout_pause`` seconds.
+- **A blocked address waits 24 hours** (``commoncrawl_block_pause``). The FAQ gives
+  the 24 hours but not the status a block returns; we take Common Crawl's 403 as one.
+  The refusal's time is written to disk, so a new process honors it too.
 """
 
 from __future__ import annotations
@@ -46,19 +47,18 @@ logger = get_logger(__name__)
 
 __all__ = ["CommonCrawlFetcher", "fetch_page"]
 
-#: After ``commoncrawl_max_timeouts`` lookups in a row outlast the deadline: Common
-#: Crawl is overloaded, so stop asking.
-TIMEOUT_PAUSE = 3600.0
-#: After a 403: the FAQ's "wait 24 hours before trying again".
-BLOCK_PAUSE = 24 * 3600.0
-#: Survives the process, so a rerun honors a block too.
-PAUSE_FILE = (
+#: When Common Crawl last refused us. Survives the process, so a rerun honors a block
+#: too. The time of the refusal is kept, not the end of the pause, so the pause's
+#: length is whatever ``commoncrawl_block_pause`` says when it is checked.
+REFUSED_FILE = (
     Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     / "piedomains"
-    / "commoncrawl-paused-until"
+    / "commoncrawl-refused-at"
 )
 
+#: Until when this process does not ask, after lookups in a row timed out.
 _paused_until = 0.0
+_refused_at = 0.0
 #: Lookups in a row that timed out. An answer resets it; an unexplained error does not,
 #: since it says nothing about whether the server is keeping up.
 _timeouts_in_a_row = 0
@@ -89,37 +89,55 @@ class TooLargeError(RuntimeError):
         self.timestamp = timestamp
 
 
-def paused_until() -> float:
-    """When Common Crawl may next be asked, as a Unix time.
+def refused_at() -> float:
+    """When Common Crawl last refused us, here or in another process.
 
     Returns:
-        float: The later of this process's pause and the one on disk.
+        float: A Unix time, or 0 if it never has.
     """
     try:
-        on_disk = float(PAUSE_FILE.read_text())
+        on_disk = float(REFUSED_FILE.read_text())
     except (OSError, ValueError):
         on_disk = 0.0
-    return max(_paused_until, on_disk)
+    return max(_refused_at, on_disk)
 
 
-def pause(seconds: float, *, persist: bool = False) -> None:
-    """Stop asking Common Crawl for a while.
+def paused_until(block_pause: float) -> float:
+    """When Common Crawl may next be asked, as a Unix time.
+
+    Args:
+        block_pause: Seconds to wait after a refusal (``commoncrawl_block_pause``).
+
+    Returns:
+        float: The later of this process's timeout pause and the end of the wait
+        after the last refusal.
+    """
+    refused = refused_at()
+    return max(_paused_until, refused + block_pause if refused else 0.0)
+
+
+def pause(seconds: float) -> None:
+    """Stop asking Common Crawl for a while, in this process.
 
     Args:
         seconds: How long.
-        persist: Also record it on disk, for other processes.
     """
     global _paused_until
     _paused_until = max(_paused_until, time.time() + seconds)
-    if persist:
-        try:
-            PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            # Written whole and renamed, so a reader never sees half a number.
-            partial = PAUSE_FILE.with_name(f"{PAUSE_FILE.name}.{os.getpid()}")
-            partial.write_text(str(max(_paused_until, paused_until())))
-            partial.replace(PAUSE_FILE)
-        except OSError as exc:
-            logger.warning(f"Could not record the Common Crawl pause: {exc}")
+
+
+def record_refusal() -> None:
+    """Record, here and on disk for other processes, that Common Crawl refused us."""
+    global _refused_at
+    _refused_at = max(time.time(), refused_at())
+    try:
+        REFUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        # Written whole and renamed, so a reader never sees half a number.
+        partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
+        partial.write_text(str(_refused_at))
+        partial.replace(REFUSED_FILE)
+    except OSError as exc:
+        logger.warning(f"Could not record the Common Crawl refusal: {exc}")
 
 
 def _fetcher(crawls: int) -> Any:
@@ -340,7 +358,7 @@ def _main(argv: list[str]) -> None:
     except RefusedError as exc:
         # Recorded here, the moment it is known: the parent may kill this process
         # before it reads the answer.
-        pause(BLOCK_PAUSE, persist=True)
+        record_refusal()
         answer = {"kind": "refused", "detail": str(exc)}
     except Exception as exc:
         answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
@@ -396,7 +414,7 @@ class CommonCrawlFetcher(BaseFetcher):
             FetchResult: The outcome.
         """
         # Checked with the lock held, so a refusal the previous lookup met counts.
-        until = paused_until()
+        until = paused_until(self.config.commoncrawl_block_pause)
         if time.time() < until:
             result.error = f"Common Crawl paused until {time.ctime(until)}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
@@ -407,7 +425,7 @@ class CommonCrawlFetcher(BaseFetcher):
             max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
         )
         # Again after the gap: another process may have met a refusal meanwhile.
-        until = paused_until()
+        until = paused_until(self.config.commoncrawl_block_pause)
         if time.time() < until:
             result.error = f"Common Crawl paused until {time.ctime(until)}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
@@ -424,11 +442,11 @@ class CommonCrawlFetcher(BaseFetcher):
             _timeouts_in_a_row += 1
             if _timeouts_in_a_row >= config.commoncrawl_max_timeouts:
                 _timeouts_in_a_row = 0
-                pause(TIMEOUT_PAUSE)
+                pause(config.commoncrawl_timeout_pause)
                 logger.warning(
                     f"{config.commoncrawl_max_timeouts} Common Crawl lookups in a row "
                     f"took over {config.commoncrawl_timeout:.0f}s; not asking it again "
-                    f"for an hour"
+                    f"for {config.commoncrawl_timeout_pause:.0f}s"
                 )
             else:
                 logger.warning(
@@ -446,10 +464,10 @@ class CommonCrawlFetcher(BaseFetcher):
             return result
         except RefusedError as exc:
             _timeouts_in_a_row = 0
-            pause(BLOCK_PAUSE, persist=True)
+            record_refusal()
             logger.warning(
-                f"Common Crawl refused us ({exc}); not asking it again for 24 hours, "
-                f"as its FAQ asks. Delete {PAUSE_FILE} to override."
+                f"Common Crawl refused us ({exc}); not asking it again for "
+                f"{config.commoncrawl_block_pause:.0f}s (commoncrawl_block_pause)"
             )
             result.error = "Common Crawl refused the request (403)"
             result.error_code = ErrorCode.CONNECTION_ERROR.value

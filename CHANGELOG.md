@@ -12,7 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for an hour.** The hour's pause now follows `commoncrawl_max_timeouts` (new
   setting, default 3) lookups in a row that time out; any answer resets the count.
   In the 0.19.0 evaluation, single timeouts kept Common Crawl paused for most of the
-  run, and it recovered no page. A 403 still pauses it for 24 hours.
+  run, and it recovered no page.
+- **Every Common Crawl pause is a setting.** `commoncrawl_timeout_pause` (3600 s)
+  and `commoncrawl_block_pause` (86400 s, the FAQ's "wait 24 hours" for a blocked
+  address; 0 ignores refusals) join `commoncrawl_max_timeouts`. A refusal is now
+  recorded on disk as the time it happened, so a changed setting applies to it.
 
 ## [0.19.0] - 2026-12-22
 
