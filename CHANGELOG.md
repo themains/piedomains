@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   149 to 151 of 200, one new `adult` false positive; no class lower. The model was
   not retrained, and a retrain builds its text the same way.
   - Only http(s) and relative links count, in any letter case; not links inside a
-    consent notice the fetcher dismissed, nor ones written with extra slashes that
-    point at another site (`///other.example/x`).
+    consent notice the fetcher dismissed, nor ones a browser reads as another site
+    (`///other.example/x`, `http:other.example/x`).
   - No thin-page floor counts them (live fetch, archive and Common Crawl captures,
     the classifier, training), so a page of links with no text is still thin
     everywhere; training's parked and unavailable checks, which gate on length,
@@ -43,14 +43,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   address; 0 ignores refusals) join `commoncrawl_max_timeouts`. A refusal is now
   recorded on disk as the time it happened (the lookup process's own time, not when
   it was handled), so a changed setting applies to it. It lives in
-  `~/.cache/piedomains/commoncrawl-refused-at`, written under a file lock so two
-  processes recording at once keep the later one; 0.19.0's
+  `~/.cache/piedomains/commoncrawl-refused-at`, written under a file lock (waited
+  on for at most a second) so two processes recording at once keep the later one; 0.19.0's
   `commoncrawl-paused-until` is no longer read.
 
+### Changed
+- **Log lines hide the query string of every URL** (`https://shop.example/p?***`),
+  as they already hid user names and passwords. A query can carry a session or
+  reset token, and the host and path say which page it was. The shared filter
+  covers every module and the caller's own handlers, so no single log line has to
+  remember. Common Crawl's errors also give the error type and HTTP status rather
+  than requests' message.
+
 ### Fixed
-- Common Crawl's warnings and errors name the domain and the HTTP status, never the
-  request URL. Since 0.19.0 the 403 warning repeated requests' message, which holds
-  the index URL and so the page's query string, which can carry a token.
+- A query string reached the log through Common Crawl's 403 warning and its
+  thin-capture warning (both since 0.19.0).
 
 ## [0.19.0] - 2026-12-22
 

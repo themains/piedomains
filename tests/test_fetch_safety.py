@@ -158,7 +158,6 @@ class TestCredentialsAreRedactedInLogs(unittest.TestCase):
         for text in (
             "see https://shop.example/a@b",
             "no file html/paper.example@20100101.html",
-            "fetched https://shop.example/?mail=a@b.example at 10:30",
             "ask reader@shop.example",
         ):
             with self.subTest(text=text):
@@ -185,3 +184,26 @@ class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):
             out = run(ArchiveFetcher("20260101").fetch_single("https://shop.example/"))
         self.assertEqual(out.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
         parse.assert_not_called()
+
+
+class TestQueryRedaction(unittest.TestCase):
+    """A query can carry a token; no log line needs it."""
+
+    def test_queries_are_hidden_and_the_rest_kept(self):
+        cases = {
+            "https://example.org/p?token=S: thin": "https://example.org/p?*** thin",
+            "https://u:p@x.org/a?b=1#f": "https://***@x.org/a?***#f",
+            "example.org/p?token=S": "example.org/p?***",
+            "url=example.org%2Fp%3Ftoken%3DS": "url=example.org%2Fp?***",
+            "https://example.org:bad/p?token=S": "https://example.org:bad/p?***",
+            "what? no url here?": "what? no url here?",
+            "see https://github.com/themains/piedomains": "see https://github.com/themains/piedomains",
+            "a.com@20200101": "a.com@20200101",
+            # An @ in a query is not credentials: the host survives, the query does not.
+            "fetched https://shop.example/?mail=a@b.example at 10:30": (
+                "fetched https://shop.example/?*** at 10:30"
+            ),
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(redact(text), expected)

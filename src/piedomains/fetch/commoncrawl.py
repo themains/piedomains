@@ -155,7 +155,9 @@ def record_refusal(at: float) -> None:
         # Read, compare and replace under one lock: two processes recording at once
         # could otherwise leave the earlier refusal on disk, shortening the pause.
         # filelock's Timeout is an OSError.
-        with FileLock(REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.lock"), timeout=10):
+        # Held for one read and one rename. A second's wait is plenty; waiting longer
+        # could outlast the lookup's deadline and lose the refusal's answer.
+        with FileLock(REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.lock"), timeout=1):
             latest = max(at, refused_at())
             # Written whole and renamed, so a reader never sees half a number.
             partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
@@ -538,12 +540,12 @@ class CommonCrawlFetcher(BaseFetcher):
             result.error = "no Common Crawl capture of the page"
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
-        html, result.snapshot_timestamp, captured = found
+        html, result.snapshot_timestamp, _captured = found
         if not read_capture(result, html, "Common Crawl capture"):
             return result
         result.success = True
         logger.info(
-            f"Common Crawl {domain_of(captured)} from {result.snapshot_timestamp} "
+            f"Common Crawl {domain_of(url)} from {result.snapshot_timestamp} "
             f"({len(html)} bytes, {len(result.text)} chars of text)"
         )
         return result

@@ -256,3 +256,13 @@ def test_another_sites_name_is_not_read_from_extra_slashes():
         "/\\casino.example/news",
     )
     assert link_words(html) == "news"
+
+
+def test_scheme_without_a_host_and_hidden_tabs_are_not_read_as_paths():
+    html = _page(
+        "http:casino.example/news",
+        "http:/casino.example/news",
+        "/&#9;//casino.example/news",
+        "/sports",
+    )
+    assert link_words(html) == "sports"

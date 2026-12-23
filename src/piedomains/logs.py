@@ -54,16 +54,28 @@ _USERINFO = re.compile(
 )
 
 
+# The query of a URL, with or without a scheme (``example.org/p?token=x``, as Common
+# Crawl's index is asked). A query can carry a session or reset token, and nothing in
+# a log line needs it: the host and path say which page it was. ``%3F`` is a query
+# percent-encoded inside another URL's parameter, as in a Common Crawl index request.
+_QUERY = re.compile(
+    r"""(?P<lead>(?:\b[a-zA-Z][a-zA-Z0-9+.-]*://|\b)[^\s?#"'<>()]*"""
+    r"""[a-zA-Z0-9-]\.[a-zA-Z][^\s?#"'<>()]*?)(?:\?|%3[fF])[^\s#"'<>()&]*"""
+)
+
+
 def redact(text: str) -> str:
-    """Replace the user name and password of every URL in a text with ``***``.
+    """Hide the credentials and query of every URL in a text.
 
     Args:
         text: A log line, or anything else about to be shown.
 
     Returns:
-        str: The text, with ``scheme://user:pw@host`` as ``scheme://***@host``.
+        str: The text, with ``scheme://user:pw@host/p?q`` as
+        ``scheme://***@host/p?***``.
     """
-    return _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
+    text = _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
+    return _QUERY.sub(lambda m: f"{m['lead']}?***", text)
 
 
 def _redact_value(value: object) -> object:

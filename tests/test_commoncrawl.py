@@ -386,6 +386,31 @@ class TestFetcher(_Isolated):
                 self.assertNotIn("SECRET", "\n".join(logs.output) + (out.error or ""))
                 self.assertNotIn("paused", out.error or "")
 
+    def test_a_thin_capture_is_logged_without_the_query(self):
+        thin = ("<html><body><p>two words</p></body></html>", "20260101000000", "x")
+        with (
+            self._lookups(thin),
+            self.assertLogs("piedomains", "WARNING") as logs,
+        ):
+            out = run(
+                CommonCrawlFetcher().fetch_single("https://example.org/p?token=SECRET")
+            )
+        self.assertEqual(out.error_code, ErrorCode.THIN_CONTENT.value)
+        self.assertNotIn("SECRET", "\n".join(logs.output))
+        self.assertIn("example.org", "\n".join(logs.output))
+
+    def test_a_held_lock_does_not_hold_up_the_refusals_answer(self):
+        """The child answers within its deadline even when another process has the lock."""
+        from filelock import FileLock
+
+        with FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")):
+            started = time.monotonic()
+            sent = json.loads(
+                TestChild._run_main(self, error=RefusedError("403", at=1000.0))  # type: ignore[arg-type]
+            )
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual((sent["kind"], sent["at"]), ("refused", 1000.0))
+
     def test_the_childs_error_names_no_url(self):
         sent = json.loads(
             TestChild._run_main(self, error=_http_error(503))  # type: ignore[arg-type]

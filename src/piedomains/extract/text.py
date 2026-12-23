@@ -130,6 +130,8 @@ class PageTexts(NamedTuple):
 _DIGITS = re.compile(r"[0-9]+")
 _PAGE_SUFFIX = re.compile(r"\.(html?|php|aspx?|jsp)$")
 _PATH_SEPARATORS = re.compile(r"[/\-_=?:.+%\s]+")
+#: What the URL standard strips from anywhere in a URL before parsing it.
+_URL_NOISE = re.compile(r"[\t\n\r]")
 
 
 def link_words(html_content: str, k: int = 50) -> str:
@@ -174,8 +176,8 @@ def link_words(html_content: str, k: int = 50) -> str:
         element.drop_tree()
     counts: Counter[str] = Counter()
     for anchor in tree.iter("a"):
-        # Browsers read a backslash as a slash in web URLs.
-        href = (anchor.get("href") or "").strip().replace("\\", "/")
+        # As a browser reads it: tabs and newlines removed, a backslash as a slash.
+        href = _URL_NOISE.sub("", anchor.get("href") or "").strip().replace("\\", "/")
         try:
             parts = urlsplit(href)
         except ValueError:  # a malformed href, such as "http://[x"
@@ -184,11 +186,10 @@ def link_words(html_content: str, k: int = 50) -> str:
         # and data: name no section of the site, in any letter case.
         if parts.scheme.lower() not in ("", "http", "https"):
             continue
-        # A browser takes "///other.example/x" and "https:////other.example/x" to
-        # other.example; urlsplit leaves the host in the path. Skipped, so no other
-        # site's name is read as a section of this one.
-        after_scheme = href[len(parts.scheme) + 1 :] if parts.scheme else href
-        if not parts.netloc and after_scheme.startswith("//"):
+        # A browser takes "///other.example/x", "https:////other.example/x" and
+        # "http:other.example/x" to other.example; urlsplit leaves the host in the
+        # path. Skipped, so no other site's name is read as a section of this one.
+        if not parts.netloc and (parts.scheme or href.startswith("//")):
             continue
         path = _PAGE_SUFFIX.sub(" ", _DIGITS.sub(" ", parts.path.lower()))
         counts.update(w for w in _PATH_SEPARATORS.split(path) if len(w) > 1)
