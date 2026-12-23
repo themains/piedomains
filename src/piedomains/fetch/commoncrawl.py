@@ -17,8 +17,9 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
   without a limit. A classification run cannot wait without a limit, so each lookup
   runs in its own Python process, killed at ``commoncrawl_timeout``; the process also
   ends itself at that deadline or when its parent dies, so no request outlives the
-  deadline, which a thread could not promise. Common Crawl is then not
-  asked again for an hour in this process.
+  deadline, which a thread could not promise. That domain is given up on; after
+  ``commoncrawl_max_timeouts`` lookups in a row time out, Common Crawl is not asked
+  again for an hour in this process.
 - **A blocked address waits 24 hours.** Common Crawl's rate limiting answers 403. On
   one, the pause is written to disk, so a new process does not try again for 24 hours.
 """
@@ -45,7 +46,8 @@ logger = get_logger(__name__)
 
 __all__ = ["CommonCrawlFetcher", "fetch_page"]
 
-#: After a lookup outlasts the deadline: Common Crawl is overloaded, so stop asking.
+#: After ``commoncrawl_max_timeouts`` lookups in a row outlast the deadline: Common
+#: Crawl is overloaded, so stop asking.
 TIMEOUT_PAUSE = 3600.0
 #: After a 403: the FAQ's "wait 24 hours before trying again".
 BLOCK_PAUSE = 24 * 3600.0
@@ -57,6 +59,9 @@ PAUSE_FILE = (
 )
 
 _paused_until = 0.0
+#: Lookups in a row that timed out. An answer resets it; an unexplained error does not,
+#: since it says nothing about whether the server is keeping up.
+_timeouts_in_a_row = 0
 _fetchers: dict[int, Any] = {}
 #: One lookup at a time across every fetcher and event loop in the process.
 _one_at_a_time = threading.Lock()
@@ -397,7 +402,7 @@ class CommonCrawlFetcher(BaseFetcher):
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
 
-        global _last_lookup_ended
+        global _last_lookup_ended, _timeouts_in_a_row
         await asyncio.sleep(
             max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
         )
@@ -416,20 +421,31 @@ class CommonCrawlFetcher(BaseFetcher):
                 config.max_page_bytes,
             )
         except TimeoutError:
-            pause(TIMEOUT_PAUSE)
-            logger.warning(
-                f"Common Crawl took over {config.commoncrawl_timeout:.0f}s; "
-                f"not asking it again for an hour"
-            )
+            _timeouts_in_a_row += 1
+            if _timeouts_in_a_row >= config.commoncrawl_max_timeouts:
+                _timeouts_in_a_row = 0
+                pause(TIMEOUT_PAUSE)
+                logger.warning(
+                    f"{config.commoncrawl_max_timeouts} Common Crawl lookups in a row "
+                    f"took over {config.commoncrawl_timeout:.0f}s; not asking it again "
+                    f"for an hour"
+                )
+            else:
+                logger.warning(
+                    f"Common Crawl took over {config.commoncrawl_timeout:.0f}s for {url}; "
+                    f"skipping it"
+                )
             result.error = "Common Crawl lookup timed out"
             result.error_code = ErrorCode.TIMEOUT.value
             return result
         except TooLargeError as exc:
+            _timeouts_in_a_row = 0
             result.snapshot_timestamp = exc.timestamp
             result.error = str(exc)
             result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
             return result
         except RefusedError as exc:
+            _timeouts_in_a_row = 0
             pause(BLOCK_PAUSE, persist=True)
             logger.warning(
                 f"Common Crawl refused us ({exc}); not asking it again for 24 hours, "
@@ -445,6 +461,7 @@ class CommonCrawlFetcher(BaseFetcher):
         finally:
             _last_lookup_ended = time.monotonic()
 
+        _timeouts_in_a_row = 0
         if found is None:
             result.error = "no Common Crawl capture of the page"
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value

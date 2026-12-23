@@ -68,6 +68,8 @@ class _Isolated(unittest.TestCase):
     def setUp(self):
         commoncrawl._fetchers.clear()
         commoncrawl._paused_until = 0.0
+        commoncrawl._timeouts_in_a_row = 0
+        self.addCleanup(setattr, commoncrawl, "_timeouts_in_a_row", 0)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.pause_file = Path(tmp.name) / "paused-until"
@@ -220,10 +222,64 @@ class TestFetcher(_Isolated):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertLess(time.time() - started, 5)
         self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
-        self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
         self.assertFalse(self.pause_file.exists())
         # Killed, not abandoned: the child is gone.
         self.assertFalse(_alive(int(marker.read_text())))
+
+    def _lookups(self, *outcomes):
+        """Stand in for the lookup: each call raises or returns the next outcome."""
+        queue = list(outcomes)
+
+        async def lookup(url, crawls, seconds, limit):
+            outcome = queue.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        return patch.object(commoncrawl, "_lookup", lookup)
+
+    def _timeouts(self, n):
+        before = get_config().commoncrawl_max_timeouts
+        configure(commoncrawl_max_timeouts=n)
+        self.addCleanup(configure, commoncrawl_max_timeouts=before)
+
+    def test_one_timeout_skips_only_that_domain(self):
+        page = (PAGE.decode(), "20261201000000", "https://www.example.com/")
+        with self._lookups(TimeoutError(), page):
+            first = run(CommonCrawlFetcher().fetch_single("example.com"))
+            second = run(CommonCrawlFetcher().fetch_single("example.org"))
+        self.assertEqual(first.error_code, ErrorCode.TIMEOUT.value)
+        self.assertLess(commoncrawl.paused_until(), time.time())
+        self.assertTrue(second.success)
+
+    def test_timeouts_in_a_row_pause_for_an_hour(self):
+        self._timeouts(3)
+        with self._lookups(TimeoutError(), TimeoutError()):
+            for domain in ("a.example", "b.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertLess(commoncrawl.paused_until(), time.time())
+        with self._lookups(TimeoutError()):
+            run(CommonCrawlFetcher().fetch_single("c.example"))
+        self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
+        # In this process only: a slow server is not a block.
+        self.assertFalse(self.pause_file.exists())
+        with self._lookups():
+            out = run(CommonCrawlFetcher().fetch_single("d.example"))
+        self.assertIn("paused", out.error)
+
+    def test_an_answer_resets_the_count(self):
+        self._timeouts(2)
+        with self._lookups(TimeoutError(), None, TimeoutError()):
+            for domain in ("a.example", "b.example", "c.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertLess(commoncrawl.paused_until(), time.time())
+
+    def test_an_unexplained_error_does_not_reset_the_count(self):
+        self._timeouts(2)
+        with self._lookups(TimeoutError(), RuntimeError("boom"), TimeoutError()):
+            for domain in ("a.example", "b.example", "c.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
 
     def test_a_refusal_from_the_child_is_kept(self):
         code = (

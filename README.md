@@ -285,14 +285,18 @@ A lookup takes 10-20 seconds, because the index server is slow. The fallback fol
 Common Crawl's [published guidance](https://commoncrawl.org/faq): one lookup at a time
 in the process, at least a second apart, with the spacing and slow-down handling
 `cdx-toolkit` builds in. Each lookup runs in its own Python process, and one longer
-than `commoncrawl_timeout` (120 s) is killed, so no request outlives it; Common Crawl
-is then not asked again for an hour. If Common Crawl could not answer (timeout, refusal,
+than `commoncrawl_timeout` (120 s) is killed, so no request outlives it, and that
+domain is skipped. After `commoncrawl_max_timeouts` (3) lookups in a row time out,
+Common Crawl is not asked again for an hour. If Common Crawl could not answer (timeout, refusal,
 pause), the domain keeps its live verdict (`dns_error`, `timeout`, `robots_blocked`...)
 rather than `cannot_classify`, and that verdict's `retryable` says whether to try again.
 Each lookup is a child process, so on Windows it needs the default Proactor event loop. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
 FAQ asks, recorded under `~/.cache/piedomains/` so a new process honors it too.
 `cdx-toolkit` cannot be pointed at a proxy, so with `proxy_server` set Common Crawl
-is not used. `configure(commoncrawl_fallback=False)` turns this off.
+is not used. `configure(commoncrawl_fallback=False)` turns this off;
+`commoncrawl_crawls` (3) sets how many of the newest crawls are searched, and a lookup
+that misses costs about 10 seconds per crawl, so `commoncrawl_crawls=1` makes a large
+batch much faster at the cost of coverage.
 
 ## Crawling politely
 
