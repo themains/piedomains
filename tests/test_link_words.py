@@ -152,3 +152,75 @@ def test_a_link_farm_is_not_training_data(tmp_path):
     written = "".join(p.read_text() for p in out.glob("*.jsonl"))
     assert "gazette.com" in written
     assert "farm.com" not in written
+
+
+def test_link_words_do_not_hide_a_parking_page_from_training(tmp_path):
+    """The parked and unavailable checks gate on length; link words must not count."""
+    import json
+
+    from piedomains.fetch.blocking import PARKED_MAX_WORDS
+    from piedomains.training import prepare_text
+
+    sentence = "the council met to debate the budget for schools roads and parks "
+    prose = " ".join((sentence * 40).split()[: PARKED_MAX_WORDS - 20])
+    links = "".join(f'<a href="/best-{w}"><img src="/t.png"></a>' for w in _FARM_WORDS)
+    parked = (
+        "<html><head><title>Welcome</title></head><body><p>"
+        f"This domain is for sale. {prose}</p>{links}</body></html>"
+    )
+    (tmp_path / "corpus" / "shopping").mkdir(parents=True)
+    (tmp_path / "corpus" / "shopping" / "forsale.com.html").write_text(parked)
+    out = tmp_path / "out"
+    prepare_text.main(
+        ["--corpus", str(tmp_path / "corpus"), "--out", str(out), "--min-docs", "0"]
+    )
+    records = [
+        json.loads(line)
+        for path in out.glob("*.jsonl")
+        for line in path.read_text().splitlines()
+    ]
+    assert [r["category"] for r in records if r["domain"] == "forsale.com"] == [
+        "parked"
+    ]
+
+
+def test_the_llm_reads_the_page_without_link_words(tmp_path):
+    """Link words were measured for the text model only; the LLM's input is unchanged."""
+    from unittest.mock import patch
+
+    from piedomains.llm.classifier import LLMClassifier
+    from piedomains.llm.config import LLMConfig
+
+    (tmp_path / "farm.com.html").write_text(
+        PROSE.replace(
+            "</article>",
+            "</article>" + "".join(f'<a href="/best-{w}">x</a>' for w in _FARM_WORDS),
+        )
+    )
+    with patch.object(LLMClassifier, "_test_connection", lambda self: None):
+        classifier = LLMClassifier(
+            LLMConfig(provider="openai", model="gpt-4o", api_key="test-key")
+        )
+    seen = {}
+
+    def classify_text(_self, domains, texts, _instructions):
+        seen.update(texts)
+        return [
+            {
+                "domain": domains[0],
+                "category": "news",
+                "confidence": 0.9,
+                "reasoning": "",
+                "error": None,
+                "error_code": None,
+            }
+        ]
+
+    with patch.object(LLMClassifier, "classify_text", classify_text):
+        classifier.classify_from_paths(
+            [{"domain": "farm.com", "text_path": "farm.com.html"}],
+            mode="text",
+            cache_dir=str(tmp_path),
+        )
+    assert "council" in seen["farm.com"].split()
+    assert "poker" not in seen["farm.com"].split()

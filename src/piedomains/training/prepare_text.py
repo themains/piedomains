@@ -42,7 +42,6 @@ from ..classify.taxonomy import DROPPED_BY_NAME, map_category
 
 if TYPE_CHECKING:
     from ..extract.text import PageTexts
-from ..extract.text import PageTexts
 from ..fetch.blocking import detect_block, looks_parked, looks_unavailable
 from .splits import SPLITS, split_of
 
@@ -327,13 +326,14 @@ def main(argv: list[str] | None = None) -> int:
         # those niches get parked. Left alone, the model learns that a for-sale template
         # *means* drugs -- which is exactly why zappos.com and newlook.com came back as
         # drugs on an independent test set.
-        if looks_parked(text):
+        # Both checks gate on length, so they read the page without its link words.
+        if looks_parked(texts.countable):
             parked_from[category] += 1
             category = "parked"
         # The other way a domain serves bytes without being a site: an autoindex, a
         # registrar's "coming soon", a suspended account, a 404. Checked after parking
         # because a for-sale page is the more specific answer, and some say both.
-        elif looks_unavailable(text):
+        elif looks_unavailable(texts.countable):
             unavailable_from[category] += 1
             category = "unavailable"
         kept_per_class[category] += 1
