@@ -224,3 +224,25 @@ def test_the_llm_reads_the_page_without_link_words(tmp_path):
         )
     assert "council" in seen["farm.com"].split()
     assert "poker" not in seen["farm.com"].split()
+
+
+def test_only_page_links_count_in_any_letter_case():
+    html = _page(
+        "MAILTO:sales@other.example",
+        " JavaScript:window.open('/casino')",
+        "data:text/plain," + "a" * 5000,
+        "TEL:+15551234",
+        "/articles/post.HTML",
+    )
+    assert link_words(html) == "articles post"
+
+
+def test_a_dismissed_notice_gives_no_link_words():
+    html = (
+        "<html><head><title>T</title></head><body>"
+        '<p>Local news today</p><a href="/politics">x</a>'
+        '<div data-piedomains-overlay="1"><a href="/privacy/advertising">Consent</a>'
+        "</div></body></html>"
+    )
+    assert link_words(html) == "politics"
+    assert "privacy" not in TextProcessor.page_texts(html).model.split()

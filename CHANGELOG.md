@@ -15,14 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`/casino/slots/bonus` gives `casino slots bonus`), following Homepage2Vec. Only
   paths are read, not the linked sites' names. Chosen on half the UT1 evaluation set,
   then confirmed on 1,024 held-out UT1 x Tranco domains never used before: correct
-  labels 682 to 697 (+26 / -11 as shipped, McNemar p=0.020), `adult` recall 149 to
-  152 of 200, one new `adult` false positive; no class lower. The model was not retrained, and a
+  labels 682 to 696 (+25 / -11 as shipped, McNemar p=0.029), `adult` recall 149 to
+  151 of 200, one new `adult` false positive; no class lower. The model was not retrained, and a
   retrain builds its text the same way. No thin-page floor counts them (live fetch,
   archive and Common Crawl captures, the classifier, training), so a page of links
   with no text is still thin everywhere; `TextProcessor.page_texts` returns the
   model text and the countable text together. Training's parked and unavailable
   checks, which gate on length, read the countable text too. The LLM classifier's
-  input is unchanged: link words were measured for the text model only. Meta keywords were measured the
+  input is unchanged: link words were measured for the text model only. Only http(s)
+  and relative links count, in any letter case, and not those inside a consent
+  notice the fetcher dismissed. Meta keywords were measured the
   same way and left out: no gain on either set.
 
 ### Changed
@@ -35,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `commoncrawl_block_pause` (86400 s, the FAQ's "wait 24 hours" for a blocked
   address; 0 ignores refusals) join `commoncrawl_max_timeouts`. A refusal is now
   recorded on disk as the time it happened, so a changed setting applies to it.
+  The time is the refusal's own, sent back by the lookup process, not when it was
+  handled. A URL on a port the index cannot be asked about is settled without a
+  lookup and leaves the timeout count alone. Timeout warnings name the domain, not
+  the URL, so a query string never reaches the log.
   It lives in `~/.cache/piedomains/commoncrawl-refused-at`; 0.19.0's
   `commoncrawl-paused-until` is no longer read.
 

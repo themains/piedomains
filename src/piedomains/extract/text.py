@@ -127,8 +127,6 @@ class PageTexts(NamedTuple):
     countable: str
 
 
-#: Link targets that are not pages of the site: nothing in their path names a topic.
-_NOT_A_PAGE = ("mailto:", "tel:", "javascript:", "#")
 _DIGITS = re.compile(r"[0-9]+")
 _PAGE_SUFFIX = re.compile(r"\.(html?|php|aspx?|jsp)$")
 _PATH_SEPARATORS = re.compile(r"[/\-_=?:.+%\s]+")
@@ -148,11 +146,12 @@ def link_words(html_content: str, k: int = 50) -> str:
     without them): on 1,024 held-out UT1 x Tranco domains never used to choose the
     change, correct labels went from 682 to 697 (+25 fixed, -10 broken, McNemar
     p=0.017), ``adult`` recall from 149 to 152 of 200, with one new false positive.
-    Two corrections came after that measurement, neither chosen by score: splitting on
-    whitespace too (so ``2024.html`` leaves no blank "word"), and keeping link words
-    out of every thin-page floor (:meth:`TextProcessor.page_texts`), which refuses
-    three pages link words alone had carried over it. As shipped: 697 correct, +26
-    fixed, -11 broken, p=0.020.
+    Corrections came after that measurement, none chosen by score: splitting on
+    whitespace too (so ``2024.html`` leaves no blank "word"); keeping link words out
+    of every thin-page floor (:meth:`TextProcessor.page_texts`), which refuses three
+    pages link words alone had carried over it; and reading only http(s) and relative
+    links outside dismissed notices, in any letter case. As shipped: 696 correct, +25
+    fixed, -11 broken, p=0.029, ``adult`` recall 151 of 200.
 
     Args:
         html_content: Raw HTML.
@@ -170,17 +169,21 @@ def link_words(html_content: str, k: int = 50) -> str:
         tree = lxml_html.document_fromstring(html_content)
     except Exception:  # lxml's ParserError, ValueError on empty input
         return ""
+    # A notice the fetcher dismissed is left out of the text, so its links are too.
+    for element in tree.xpath(f"//body//*[@{_OVERLAY_ATTR}]"):
+        element.drop_tree()
     counts: Counter[str] = Counter()
     for anchor in tree.iter("a"):
-        href = anchor.get("href") or ""
-        if href.startswith(_NOT_A_PAGE):
-            continue
         try:
-            path = urlsplit(href).path
+            parts = urlsplit((anchor.get("href") or "").strip())
         except ValueError:  # a malformed href, such as "http://[x"
             continue
-        path = _PAGE_SUFFIX.sub(" ", _DIGITS.sub(" ", path))
-        counts.update(w.lower() for w in _PATH_SEPARATORS.split(path) if len(w) > 1)
+        # Pages only: relative references and http(s). mailto:, tel:, javascript:
+        # and data: name no section of the site, in any letter case.
+        if parts.scheme.lower() not in ("", "http", "https"):
+            continue
+        path = _PAGE_SUFFIX.sub(" ", _DIGITS.sub(" ", parts.path.lower()))
+        counts.update(w for w in _PATH_SEPARATORS.split(path) if len(w) > 1)
     return " ".join(word for word, _ in counts.most_common(k))
 
 

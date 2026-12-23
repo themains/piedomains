@@ -321,6 +321,42 @@ class TestFetcher(_Isolated):
             run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertAlmostEqual(commoncrawl.paused_until(0) - time.time(), 60, delta=5)
 
+    def test_a_timeout_warning_names_the_domain_not_the_url(self):
+        with (
+            self._lookups(TimeoutError()),
+            self.assertLogs("piedomains.fetch.commoncrawl", "WARNING") as logs,
+        ):
+            run(CommonCrawlFetcher().fetch_single("https://example.org/p?token=SECRET"))
+        self.assertNotIn("SECRET", "\n".join(logs.output))
+        self.assertIn("example.org", "\n".join(logs.output))
+
+    def test_an_unaskable_port_does_not_reset_the_timeout_count(self):
+        self._timeouts(3)
+
+        async def lookup(url, crawls, seconds, limit):
+            # As the real lookup: no index key for another port, so "no capture".
+            if commoncrawl._index_key(url) is None:
+                return None
+            raise TimeoutError
+
+        urls = ("a.example", "b.example", "https://example.org:8443/", "c.example")
+        with patch.object(commoncrawl, "_lookup", lookup):
+            for url in urls:
+                run(CommonCrawlFetcher().fetch_single(url))
+        self.assertGreater(commoncrawl.paused_until(24 * 3600), time.time() + 3000)
+
+    def test_a_block_pause_of_zero_ignores_a_refusal_ahead_of_the_clock(self):
+        self._setting(commoncrawl_block_pause=0)
+        self.refused_file.write_text(str(time.time() + 600))
+        with self._lookups(None):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertNotIn("paused", out.error)
+
+    def test_the_refusal_time_is_when_it_came_not_when_it_was_handled(self):
+        with self._lookups(RefusedError("403", at=1000.0)):
+            run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
+
     def test_a_refusal_from_the_child_is_kept(self):
         code = (
             "import json; "
@@ -439,6 +475,11 @@ class TestChild(_Isolated):
         self.assertEqual(json.loads(sent)["kind"], "refused")
         refused = float(self.refused_file.read_text())
         self.assertAlmostEqual(refused, time.time(), delta=60)
+
+    def test_the_child_sends_the_refusal_time(self):
+        sent = json.loads(self._run_main(error=RefusedError("403", at=1000.0)))
+        self.assertEqual(sent["at"], 1000.0)
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
 
     def test_an_oversized_capture_is_not_sent(self):
         page = "水" * 1000

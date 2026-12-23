@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 
 from ..logs import get_logger
 from ..outcomes import ErrorCode
-from ..urls import host_of, is_fetchable, page_url
+from ..urls import domain_of, host_of, is_fetchable, page_url
 from .base import BaseFetcher, FetchResult, read_capture
 
 logger = get_logger(__name__)
@@ -73,6 +73,16 @@ _last_lookup_ended = 0.0
 
 class RefusedError(RuntimeError):
     """Common Crawl refused us (403): its rate limiting, not a missing page."""
+
+    def __init__(self, detail: str, at: float | None = None):
+        """Keep when the refusal came, so a pause runs from then.
+
+        Args:
+            detail: The message.
+            at: Unix time of the refusal; None means now.
+        """
+        super().__init__(detail)
+        self.at = time.time() if at is None else at
 
 
 class TooLargeError(RuntimeError):
@@ -112,6 +122,9 @@ def paused_until(block_pause: float) -> float:
         float: The later of this process's timeout pause and the end of the wait
         after the last refusal.
     """
+    if block_pause == 0:
+        # Refusals ignored, including one recorded ahead of this clock.
+        return _paused_until
     refused = refused_at()
     return max(_paused_until, refused + block_pause if refused else 0.0)
 
@@ -126,10 +139,15 @@ def pause(seconds: float) -> None:
     _paused_until = max(_paused_until, time.time() + seconds)
 
 
-def record_refusal() -> None:
-    """Record, here and on disk for other processes, that Common Crawl refused us."""
+def record_refusal(at: float) -> None:
+    """Record, here and on disk for other processes, that Common Crawl refused us.
+
+    Args:
+        at: Unix time of the refusal. The time it is handled would stretch the pause
+            by however long the answer took to arrive.
+    """
     global _refused_at
-    _refused_at = max(time.time(), refused_at())
+    _refused_at = max(at, refused_at())
     try:
         REFUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         # Written whole and renamed, so a reader never sees half a number.
@@ -300,7 +318,7 @@ async def _lookup(
     except ValueError:
         raise RuntimeError(f"lookup process exited with {proc.returncode}") from None
     if answer["kind"] == "refused":
-        raise RefusedError(answer["detail"])
+        raise RefusedError(answer["detail"], answer.get("at"))
     if answer["kind"] == "too_large":
         raise TooLargeError(answer["detail"], answer.get("timestamp") or "")
     if answer["kind"] == "error":
@@ -358,8 +376,8 @@ def _main(argv: list[str]) -> None:
     except RefusedError as exc:
         # Recorded here, the moment it is known: the parent may kill this process
         # before it reads the answer.
-        record_refusal()
-        answer = {"kind": "refused", "detail": str(exc)}
+        record_refusal(exc.at)
+        answer = {"kind": "refused", "detail": str(exc), "at": exc.at}
     except Exception as exc:
         answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
     # Bytes, not text: the inherited stdout encoding (PYTHONIOENCODING) must not
@@ -389,6 +407,12 @@ class CommonCrawlFetcher(BaseFetcher):
         if not is_fetchable(url):
             result.error = "not an http or https URL on a valid host"
             result.error_code = ErrorCode.INVALID_DOMAIN.value
+            return result
+        # Settled here, before the lock: no lookup runs, so the timeout count is not
+        # reset as if Common Crawl had answered.
+        if _index_key(url) is None:
+            result.error = "Common Crawl's index cannot be asked about this URL's port"
+            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
         # cdx-toolkit makes its own requests and cannot be pointed at a proxy, so a
         # run confined to one does not reach Common Crawl at all.
@@ -450,8 +474,8 @@ class CommonCrawlFetcher(BaseFetcher):
                 )
             else:
                 logger.warning(
-                    f"Common Crawl took over {config.commoncrawl_timeout:.0f}s for {url}; "
-                    f"skipping it"
+                    f"Common Crawl took over {config.commoncrawl_timeout:.0f}s for "
+                    f"{domain_of(url)}; skipping it"
                 )
             result.error = "Common Crawl lookup timed out"
             result.error_code = ErrorCode.TIMEOUT.value
@@ -464,7 +488,7 @@ class CommonCrawlFetcher(BaseFetcher):
             return result
         except RefusedError as exc:
             _timeouts_in_a_row = 0
-            record_refusal()
+            record_refusal(exc.at)
             logger.warning(
                 f"Common Crawl refused us ({exc}); not asking it again for "
                 f"{config.commoncrawl_block_pause:.0f}s (commoncrawl_block_pause)"
