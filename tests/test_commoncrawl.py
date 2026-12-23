@@ -299,6 +299,13 @@ class TestFetcher(_Isolated):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertNotIn("paused", out.error)
 
+    def test_the_default_block_pause_is_the_faqs_24_hours(self):
+        for hours_ago, paused in ((23.9, True), (24.1, False)):
+            with self.subTest(hours_ago=hours_ago):
+                self.refused_file.write_text(str(time.time() - hours_ago * 3600))
+                until = commoncrawl.paused_until(get_config().commoncrawl_block_pause)
+                self.assertEqual(time.time() < until, paused)
+
     def test_a_block_pause_of_zero_ignores_refusals(self):
         self._setting(commoncrawl_block_pause=0)
         page = (PAGE.decode(), "20261201000000", "https://www.example.com/")
