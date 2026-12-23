@@ -160,7 +160,8 @@ class TestFetcher(_Isolated):
 
     def test_a_proxied_run_does_not_reach_common_crawl(self):
         before = get_config().proxy_server
-        configure(proxy_server="http://proxy.internal:3128")
+        port = 3128  # never contacted: the fetcher refuses before any request
+        configure(proxy_server=f"http://127.0.0.1:{port}")
         self.addCleanup(configure, proxy_server=before)
         fetcher = _Fetcher([_Capture("20261201000000")])
         with self._with(fetcher):
