@@ -399,7 +399,8 @@ class LLMClassifier:
         if mode != "image" and text_path:
             try:
                 html = (Path(cache_dir) / str(text_path)).read_text(encoding="utf-8")
-                text = TextProcessor.process_html_to_text(html)
+                # Without link words: they were measured for the text model only.
+                text = TextProcessor.page_texts(html).countable
             except FileNotFoundError:
                 if mode == "text" or not image_path:
                     return {

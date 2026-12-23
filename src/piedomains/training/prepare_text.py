@@ -36,8 +36,12 @@ import tarfile
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..classify.taxonomy import DROPPED_BY_NAME, map_category
+
+if TYPE_CHECKING:
+    from ..extract.text import PageTexts
 from ..fetch.blocking import detect_block, looks_parked, looks_unavailable
 from .splits import SPLITS, split_of
 
@@ -132,7 +136,7 @@ def iter_documents(corpus: Path) -> Iterator[tuple[str, str, Path]]:
             yield category, html_path.stem, html_path
 
 
-def extract(html_path: Path) -> str:
+def extract(html_path: Path) -> PageTexts:
     """Extract cleaned page text from one document.
 
     Uses the serving cleaner so the training and inference pipelines cannot
@@ -144,15 +148,16 @@ def extract(html_path: Path) -> str:
         html_path: File to read.
 
     Returns:
-        str: Cleaned text, or ``""`` if the file could not be read.
+        PageTexts: The model text and the text the floor counts; both empty if the
+        file could not be read.
     """
-    from ..extract.text import TextProcessor
+    from ..extract.text import PageTexts, TextProcessor
 
     try:
         html = html_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
-        return ""
-    return TextProcessor.process_html_to_text(html)
+        return PageTexts("", "")
+    return TextProcessor.page_texts(html)
 
 
 def model_input(domain: str, text: str) -> str:
@@ -307,13 +312,13 @@ def main(argv: list[str] | None = None) -> int:
             blocked_per_class[category] += 1
             continue
 
-        text = (
-            TextProcessor.process_html_to_text(html)
-            if html is not None
-            else extract(path)  # pyright: ignore[reportArgumentType]
+        texts = (
+            TextProcessor.page_texts(html) if html is not None else extract(path)  # pyright: ignore[reportArgumentType]
         )
-        if len(text.split()) < args.min_tokens:
+        # The floor counts the page without its link words, as serving does.
+        if len(texts.countable.split()) < args.min_tokens:
             continue
+        text = texts.model
 
         # A parking placeholder is labeled `parked`, not whatever the domain used to
         # sell. 7.9% of this corpus is parking pages and they concentrate hard: 42% of
@@ -321,13 +326,14 @@ def main(argv: list[str] | None = None) -> int:
         # those niches get parked. Left alone, the model learns that a for-sale template
         # *means* drugs -- which is exactly why zappos.com and newlook.com came back as
         # drugs on an independent test set.
-        if looks_parked(text):
+        # Both checks gate on length, so they read the page without its link words.
+        if looks_parked(texts.countable):
             parked_from[category] += 1
             category = "parked"
         # The other way a domain serves bytes without being a site: an autoindex, a
         # registrar's "coming soon", a suspended account, a 404. Checked after parking
         # because a for-sale page is the more specific answer, and some say both.
-        elif looks_unavailable(text):
+        elif looks_unavailable(texts.countable):
             unavailable_from[category] += 1
             category = "unavailable"
         kept_per_class[category] += 1

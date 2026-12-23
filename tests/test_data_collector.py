@@ -176,12 +176,15 @@ class TestSeparatedWorkflow(unittest.TestCase):
             self.assertEqual(result["collection_id"], "test-789")
 
     @patch("piedomains.classify.text.TextClassifier.load_models")
-    @patch("piedomains.extract.text.TextProcessor.process_html_to_text")
-    def test_text_classifier_from_paths(self, mock_process_html, mock_load_models):
+    @patch("piedomains.extract.text.TextProcessor.page_texts")
+    def test_text_classifier_from_paths(self, mock_page_texts, mock_load_models):
         """Test TextClassifier.classify_from_paths method."""
+        from piedomains.extract.text import PageTexts
+
         # Must clear the min_tokens floor: below it the classifier refuses to
         # label rather than returning the model's prior.
-        mock_process_html.return_value = " ".join(["processed text content"] * 15)
+        text = " ".join(["processed text content"] * 15)
+        mock_page_texts.return_value = PageTexts(model=text, countable=text)
         mock_load_models.return_value = None
 
         # Create test HTML file
