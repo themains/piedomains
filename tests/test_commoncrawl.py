@@ -411,6 +411,32 @@ class TestFetcher(_Isolated):
         self.assertLess(time.monotonic() - started, 3)
         self.assertEqual((sent["kind"], sent["at"]), ("refused", 1000.0))
 
+    @unittest.skipIf(sys.platform == "win32", "the child is a POSIX subprocess here")
+    def test_a_refusal_survives_a_held_lock_in_a_real_child(self):
+        """Another process holds the lock: the 403 still comes back as a refusal."""
+        from filelock import FileLock
+
+        code = (
+            "import os, pathlib, time\n"
+            "from unittest.mock import patch\n"
+            "from piedomains.fetch import commoncrawl as cc\n"
+            f"cc.REFUSED_FILE = pathlib.Path({str(self.refused_file)!r})\n"
+            "def refuse(*a, **k):\n"
+            "    time.sleep(0.3)\n"
+            "    raise cc.RefusedError('403', at=1000.0)\n"
+            "with patch.object(cc, 'fetch_page', refuse):\n"
+            "    cc._main(['example.com', '3', '2', '1000000', str(os.getppid())])\n"
+        )
+        self._setting(commoncrawl_timeout=2.0)
+        with (
+            FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")),
+            self._worker(code),
+        ):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error, "Common Crawl refused the request (403)")
+        # Remembered in this process even though the lock kept it off disk.
+        self.assertEqual(commoncrawl._refused_at, 1000.0)
+
     def test_the_childs_error_names_no_url(self):
         sent = json.loads(
             TestChild._run_main(self, error=_http_error(503))  # type: ignore[arg-type]

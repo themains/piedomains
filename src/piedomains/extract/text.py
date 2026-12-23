@@ -176,8 +176,10 @@ def link_words(html_content: str, k: int = 50) -> str:
         element.drop_tree()
     counts: Counter[str] = Counter()
     for anchor in tree.iter("a"):
-        # As a browser reads it: tabs and newlines removed, a backslash as a slash.
-        href = _URL_NOISE.sub("", anchor.get("href") or "").strip().replace("\\", "/")
+        # As a browser reads it: tabs and newlines removed, control characters and
+        # spaces trimmed from both ends, a backslash as a slash.
+        href = _URL_NOISE.sub("", anchor.get("href") or "")
+        href = href.strip("".join(map(chr, range(0x21)))).replace("\\", "/")
         try:
             parts = urlsplit(href)
         except ValueError:  # a malformed href, such as "http://[x"

@@ -15,7 +15,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from ..config import get_config
 from ..logs import get_logger
 from ..outcomes import ErrorCode
-from ..urls import domain_of, host_key, is_fetchable, page_url
+from ..urls import domain_of, for_log, host_key, is_fetchable, page_url
 
 logger = get_logger()
 
@@ -128,7 +128,7 @@ def read_capture(result: FetchResult, html: str, label: str) -> bool:
         )
         result.error_code = ErrorCode.THIN_CONTENT.value
         logger.warning(
-            f"{result.url}: {result.error}",
+            f"{for_log(result.url)}: {result.error}",
             extra={
                 "domain": domain_of(result.url),
                 "stage": "fetch",

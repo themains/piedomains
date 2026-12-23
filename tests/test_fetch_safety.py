@@ -186,24 +186,66 @@ class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):
         parse.assert_not_called()
 
 
-class TestQueryRedaction(unittest.TestCase):
+class TestUrlsAreLoggedWithoutTheirQuery(unittest.TestCase):
     """A query can carry a token; no log line needs it."""
 
-    def test_queries_are_hidden_and_the_rest_kept(self):
+    def test_for_log_keeps_scheme_host_and_path_only(self):
+        from piedomains.urls import for_log
+
         cases = {
-            "https://example.org/p?token=S: thin": "https://example.org/p?*** thin",
-            "https://u:p@x.org/a?b=1#f": "https://***@x.org/a?***#f",
-            "example.org/p?token=S": "example.org/p?***",
-            "url=example.org%2Fp%3Ftoken%3DS": "url=example.org%2Fp?***",
-            "https://example.org:bad/p?token=S": "https://example.org:bad/p?***",
-            "what? no url here?": "what? no url here?",
-            "see https://github.com/themains/piedomains": "see https://github.com/themains/piedomains",
-            "a.com@20200101": "a.com@20200101",
-            # An @ in a query is not credentials: the host survives, the query does not.
-            "fetched https://shop.example/?mail=a@b.example at 10:30": (
-                "fetched https://shop.example/?*** at 10:30"
-            ),
+            "https://example.org/p?token=S": "https://example.org/p",
+            "https://example.org/p?a=1&token=S": "https://example.org/p",
+            "https://8.8.8.8/p?token=S": "https://8.8.8.8/p",
+            "https://[2606:4700::1111]/?token=S": "https://[2606:4700::1111]/",
+            "https://example.org/a(b)?q=x'yS": "https://example.org/a(b)",
+            "https://u:p@x.org:8080/a?b=1#f": "https://x.org:8080/a",
+            "https://example.org/a%3Fb": "https://example.org/a%3Fb",
+            "example.org/p?token=S": "example.org/p",
+            "https://[bad/p?token=S": "https://[bad/p",
+            "example.org": "example.org",
+            "user:hunter2@a..example/p?x": "a..example/p",
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(redact(text), expected)
+                self.assertEqual(for_log(text), expected)
+
+    def test_credentials_redaction_costs_linear_time(self):
+        import time
+
+        n = 200_000
+        for text in ("https://example.org/" + "a." * n, "a." * n + "://x"):
+            with self.subTest(text=text[:20]):
+                started = time.perf_counter()
+                redact(text)
+                self.assertLess(time.perf_counter() - started, 1.0)
+
+
+def test_no_log_line_interpolates_a_raw_url():
+    """Every URL a log line names goes through urls.for_log or urls.domain_of."""
+    import ast
+    from pathlib import Path
+
+    import piedomains
+
+    url_names = {"url", "href", "final_url", "normalized_url", "captured"}
+    offenders = []
+    for path in Path(piedomains.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "logger"
+            ):
+                continue
+            for arg in ast.walk(node):
+                if isinstance(arg, ast.FormattedValue):
+                    value = arg.value
+                    name = (
+                        value.attr
+                        if isinstance(value, ast.Attribute)
+                        else getattr(value, "id", None)
+                    )
+                    if name in url_names:
+                        offenders.append(f"{path.name}:{arg.lineno}")
+    assert not offenders, offenders

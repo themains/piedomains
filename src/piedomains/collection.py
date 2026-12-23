@@ -20,7 +20,7 @@ from .fetch import FetchResult, get_fetcher
 from .inputs import archive_date as valid_archive_date
 from .inputs import input_list, positive_count
 from .logs import get_logger
-from .urls import domain_of, page_url, without_userinfo
+from .urls import domain_of, for_log, page_url
 
 _SAFE_STEM = re.compile(r"[a-z0-9_\[][a-z0-9.\-_:\[\]]*")
 _MAX_STEM = 240
@@ -376,9 +376,7 @@ class DataCollector:
             dict: The entry, with every field present.
         """
         if not result.success:
-            logger.warning(
-                f"Failed to fetch data for {without_userinfo(url)}: {result.error}"
-            )
+            logger.warning(f"Failed to fetch data for {for_log(url)}: {result.error}")
             return self._failure_entry(
                 url, domain_name, result.error, result.error_code
             )
@@ -393,7 +391,7 @@ class DataCollector:
                     return theirs
                 return self._save(url, domain_name, result, screenshot)
         except OSError as e:
-            logger.error(f"Could not save {without_userinfo(url)} to the cache: {e}")
+            logger.error(f"Could not save {for_log(url)} to the cache: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not save to cache: {e}"
             )
@@ -467,9 +465,7 @@ class DataCollector:
         except OSError as e:
             # The files are written and the entry is right; only the next cache hit
             # is lost, and it becomes a fetch.
-            logger.warning(
-                f"Could not save the fetch record for {without_userinfo(url)}: {e}"
-            )
+            logger.warning(f"Could not save the fetch record for {for_log(url)}: {e}")
         return entry
 
     def _begin(self, url: str, domain_name: str, use_cache: bool) -> dict | None:
@@ -497,7 +493,7 @@ class DataCollector:
                     return cached
                 self._paths(url)[2].unlink(missing_ok=True)
         except OSError as e:
-            logger.error(f"Could not update the cache for {without_userinfo(url)}: {e}")
+            logger.error(f"Could not update the cache for {for_log(url)}: {e}")
             return self._failure_entry(
                 url, domain_name, f"could not update the cache: {e}"
             )
@@ -527,9 +523,7 @@ class DataCollector:
                 domain, domain_name, result, written, use_cache
             )
         except Exception as e:
-            logger.error(
-                f"Exception during data collection for {without_userinfo(domain)}: {e}"
-            )
+            logger.error(f"Exception during data collection for {for_log(domain)}: {e}")
             return self._failure_entry(domain, domain_name, str(e))
         finally:
             shot.unlink(missing_ok=True)

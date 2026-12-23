@@ -263,6 +263,7 @@ def test_scheme_without_a_host_and_hidden_tabs_are_not_read_as_paths():
         "http:casino.example/news",
         "http:/casino.example/news",
         "/&#9;//casino.example/news",
+        "&#1;///casino.example/news",
         "/sports",
     )
     assert link_words(html) == "sports"

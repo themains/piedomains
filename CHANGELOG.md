@@ -47,17 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on for at most a second) so two processes recording at once keep the later one; 0.19.0's
   `commoncrawl-paused-until` is no longer read.
 
-### Changed
-- **Log lines hide the query string of every URL** (`https://shop.example/p?***`),
-  as they already hid user names and passwords. A query can carry a session or
-  reset token, and the host and path say which page it was. The shared filter
-  covers every module and the caller's own handlers, so no single log line has to
-  remember. Common Crawl's errors also give the error type and HTTP status rather
-  than requests' message.
-
 ### Fixed
-- A query string reached the log through Common Crawl's 403 warning and its
-  thin-capture warning (both since 0.19.0).
+- **Log lines no longer carry a URL's query string**, which can hold a session or
+  reset token. Every log line that names a page now gives its scheme, host and
+  path, split by the standard library (`urls.for_log`), not its query, fragment or
+  credentials. Common Crawl's errors give the error type and HTTP status rather than
+  requests' message, which held the index URL. Since 0.19.0 a query reached the log
+  through Common Crawl's 403 and thin-capture warnings.
 
 ## [0.19.0] - 2026-12-22
 

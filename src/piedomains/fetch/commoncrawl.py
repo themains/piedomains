@@ -139,12 +139,13 @@ def pause(seconds: float) -> None:
     _paused_until = max(_paused_until, time.time() + seconds)
 
 
-def record_refusal(at: float) -> None:
+def record_refusal(at: float, wait: float = 1.0) -> None:
     """Record, here and on disk for other processes, that Common Crawl refused us.
 
     Args:
         at: Unix time of the refusal. The time it is handled would stretch the pause
             by however long the answer took to arrive.
+        wait: Longest wait, in seconds, for another process's write to finish.
     """
     from filelock import FileLock
 
@@ -155,9 +156,10 @@ def record_refusal(at: float) -> None:
         # Read, compare and replace under one lock: two processes recording at once
         # could otherwise leave the earlier refusal on disk, shortening the pause.
         # filelock's Timeout is an OSError.
-        # Held for one read and one rename. A second's wait is plenty; waiting longer
-        # could outlast the lookup's deadline and lose the refusal's answer.
-        with FileLock(REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.lock"), timeout=1):
+        # Held for one read and one rename, so a second's wait is plenty.
+        with FileLock(
+            REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.lock"), timeout=wait
+        ):
             latest = max(at, refused_at())
             # Written whole and renamed, so a reader never sees half a number.
             partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
@@ -401,9 +403,11 @@ def _main(argv: list[str]) -> None:
         else:
             answer = {"kind": "ok", "found": found}
     except RefusedError as exc:
-        # Recorded here, the moment it is known: the parent may kill this process
-        # before it reads the answer.
-        record_refusal(exc.at)
+        # Recorded here, the moment it is known, in case the parent kills this process
+        # before it reads the answer -- but without waiting on the lock: a wait could
+        # outlast the deadline and turn the refusal into a timeout. The parent records
+        # it again, waiting, once it has the answer.
+        record_refusal(exc.at, wait=0)
         answer = {"kind": "refused", "detail": str(exc), "at": exc.at}
     except Exception as exc:
         answer = {"kind": "error", "detail": _describe(exc)}

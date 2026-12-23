@@ -47,35 +47,24 @@ _context: dict[str, object] = {}
 
 # `scheme://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
 # required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
-# match. Quotes do not end a match: they are allowed in a password.
+# match. Quotes do not end a match: they are allowed in a password. The scheme is
+# bounded: unbounded, a long dotted word cost quadratic time, tried at each boundary.
 _USERINFO = re.compile(
-    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://|(?<![^\s"'(\[=])//)[^/?#\s]*@"""
+    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]{0,30}://|(?<![^\s"'(\[=])//)[^/?#\s]*@"""
     r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s]*@"""
 )
 
 
-# The query of a URL, with or without a scheme (``example.org/p?token=x``, as Common
-# Crawl's index is asked). A query can carry a session or reset token, and nothing in
-# a log line needs it: the host and path say which page it was. ``%3F`` is a query
-# percent-encoded inside another URL's parameter, as in a Common Crawl index request.
-_QUERY = re.compile(
-    r"""(?P<lead>(?:\b[a-zA-Z][a-zA-Z0-9+.-]*://|\b)[^\s?#"'<>()]*"""
-    r"""[a-zA-Z0-9-]\.[a-zA-Z][^\s?#"'<>()]*?)(?:\?|%3[fF])[^\s#"'<>()&]*"""
-)
-
-
 def redact(text: str) -> str:
-    """Hide the credentials and query of every URL in a text.
+    """Replace the user name and password of every URL in a text with ``***``.
 
     Args:
         text: A log line, or anything else about to be shown.
 
     Returns:
-        str: The text, with ``scheme://user:pw@host/p?q`` as
-        ``scheme://***@host/p?***``.
+        str: The text, with ``scheme://user:pw@host`` as ``scheme://***@host``.
     """
-    text = _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
-    return _QUERY.sub(lambda m: f"{m['lead']}?***", text)
+    return _USERINFO.sub(lambda m: f"{m['scheme'] or ''}***@", text)
 
 
 def _redact_value(value: object) -> object:
