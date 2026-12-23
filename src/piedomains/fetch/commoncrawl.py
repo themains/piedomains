@@ -203,9 +203,12 @@ async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str]
         seconds: The deadline.
 
     Returns:
-        tuple[str, str, str] | None: What :func:`fetch_page` returned. Its errors are
-        raised here: ``RefusedError`` for a 403, ``TimeoutError`` past the deadline,
-        ``RuntimeError`` otherwise.
+        tuple[str, str, str] | None: What :func:`fetch_page` returned.
+        ``TimeoutError`` passes through past the deadline.
+
+    Raises:
+        RefusedError: Common Crawl answered 403.
+        RuntimeError: The lookup failed otherwise, or the child gave no answer.
     """
     proc = await asyncio.create_subprocess_exec(
         *_worker_argv(url, crawls),
