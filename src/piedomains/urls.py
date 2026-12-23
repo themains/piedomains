@@ -127,6 +127,20 @@ def page_url(text: str) -> str:
     return f"{p.scheme}://{netloc}{after}"
 
 
+def host_of(text: str) -> str | None:
+    """The normalized host an input names, without port, or None if it names none.
+
+    Args:
+        text: A domain or URL, as the caller gave it.
+
+    Returns:
+        str | None: Lower-case, punycode host (``xn--...`` for an IDN); None for
+        input that is not an http or https page on a valid host.
+    """
+    p = _split(text)
+    return None if p is None else p.host
+
+
 def is_fetchable(text: str) -> bool:
     """Whether an input names an http or https page on a valid host.
 

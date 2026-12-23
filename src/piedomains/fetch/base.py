@@ -1,4 +1,4 @@
-"""What every fetcher shares: the result record, settings, safety checks and the archive fallback."""
+"""What every fetcher shares: result record, settings, checks and fallbacks."""
 
 import asyncio
 import shlex
@@ -36,6 +36,19 @@ _ARCHIVE_RECOVERABLE: frozenset[str] = frozenset(
     }
 )
 
+#: Common Crawl outcomes that say nothing about whether it holds the page.
+_UNANSWERED: frozenset[str] = frozenset(
+    {ErrorCode.TIMEOUT.value, ErrorCode.CONNECTION_ERROR.value}
+)
+
+#: Verdicts Common Crawl may answer: everything archive.org may, plus a robots.txt
+#: refusal. Common Crawl's own crawler obeys robots.txt for itself, so a capture it
+#: holds was taken with the site's permission; reading it from Common Crawl's public
+#: dataset asks nothing of the site.
+_COMMONCRAWL_RECOVERABLE: frozenset[str] = _ARCHIVE_RECOVERABLE | {
+    ErrorCode.ROBOTS_BLOCKED.value
+}
+
 
 @dataclass
 class FetchResult:
@@ -54,12 +67,83 @@ class FetchResult:
     #: For archive fetches, the capture actually used (``YYYYMMDDHHMMSS``). The
     #: requested date is not echoed here — this is what was really retrieved.
     snapshot_timestamp: str = ""
-    #: Where the content came from: ``live`` or ``archive``. A live fetch that
-    #: hit a bot wall and was recovered from archive.org reports ``archive``, so
-    #: a caller can tell which rows are not the site as it stands today.
+    #: Where the content came from: ``live``, ``archive`` or ``commoncrawl``. A live
+    #: fetch that hit a bot wall and was recovered from a third party reports that
+    #: party, so a caller can tell which rows are not the site as it stands today.
     source: str = "live"
     #: When the archive fallback ran and failed, the archive's own error code.
     archive_error_code: str = ""
+
+
+def read_capture(result: FetchResult, html: str, label: str) -> bool:
+    """Fill ``result`` from a third party's stored copy of a page, or say why not.
+
+    The checks a live page gets in the browser, applied to raw HTML from archive.org
+    or Common Crawl: the size limit, overlay marks, a captured bot wall, and the
+    thin-text floor. A capture of a dead site is often a stub -- sapphirecasino.com
+    came back from archive.org as 114 bytes with 4 characters of text -- and a
+    third party sometimes captured the bot wall rather than the site.
+
+    Args:
+        result: The record to fill; ``snapshot_timestamp`` set by the caller.
+        html: The captured page.
+        label: How the capture is named in errors, e.g. ``"archived capture"``.
+
+    Returns:
+        bool: True when the page is usable. False leaves ``error`` and
+        ``error_code`` set and ``success`` False.
+    """
+    from bs4 import BeautifulSoup
+
+    from ..extract.text import TextProcessor, neutralize_marks
+    from .blocking import detect_block, is_thin
+
+    config = get_config()
+    result.success = False
+    if len(html.encode("utf-8", errors="replace")) > config.max_page_bytes:
+        result.error = f"{label} is over the {config.max_page_bytes:,}-byte limit"
+        result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
+        return False
+
+    # Nothing marks stored pages, so any overlay mark here was written by the site
+    # itself; neutralize it rather than let it hide content.
+    html = neutralize_marks(html)
+    result.html = html
+    result.text = TextProcessor.process_html_to_text(html)
+
+    blocked = detect_block(html, domain=domain_of(result.url))
+    if blocked:
+        result.error = f"{label} {result.snapshot_timestamp} is a {blocked.reason}"
+        result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+        return False
+
+    # Unlike the live path, a thin capture fails outright rather than keeping the
+    # screenshot: a live page with no text usually renders fine and is real input for
+    # the image model, whereas a 114-byte capture has nothing to render.
+    if is_thin(result.text, min_tokens=config.min_tokens):
+        result.error = (
+            f"{label} {result.snapshot_timestamp} has only "
+            f"{len(result.text.split())} words, below the {config.min_tokens}-word floor"
+        )
+        result.error_code = ErrorCode.THIN_CONTENT.value
+        logger.warning(
+            f"{result.url}: {result.error}",
+            extra={
+                "domain": domain_of(result.url),
+                "stage": "fetch",
+                "error_code": ErrorCode.THIN_CONTENT.value,
+                "snapshot_timestamp": result.snapshot_timestamp,
+            },
+        )
+        return False
+
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.title and soup.title.string:
+        result.title = soup.title.string.strip()
+    meta = soup.find("meta", attrs={"name": "description"})
+    if meta is not None:
+        result.meta_description = str(meta.get("content") or "")
+    return True
 
 
 class BrowserLaunchError(RuntimeError):
@@ -243,17 +327,7 @@ class BaseFetcher:
         """
         if result.error_code not in _ARCHIVE_RECOVERABLE:
             return result
-        if not self.config.archive_fallback:
-            return result
-        # archive.org is a third party. A URL carrying a user name or password, or an
-        # internal host the caller exempted from the address check, is not sent there.
-        parts = urlsplit(result.url)
-        if parts.username or parts.password:
-            return result
-        if (
-            host_key(parts.hostname or "").strip("[]")
-            in self._address_guard().allow_hosts
-        ):
+        if not self.config.archive_fallback or not self._may_share(result.url):
             return result
 
         domain = domain_of(result.url)
@@ -304,6 +378,92 @@ class BaseFetcher:
         # keys and result rows stay keyed on the domain that was asked for.
         recovered.url = result.url
         return recovered
+
+    def _may_share(self, url: str) -> bool:
+        """Whether a URL may be sent to a third party (archive.org, Common Crawl).
+
+        A URL carrying a user name or password, or an internal host the caller
+        exempted from the address check, is not.
+
+        Args:
+            url: The URL the live fetch tried.
+
+        Returns:
+            bool: True when it may be sent.
+        """
+        parts = urlsplit(url)
+        if parts.username or parts.password:
+            return False
+        host = host_key(parts.hostname or "").strip("[]")
+        return host not in self._address_guard().allow_hosts
+
+    async def _commoncrawl_fallback(
+        self, result: FetchResult, live_code: str
+    ) -> FetchResult:
+        """Recover a page neither the live fetch nor archive.org could get.
+
+        Text only: Common Crawl stores pages, not renderings. A failure leaves the
+        verdict as it was -- archive.org's when it ran, the live fetch's otherwise.
+
+        Args:
+            result: The outcome so far.
+            live_code: The live fetch's own error code, before archive.org ran.
+
+        Returns:
+            FetchResult: The captured page on success, otherwise ``result``.
+        """
+        if result.success or live_code not in _COMMONCRAWL_RECOVERABLE:
+            return result
+        if not self.config.commoncrawl_fallback or not self._may_share(result.url):
+            return result
+        from .commoncrawl import CommonCrawlFetcher
+
+        domain = domain_of(result.url)
+        recovered = await CommonCrawlFetcher().fetch_single(result.url)
+        if not recovered.success:
+            logger.warning(
+                f"{domain}: Common Crawl has nothing usable ({recovered.error})",
+                extra={"domain": domain, "stage": "fetch", "source": "commoncrawl"},
+            )
+            result.error = f"{result.error}; {recovered.error}"
+            # archive.org's miss made the verdict terminal before Common Crawl was
+            # asked. If Common Crawl could not answer at all (timeout, refusal, pause),
+            # the question is still open, so the live verdict, which says whether to
+            # retry, comes back.
+            if (
+                result.error_code == ErrorCode.CANNOT_CLASSIFY.value
+                and recovered.error_code in _UNANSWERED
+            ):
+                result.error_code = live_code
+            return result
+        logger.info(
+            f"{domain}: recovered from Common Crawl capture "
+            f"{recovered.snapshot_timestamp}",
+            extra={
+                "domain": domain,
+                "stage": "fetch",
+                "source": "commoncrawl",
+                "snapshot_timestamp": recovered.snapshot_timestamp,
+            },
+        )
+        recovered.url = result.url
+        return recovered
+
+    async def _fallback(
+        self, result: FetchResult, screenshot_path: str | None = None
+    ) -> FetchResult:
+        """Try archive.org, then Common Crawl, for a page the live fetch could not get.
+
+        Args:
+            result: The live fetch outcome.
+            screenshot_path: Where to write the archived screenshot, if wanted.
+
+        Returns:
+            FetchResult: The first usable copy, otherwise the sharpened verdict.
+        """
+        live_code = result.error_code
+        result = await self._archive_fallback(result, screenshot_path)
+        return await self._commoncrawl_fallback(result, live_code)
 
     def _politeness(self) -> tuple:
         """Robots cache and throttle for this fetcher, built on first use.

@@ -8,7 +8,9 @@ import json
 import logging
 import threading
 import unittest
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import patch
 
@@ -170,7 +172,13 @@ class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):
         page = "<html><body><p>" + "word " * 1000 + "</p></body></html>"
         with (
             patch.object(
-                ArchiveFetcher, "_fetch_html", return_value=(object(), page, "")
+                ArchiveFetcher,
+                "_fetch_html",
+                return_value=(
+                    SimpleNamespace(timestamp=datetime(2026, 1, 1)),
+                    page,
+                    "",
+                ),
             ),
             patch(
                 "piedomains.extract.text.TextProcessor.process_html_to_text"

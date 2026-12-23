@@ -253,7 +253,8 @@ class DataCollector:
 
         Only a complete fetch is a hit. A page saved without its screenshot, or
         without its text, is fetched again rather than served as permanently
-        missing one modality.
+        missing one modality. The exception is a Common Crawl page, which never has a
+        screenshot: refetching it would rerun every fallback to get the same text.
 
         The record keeps what the files alone cannot say: whether the content came
         from the live site or archive.org, the capture used, and when it was
@@ -268,12 +269,15 @@ class DataCollector:
             dict | None: The entry, or ``None`` on a cache miss.
         """
         html_file, image_file, record = self._paths(url)
-        if not (html_file.exists() and image_file.exists()):
+        if not html_file.exists():
             return None
         try:
             saved = json.loads(record.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             # Missing, unreadable or truncated: a miss, not a crash.
+            return None
+        text_only = isinstance(saved, dict) and saved.get("source") == "commoncrawl"
+        if not (text_only or image_file.exists()):
             return None
         if not self._describes(saved, html_file, image_file):
             return None
@@ -281,7 +285,9 @@ class DataCollector:
         logger.info(f"Using cached data for {domain_name}")
         # The files whose checksums were compared, whatever paths the record holds.
         saved["text_path"] = str(html_file.relative_to(self.cache_dir))
-        saved["image_path"] = str(image_file.relative_to(self.cache_dir))
+        saved["image_path"] = (
+            None if text_only else str(image_file.relative_to(self.cache_dir))
+        )
         return {**saved, "url": url, "domain": domain_name, "cached": True}
 
     def _describes(self, saved: Any, html_file: Path, image_file: Path) -> bool:
@@ -302,13 +308,17 @@ class DataCollector:
             return False
         if not all(k in saved for k in (*_RECORD_FIELDS, "sha256")):
             return False
-        if saved["source"] not in ("live", "archive"):
+        if saved["source"] not in ("live", "archive", "commoncrawl"):
             return False
         if not isinstance(saved["date_time_collected"], str):
             return False
         try:
-            return saved["sha256"] == [_sha256(html_file), _sha256(image_file)]
-        except OSError:
+            # A Common Crawl page has no image to read. Every other record must match
+            # its image, so a stray file beside a text-only record is no hit.
+            text_only = saved["source"] == "commoncrawl"
+            image = None if text_only else _sha256(image_file)
+            return saved["sha256"] == [_sha256(html_file), image]
+        except (OSError, TypeError, IndexError, KeyError):
             return False
 
     @staticmethod
@@ -433,8 +443,9 @@ class DataCollector:
             "image_path": (
                 str(image_file.relative_to(self.cache_dir)) if screenshot else None
             ),
-            # "live" or "archive": a bot-walled page recovered from archive.org is not
-            # the site as it stands today, and the caller has to be able to see that.
+            # "live", "archive" or "commoncrawl": a bot-walled page recovered from a
+            # third party is not the site as it stands today, and the caller has to be
+            # able to see that.
             "source": result.source,
             "snapshot_timestamp": result.snapshot_timestamp or None,
             "date_time_collected": datetime.now(UTC).isoformat(),

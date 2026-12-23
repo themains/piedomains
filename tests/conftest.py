@@ -268,3 +268,20 @@ def _settings_do_not_leak():
     before = get_config().model_copy(deep=True)
     yield
     set_config(before)
+
+
+@pytest.fixture(autouse=True)
+def _no_commoncrawl_fallback(request):
+    """Keep offline tests off Common Crawl; tests of the fallback turn it back on.
+
+    Tests marked ``live`` keep the setting as configured.
+    """
+    if request.node.get_closest_marker("live"):
+        yield
+        return
+    from piedomains.config import configure, get_config
+
+    before = get_config().commoncrawl_fallback
+    configure(commoncrawl_fallback=False)
+    yield
+    configure(commoncrawl_fallback=before)

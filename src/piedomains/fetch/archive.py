@@ -6,7 +6,6 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from bs4 import BeautifulSoup
 from playwright.async_api import async_playwright
 from wayback import (  # pyright: ignore[reportMissingImports]
     CdxRecord,
@@ -27,9 +26,8 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
 
 from ..inputs import archive_date, positive_count
 from ..logs import get_logger
-from ..urls import domain_of, is_fetchable, page_url
-from .base import BaseFetcher, FetchResult
-from .blocking import detect_block, is_thin
+from ..urls import is_fetchable, page_url
+from .base import BaseFetcher, FetchResult, read_capture
 
 logger = get_logger()
 
@@ -302,7 +300,6 @@ class ArchiveFetcher(BaseFetcher):
             FetchResult: The fetch outcome, carrying the realized
             ``snapshot_timestamp``.
         """
-        from ..extract.text import TextProcessor, neutralize_marks
         from ..outcomes import ErrorCode
 
         url = page_url(url)
@@ -350,68 +347,9 @@ class ArchiveFetcher(BaseFetcher):
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
 
-        # The same limit as a live page, checked before anything parses it.
-        limit = self.config.max_page_bytes
-        if len(html.encode("utf-8", errors="replace")) > limit:
-            result.error = f"archived page is over the {limit:,}-byte limit"
-            result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
-            return result
-
-        # Nothing marks archived pages, so any overlay mark here was written by the
-        # site itself; neutralize it rather than let it hide content.
-        html = neutralize_marks(html)
-        result.html = html
-        result.text = TextProcessor.process_html_to_text(html)
         result.snapshot_timestamp = record.timestamp.strftime("%Y%m%d%H%M%S")
-
-        # archive.org sometimes captured the bot wall rather than the site. The live
-        # path checks for that; an archived copy of the same challenge was classified
-        # as the site's content.
-        blocked = detect_block(html, domain=domain_of(url))
-        if blocked:
-            result.success = False
-            result.error = (
-                f"archived capture {result.snapshot_timestamp} is a {blocked.reason}"
-            )
-            result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
+        if not read_capture(result, html, "archived capture"):
             return result
-
-        # The same floor the live path applies. It was missing here because archived text
-        # is fetched as raw HTML rather than rendered, so it never passes through
-        # `_extract_from_page` where the live check lives -- and a capture of a dead site
-        # is often a stub. sapphirecasino.com came back as a "success" from a 114-byte
-        # capture with 4 characters of text, which is a blank screenshot and a blank
-        # document presented as data.
-        #
-        # Unlike the live path, this one still fails outright rather than keeping the
-        # screenshot. The asymmetry is the point: a live page with no text usually
-        # renders fine and is real input for the image model, whereas a 114-byte capture
-        # has nothing to render -- the screenshot would be as empty as the text.
-        floor = self.config.min_tokens
-        if is_thin(result.text, min_tokens=floor):
-            result.success = False
-            result.error = (
-                f"archived capture {result.snapshot_timestamp} has only "
-                f"{len(result.text.split())} words, below the {floor}-word floor"
-            )
-            result.error_code = ErrorCode.THIN_CONTENT.value
-            logger.warning(
-                f"{url}: {result.error}",
-                extra={
-                    "domain": domain_of(url),
-                    "stage": "fetch",
-                    "error_code": ErrorCode.THIN_CONTENT.value,
-                    "snapshot_timestamp": result.snapshot_timestamp,
-                },
-            )
-            return result
-
-        soup = BeautifulSoup(html, "html.parser")
-        if soup.title and soup.title.string:
-            result.title = soup.title.string.strip()
-        meta = soup.find("meta", attrs={"name": "description"})
-        if meta is not None:
-            result.meta_description = str(meta.get("content") or "")
 
         if screenshot_path:
             result.screenshot_path = await self._screenshot(record, screenshot_path)

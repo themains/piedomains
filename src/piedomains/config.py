@@ -160,7 +160,9 @@ class Config(BaseSettings):
     archive_max_parallel: Annotated[int, Field(ge=1)] = 2  # Concurrent snapshot fetches
     # How far from the target date to search.
     archive_window_days: Annotated[int, Field(ge=0)] = 365
-    archive_search_rate: Annotated[float, Field(gt=0)] = 1  # CDX calls per second
+    # CDX calls per second. wayback 0.5.1 set its own default to 24 a minute "to
+    # match the actual hard limits now set on Wayback Machine servers".
+    archive_search_rate: Annotated[float, Field(gt=0)] = 0.4
     archive_memento_rate: Annotated[float, Field(gt=0)] = (
         4  # Memento (content) calls per second
     )
@@ -181,9 +183,23 @@ class Config(BaseSettings):
     # fingerprint headless Chromium itself, so this is the only way to get
     # those pages without evading anyone.
     archive_fallback: bool = True
+    # Seconds archive.org may stay unavailable, without a single answer, before a
+    # batch stops asking it. It refuses connections in stretches of about a
+    # minute, so a batch pauses and asks about the same domain again instead of
+    # losing every domain in the stretch.
+    archive_unavailable_wait: Annotated[float, Field(ge=0)] = 600
     # How stale a capture may be and still stand in for the live page.
     # Corpus builds can widen this; the live API should not.
     archive_max_age_days: Annotated[int, Field(ge=0)] = 365
+    # Then try Common Crawl (text only), including for pages robots.txt keeps us from:
+    # Common Crawl's crawler obeys robots.txt itself, so what it holds it was allowed
+    # to take.
+    commoncrawl_fallback: bool = True
+    # How many of the newest crawls to search for a domain's homepage.
+    commoncrawl_crawls: Annotated[int, Field(ge=1)] = 3
+    # Longest one lookup may take, seconds. cdx-toolkit backs off on Common Crawl's
+    # "slow down" answers without a limit; past this we stop asking for the hour.
+    commoncrawl_timeout: Annotated[float, Field(gt=0)] = 120.0
 
     # Resource types the browser does not load.
     block_resources: list[str] = ["media", "video", "font", "websocket", "manifest"]
