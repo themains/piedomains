@@ -191,7 +191,9 @@ def _worker_argv(url: str, crawls: int) -> list[str]:
         list[str]: The argv.
     """
     entry = "import sys; from piedomains.fetch.commoncrawl import _main; _main(sys.argv[1:])"
-    return [sys.executable, "-c", entry, url, str(crawls)]
+    # -P keeps the working directory off the import path: with -c it would come first,
+    # so a json.py wherever the caller runs would be imported in its place.
+    return [sys.executable, "-P", "-c", entry, url, str(crawls)]
 
 
 async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str] | None:

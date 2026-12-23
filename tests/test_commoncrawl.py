@@ -8,6 +8,7 @@ the fallback sits: after archive.org, and for robots.txt refusals too.
 
 import asyncio
 import contextlib
+import os
 import sys
 import time
 import unittest
@@ -233,6 +234,21 @@ class TestFetcher(_Isolated):
         """The real child process, with no network: an input naming no host."""
         found = run(commoncrawl._lookup("not a domain", 3, 30))
         self.assertIsNone(found)
+
+    def test_the_child_ignores_modules_in_the_working_directory(self):
+        with TemporaryDirectory() as cwd:
+            marker = Path(cwd) / "planted-ran"
+            (Path(cwd) / "json.py").write_text(
+                f"import pathlib; pathlib.Path({str(marker)!r}).write_text('x')\n"
+            )
+            before = os.getcwd()
+            os.chdir(cwd)
+            try:
+                found = run(commoncrawl._lookup("not a domain", 3, 30))
+            finally:
+                os.chdir(before)
+            self.assertIsNone(found)
+            self.assertFalse(marker.exists())
 
     def test_lookups_never_overlap(self):
         active, peak = 0, 0
