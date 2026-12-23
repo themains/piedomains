@@ -72,7 +72,8 @@ dependencies = [
     # Used directly to read the title and description, and to drop marked notices
     # with the parser trafilatura itself uses; trafilatura already depends on it.
     "lxml>=5.3",
-    "warcio>=1.8.2",
+    # Common Crawl's own client: crawl selection, index lookups, WARC reads.
+    "cdx-toolkit>=0.9.39",
     "idna>=3.10",
     "pydantic-settings>=2.14.1",
     "filelock>=3.20",
@@ -137,6 +138,9 @@ filterwarnings = [
     # trafilatura catches. Surfaced by courlan 1.5.0, which stopped importing
     # urllib3 first.
     "ignore:SOCKS support in urllib3 requires:urllib3.exceptions.DependencyWarning",
+    # cdx-toolkit 0.9.39 passes re.sub's count positionally (compat.munge_filter),
+    # deprecated since Python 3.13. Harmless until a Python makes it an error.
+    "ignore:'count' is passed as positional argument:DeprecationWarning:cdx_toolkit[.]compat",
 ]
 addopts = [
     "-ra",
@@ -207,6 +211,9 @@ exclude = '\.venv|tests|docs'
 
 [tool.preen]
 src_layout = true
+# Pillow's ImageMath division bug (GHSA-rr9w-vmjp-9cg9) has no fixed release as of
+# 13.0.0, and piedomains never calls ImageMath. Drop this once Pillow ships a fix.
+audit_ignore = ["CVE-2026-137940"]
 
 [dependency-groups]
 # PEP 735 groups, not extras: these are development concerns, and the reusable

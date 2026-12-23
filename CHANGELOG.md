@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Common Crawl as the last fallback.** A page the live fetch cannot get (bot wall,
+  timeout, DNS, TLS, HTTP or connection error), and that archive.org does not have,
+  is read from the newest of the last three Common Crawl crawls holding that page,
+  through `cdx-toolkit`. Rows report `source="commoncrawl"`; text only. Pages
+  robots.txt keeps us from are sent too, since Common Crawl's crawler obeyed robots.txt
+  to take them. On 1,558 evaluation domains: 531 captured; 0.770 accuracy on Common
+  Crawl's copy vs 0.777 live where both labeled (443); 0.816 on the 49 only Common
+  Crawl could read. Follows Common Crawl's published guidance: one domain at a time;
+  abandoned after `commoncrawl_timeout` (120 s), then paused for an hour; a 403 pauses
+  it for 24 hours across processes. Settings: `commoncrawl_fallback`,
+  `commoncrawl_crawls`, `commoncrawl_timeout`. Not used when `proxy_server` is set,
+  since `cdx-toolkit` cannot be pointed at a proxy.
+  A Common Crawl page is served from the cache without a screenshot; other text-only
+  pages are still refetched so their screenshot can be retried.
+
 ## [0.18.1] - 2026-12-20
 
 ### Fixed

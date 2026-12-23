@@ -43,7 +43,7 @@ the page is reduced to what the models read, and the models classify it.
 | `fetch/base.py` | `FetchResult`, `BaseFetcher`: settings, address guard, politeness, archive fallback |
 | `fetch/live.py` | `PlaywrightFetcher` — live pages through headless Chromium |
 | `fetch/archive.py` | `ArchiveFetcher` — archive.org via `wayback` |
-| `fetch/commoncrawl.py` | Common Crawl as a third source: CDX index + `warcio` byte-range WARC (not wired in yet) |
+| `fetch/commoncrawl.py` | `CommonCrawlFetcher` — last fallback after archive.org, via `cdx-toolkit`; text only, paced per Common Crawl's FAQ |
 | `fetch/politeness.py` | robots.txt via `protego`, per-host throttle, honest UA |
 | `fetch/netsafety.py` | stdlib `ipaddress` address guard; see its docstring for what it cannot cover |
 | `fetch/blocking.py` | Bot-wall and thin-page detection |
