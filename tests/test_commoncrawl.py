@@ -357,15 +357,74 @@ class TestFetcher(_Isolated):
             run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(float(self.refused_file.read_text()), 1000.0)
 
+    def test_no_error_or_warning_carries_the_query(self):
+        def refused():
+            response = requests.Response()
+            response.status_code = 403
+            response.url = (
+                "https://index.example/x?url=example.org%2Fp%3Ftoken%3DSECRET"
+            )
+            return requests.HTTPError(
+                f"403 Client Error: Forbidden for url: {response.url}",
+                response=response,
+            )
+
+        for error in (refused(), _http_error(503)):
+            # Reset first: a failed case must not leave the next one paused.
+            commoncrawl._refused_at = 0.0
+            self.refused_file.unlink(missing_ok=True)
+            with self.subTest(error=str(error)[:20]):
+                error.args = (f"{error.args[0]} url=example.org/p?token=SECRET",)
+                with (
+                    self._with(_Fetcher(error=error)),
+                    self.assertLogs("piedomains.fetch.commoncrawl", "INFO") as logs,
+                ):
+                    commoncrawl.logger.info("start")
+                    out = run(
+                        CommonCrawlFetcher().fetch_single("example.org/p?token=SECRET")
+                    )
+                self.assertNotIn("SECRET", "\n".join(logs.output) + (out.error or ""))
+                self.assertNotIn("paused", out.error or "")
+
+    def test_the_childs_error_names_no_url(self):
+        sent = json.loads(
+            TestChild._run_main(self, error=_http_error(503))  # type: ignore[arg-type]
+        )
+        self.assertEqual(sent, {"kind": "error", "detail": "HTTPError (HTTP 503)"})
+
+    def test_two_writers_keep_the_later_refusal(self):
+        """A writer that read the file before another wrote must not undo that write."""
+        import threading
+
+        real = commoncrawl.refused_at
+        other = []
+
+        def refused_at_then_race():
+            value = real()
+            if not other:
+                # Another recorder arrives while this one holds what it read.
+                other.append(
+                    threading.Thread(target=commoncrawl.record_refusal, args=(2000.0,))
+                )
+                other[0].start()
+                other[0].join(timeout=0.5)
+            return value
+
+        with patch.object(commoncrawl, "refused_at", refused_at_then_race):
+            commoncrawl.record_refusal(1000.0)
+        other[0].join()
+        self.assertEqual(float(self.refused_file.read_text()), 2000.0)
+
     def test_a_refusal_from_the_child_is_kept(self):
         code = (
             "import json; "
-            "print(json.dumps({'kind': 'refused', 'detail': '403 Forbidden'}))"
+            "print(json.dumps({'kind': 'refused', 'detail': '403', 'at': 1000.0}))"
         )
         with self._worker(code):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
-        self.assertTrue(self.refused_file.exists())
+        # The child's time crosses the pipe intact.
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
 
     def test_the_child_looks_the_page_up(self):
         """The real child process, with no network: an input naming no host."""

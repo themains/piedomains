@@ -246,3 +246,13 @@ def test_a_dismissed_notice_gives_no_link_words():
     )
     assert link_words(html) == "politics"
     assert "privacy" not in TextProcessor.page_texts(html).model.split()
+
+
+def test_another_sites_name_is_not_read_from_extra_slashes():
+    html = _page(
+        "https://casino.example/news",
+        "///casino.example/news",
+        "https:////casino.example/news",
+        "/\\casino.example/news",
+    )
+    assert link_words(html) == "news"

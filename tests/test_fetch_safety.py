@@ -180,9 +180,7 @@ class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):
                     "",
                 ),
             ),
-            patch(
-                "piedomains.extract.text.TextProcessor.process_html_to_text"
-            ) as parse,
+            patch("piedomains.extract.text.TextProcessor.page_texts") as parse,
         ):
             out = run(ArchiveFetcher("20260101").fetch_single("https://shop.example/"))
         self.assertEqual(out.error_code, ErrorCode.CONTENT_TOO_LARGE.value)

@@ -146,16 +146,41 @@ def record_refusal(at: float) -> None:
         at: Unix time of the refusal. The time it is handled would stretch the pause
             by however long the answer took to arrive.
     """
+    from filelock import FileLock
+
     global _refused_at
-    _refused_at = max(at, refused_at())
+    _refused_at = max(_refused_at, at)
     try:
         REFUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
-        # Written whole and renamed, so a reader never sees half a number.
-        partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
-        partial.write_text(str(_refused_at))
-        partial.replace(REFUSED_FILE)
+        # Read, compare and replace under one lock: two processes recording at once
+        # could otherwise leave the earlier refusal on disk, shortening the pause.
+        # filelock's Timeout is an OSError.
+        with FileLock(REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.lock"), timeout=10):
+            latest = max(at, refused_at())
+            # Written whole and renamed, so a reader never sees half a number.
+            partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
+            partial.write_text(str(latest))
+            partial.replace(REFUSED_FILE)
+        _refused_at = max(_refused_at, latest)
     except OSError as exc:
         logger.warning(f"Could not record the Common Crawl refusal: {exc}")
+
+
+def _describe(exc: BaseException) -> str:
+    """Say what went wrong without the request's URL.
+
+    The index is asked about the page by URL, query string included, and requests
+    puts that URL in its error messages; a query can carry a token.
+
+    Args:
+        exc: The error.
+
+    Returns:
+        str: Its type, and the HTTP status when there is one.
+    """
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return f"{type(exc).__name__} (HTTP {status})" if status else type(exc).__name__
 
 
 def _fetcher(crawls: int) -> Any:
@@ -235,7 +260,7 @@ def fetch_page(url: str, *, crawls: int = 3) -> tuple[str, str, str] | None:
         html = best.content.decode("utf-8", errors="replace")
     except requests.HTTPError as exc:
         if exc.response is not None and exc.response.status_code == 403:
-            raise RefusedError(str(exc)) from exc
+            raise RefusedError("the index answered 403") from exc
         raise
     return html, str(best["timestamp"]), str(best["url"])
 
@@ -379,7 +404,7 @@ def _main(argv: list[str]) -> None:
         record_refusal(exc.at)
         answer = {"kind": "refused", "detail": str(exc), "at": exc.at}
     except Exception as exc:
-        answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
+        answer = {"kind": "error", "detail": _describe(exc)}
     # Bytes, not text: the inherited stdout encoding (PYTHONIOENCODING) must not
     # change what the parent reads.
     sys.stdout.buffer.write(json.dumps(answer).encode("utf-8"))
@@ -490,14 +515,19 @@ class CommonCrawlFetcher(BaseFetcher):
             _timeouts_in_a_row = 0
             record_refusal(exc.at)
             logger.warning(
-                f"Common Crawl refused us ({exc}); not asking it again for "
+                f"Common Crawl refused us (403); not asking it again for "
                 f"{config.commoncrawl_block_pause:.0f}s (commoncrawl_block_pause)"
             )
             result.error = "Common Crawl refused the request (403)"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
-        except Exception as exc:
+        except RuntimeError as exc:
+            # Raised by _lookup with the child's own description, already URL-free.
             result.error = f"Common Crawl error: {exc}"
+            result.error_code = ErrorCode.CONNECTION_ERROR.value
+            return result
+        except Exception as exc:
+            result.error = f"Common Crawl error: {_describe(exc)}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
         finally:
@@ -513,7 +543,7 @@ class CommonCrawlFetcher(BaseFetcher):
             return result
         result.success = True
         logger.info(
-            f"Common Crawl {captured} from {result.snapshot_timestamp} "
+            f"Common Crawl {domain_of(captured)} from {result.snapshot_timestamp} "
             f"({len(html)} bytes, {len(result.text)} chars of text)"
         )
         return result

@@ -174,13 +174,21 @@ def link_words(html_content: str, k: int = 50) -> str:
         element.drop_tree()
     counts: Counter[str] = Counter()
     for anchor in tree.iter("a"):
+        # Browsers read a backslash as a slash in web URLs.
+        href = (anchor.get("href") or "").strip().replace("\\", "/")
         try:
-            parts = urlsplit((anchor.get("href") or "").strip())
+            parts = urlsplit(href)
         except ValueError:  # a malformed href, such as "http://[x"
             continue
         # Pages only: relative references and http(s). mailto:, tel:, javascript:
         # and data: name no section of the site, in any letter case.
         if parts.scheme.lower() not in ("", "http", "https"):
+            continue
+        # A browser takes "///other.example/x" and "https:////other.example/x" to
+        # other.example; urlsplit leaves the host in the path. Skipped, so no other
+        # site's name is read as a section of this one.
+        after_scheme = href[len(parts.scheme) + 1 :] if parts.scheme else href
+        if not parts.netloc and after_scheme.startswith("//"):
             continue
         path = _PAGE_SUFFIX.sub(" ", _DIGITS.sub(" ", parts.path.lower()))
         counts.update(w for w in _PATH_SEPARATORS.split(path) if len(w) > 1)
