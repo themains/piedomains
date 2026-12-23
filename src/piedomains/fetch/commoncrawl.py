@@ -72,6 +72,16 @@ class RefusedError(RuntimeError):
 class TooLargeError(RuntimeError):
     """The capture is over ``max_page_bytes``; the child did not send it."""
 
+    def __init__(self, detail: str, timestamp: str = ""):
+        """Record why, and which capture.
+
+        Args:
+            detail: The message.
+            timestamp: The capture's ``YYYYMMDDHHMMSS``.
+        """
+        super().__init__(detail)
+        self.timestamp = timestamp
+
 
 def paused_until() -> float:
     """When Common Crawl may next be asked, as a Unix time.
@@ -212,9 +222,6 @@ def _worker_argv(url: str, crawls: int, seconds: float, limit: int) -> list[str]
         str(crawls),
         str(seconds),
         str(limit),
-        # The parent's id from the parent: a child that asked for it could start
-        # after the parent died and read its new, adoptive parent instead.
-        str(os.getpid()),
     ]
 
 
@@ -238,17 +245,25 @@ async def _lookup(
         TooLargeError: The capture is over ``limit``.
         RuntimeError: The lookup failed otherwise, or the child gave no answer.
     """
+    # stdin is held open and never written: the child ends when it closes, which the
+    # operating system does when this process dies, on every platform.
     proc = await asyncio.create_subprocess_exec(
         *_worker_argv(url, crawls, seconds, limit),
+        stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
+    if proc.stdout is None or proc.stdin is None:
+        proc.kill()
+        raise RuntimeError("lookup process started without its pipes")
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), seconds)
+        # Not communicate(): it closes stdin at once, which would end the child.
+        out = await asyncio.wait_for(proc.stdout.read(), seconds)
     finally:
         if proc.returncode is None:
             proc.kill()
-            await proc.wait()
+        await proc.wait()
+        proc.stdin.close()
     try:
         answer = json.loads(out.decode("utf-8"))
     except ValueError:
@@ -256,26 +271,29 @@ async def _lookup(
     if answer["kind"] == "refused":
         raise RefusedError(answer["detail"])
     if answer["kind"] == "too_large":
-        raise TooLargeError(answer["detail"])
+        raise TooLargeError(answer["detail"], answer.get("timestamp") or "")
     if answer["kind"] == "error":
         raise RuntimeError(answer["detail"])
     found = answer["found"]
     return None if found is None else (found[0], found[1], found[2])
 
 
-def _watch(seconds: float, parent: int) -> None:
+def _watch(seconds: float) -> None:
     """End this child at its deadline, or as soon as its parent is gone.
 
     The parent kills the child at the deadline, but a parent that is itself killed
-    cannot, and cdx-toolkit would go on retrying without a limit.
+    cannot, and cdx-toolkit would go on retrying without a limit. The parent holds
+    this process's stdin open and never writes to it, so end-of-file there means the
+    parent closed it or died: portable, unlike watching the parent's process id,
+    which Windows keeps reporting after the parent exits.
 
     Args:
         seconds: The lifetime limit.
-        parent: The parent's process id.
     """
-    end = time.monotonic() + seconds
-    while time.monotonic() < end and os.getppid() == parent:
-        time.sleep(0.2)
+    timer = threading.Timer(seconds, os._exit, args=(3,))
+    timer.daemon = True
+    timer.start()
+    sys.stdin.buffer.read()
     os._exit(3)
 
 
@@ -283,16 +301,17 @@ def _main(argv: list[str]) -> None:
     """Child-process entry point: look one page up, write the answer as UTF-8 JSON.
 
     Args:
-        argv: ``[url, crawls, seconds, limit, parent pid]``.
+        argv: ``[url, crawls, seconds, limit]``.
     """
     url, crawls, seconds, limit = argv[0], int(argv[1]), float(argv[2]), int(argv[3])
-    threading.Thread(target=_watch, args=(seconds, int(argv[4])), daemon=True).start()
+    threading.Thread(target=_watch, args=(seconds,), daemon=True).start()
     try:
         found = fetch_page(url, crawls=crawls)
         if found is not None and len(found[0].encode("utf-8", "replace")) > limit:
             answer: dict[str, Any] = {
                 "kind": "too_large",
                 "detail": f"Common Crawl capture is over the {limit:,}-byte limit",
+                "timestamp": found[1],
             }
         else:
             answer = {"kind": "ok", "found": found}
@@ -389,6 +408,7 @@ class CommonCrawlFetcher(BaseFetcher):
             result.error_code = ErrorCode.TIMEOUT.value
             return result
         except TooLargeError as exc:
+            result.snapshot_timestamp = exc.timestamp
             result.error = str(exc)
             result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
             return result

@@ -202,6 +202,9 @@ class TestFetcher(_Isolated):
         self.assertEqual(fetcher.calls, [])
         self.assertIn("paused", out.error)
 
+    @pytest.mark.skipif(
+        sys.platform == "win32", reason="os.kill(pid, 0) terminates on Windows"
+    )
     def test_a_slow_lookup_is_killed_at_the_deadline(self):
         # The child records that it started, then would make requests for 30 s.
         marker = self.pause_file.with_name("alive")
@@ -310,6 +313,7 @@ class TestFetcher(_Isolated):
 
 
 def _alive(pid):
+    """Whether a process exists. POSIX only: on Windows os.kill terminates it."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -332,7 +336,7 @@ class TestChild(_Isolated):
             patch.object(commoncrawl, "_watch"),
             patch.object(commoncrawl.sys, "stdout", SimpleNamespace(buffer=out)),
         ):
-            commoncrawl._main(["example.com", "3", "30", str(limit), str(os.getpid())])
+            commoncrawl._main(["example.com", "3", "30", str(limit)])
         return out.getvalue()
 
     def test_the_child_records_a_refusal_before_answering(self):
@@ -345,7 +349,9 @@ class TestChild(_Isolated):
         page = "水" * 1000
         sent = self._run_main(found=(page, "20261201000000", "https://e/"), limit=500)
         self.assertLess(len(sent), 200)
-        self.assertEqual(json.loads(sent)["kind"], "too_large")
+        answer = json.loads(sent)
+        self.assertEqual(answer["kind"], "too_large")
+        self.assertEqual(answer["timestamp"], "20261201000000")
 
     def test_the_answer_is_utf8_whatever_the_terminal(self):
         sent = self._run_main(found=("a+b 水", "20261201000000", "https://e/a+b"))
@@ -353,32 +359,26 @@ class TestChild(_Isolated):
 
     def test_too_large_becomes_content_too_large(self):
         async def lookup(*args):
-            raise commoncrawl.TooLargeError("over")
+            raise commoncrawl.TooLargeError("over", "20261201000000")
 
         with patch.object(commoncrawl, "_lookup", lookup):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(out.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
-
-    def test_the_parent_names_itself_on_the_command_line(self):
-        argv = commoncrawl._worker_argv("example.com", 3, 30, 10**6)
-        self.assertEqual(argv[1], "-P")
-        self.assertEqual(argv[-1], str(os.getpid()))
+        self.assertEqual(out.snapshot_timestamp, "20261201000000")
 
     def test_the_child_ends_itself_when_its_parent_dies(self):
         marker = self.pause_file.with_name("outlived")
         child = (
-            "import pathlib, threading, time, os; "
+            "import pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
-            "import sys; "
-            "threading.Thread(target=_watch, args=(30, int(sys.argv[1])), daemon=True)"
-            ".start(); time.sleep(3); "
-            f"pathlib.Path({str(marker)!r}).write_text('x')"
+            "threading.Thread(target=_watch, args=(30,), daemon=True).start(); "
+            f"time.sleep(3); pathlib.Path({str(marker)!r}).write_text('x')"
         )
-        # The parent exits at once, likely before the child has even started.
+        # The parent holds the child's stdin, as _lookup does, then dies at once.
         parent = (
             "import subprocess, sys, os; "
-            f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())]); "
-            "os._exit(0)"
+            f"subprocess.Popen([sys.executable, '-c', {child!r}], "
+            "stdin=subprocess.PIPE); os._exit(0)"
         )
         subprocess.run([sys.executable, "-c", parent], check=True, timeout=30)  # noqa: S603 -- our own code string
         time.sleep(4)
@@ -387,14 +387,17 @@ class TestChild(_Isolated):
     def test_the_child_ends_itself_at_its_deadline(self):
         marker = self.pause_file.with_name("outlived")
         child = (
-            "import pathlib, threading, time, os; "
+            "import pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
-            "threading.Thread(target=_watch, args=(0.3, os.getppid()), daemon=True)"
-            ".start(); time.sleep(2); "
-            f"pathlib.Path({str(marker)!r}).write_text('x')"
+            "threading.Thread(target=_watch, args=(0.3,), daemon=True).start(); "
+            f"time.sleep(2); pathlib.Path({str(marker)!r}).write_text('x')"
         )
-        proc = subprocess.run([sys.executable, "-c", child], timeout=30)  # noqa: S603 -- our own code string
-        self.assertEqual(proc.returncode, 3)
+        # stdin held open, so only the deadline can end it.
+        proc = subprocess.Popen([sys.executable, "-c", child], stdin=subprocess.PIPE)  # noqa: S603 -- our own code string
+        try:
+            self.assertEqual(proc.wait(timeout=10), 3)
+        finally:
+            proc.stdin.close()
         self.assertFalse(marker.exists())
 
 
