@@ -259,6 +259,10 @@ class TestFallback(unittest.TestCase):
         c.assert_not_called()
 
     def test_batch_asks_common_crawl_after_archive_stops(self):
+        # No waiting: the first refusal ends archive.org for the batch.
+        before = get_config().archive_unavailable_wait
+        configure(archive_unavailable_wait=0)
+        self.addCleanup(configure, archive_unavailable_wait=before)
         limited = _failed(ErrorCode.BOT_BLOCKED.value)
         limited.archive_error_code = ErrorCode.ARCHIVE_RATE_LIMITED.value
         fetched = [_failed(ErrorCode.BOT_BLOCKED.value, d) for d in ("a.com", "b.com")]

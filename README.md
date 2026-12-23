@@ -378,9 +378,18 @@ or its screenshot, even if the run needs only the one it has. A collection saved
 points to the same files, so classifying it again reads the new content, with no
 warning. To reproduce a result later, give each collection its own `cache_dir`.
 
+archive.org refuses connections for about a minute at a time when it is busy or is
+slowing a client down. A batch then pauses, 60 seconds and doubling, and asks about the
+same domain again. It stops asking only after archive.org has given no answer at all for
+`archive_unavailable_wait` seconds (600 by default); the domains not tried keep their
+live, retryable verdict. Searches are paced at 24 a minute, the `wayback` library's own
+default.
+
 Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_max_parallel`, `archive_window_days`, `archive_search_rate`,
-`archive_memento_rate`, `archive_retries`, `archive_backoff`, `archive_timeout`.
+`archive_memento_rate`, `archive_retries`, `archive_backoff`, `archive_timeout`,
+`archive_unavailable_wait`. Each process paces itself, so running several at once
+multiplies the rate archive.org sees.
 
 ## Other ways to classify
 

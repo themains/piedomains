@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from dataclasses import replace
 from pathlib import Path
 
 from playwright.async_api import Page, async_playwright
@@ -27,6 +28,9 @@ from .consent import (
 from .content_checks import response_refusal, url_refusal
 
 logger = get_logger()
+
+# archive.org's refusals were seen to last about a minute.
+_ARCHIVE_FIRST_PAUSE = 60.0
 
 
 def _not_loaded(url: str, exc: BrowserLaunchError) -> FetchResult:
@@ -870,9 +874,14 @@ class PlaywrightFetcher(BaseFetcher):
 
         Runs after the live browser is down, on the same verdicts
         :meth:`fetch_single` falls back on. Serialized: both are shared services that
-        ask clients not to send requests in parallel. archive.org is dropped for the
-        rest of the batch at its first rate-limit answer, since the rest would only be
-        refused too, each after its own retries; Common Crawl paces and pauses itself
+        ask clients not to send requests in parallel.
+
+        When archive.org refuses or rate-limits, the batch pauses (60 seconds,
+        doubling) and asks about the same domain again. Only an unbroken stretch counts
+        against ``archive_unavailable_wait``: archive.org that answers between
+        refusals is pacing the batch, not down. Past that, archive.org is skipped for
+        the rest of the batch, because it would only refuse those too. Common Crawl is
+        still asked for every failure; it paces and pauses itself
         (:mod:`piedomains.fetch.commoncrawl`). Domains neither recovers keep their
         verdict, which says whether to retry them.
 
@@ -884,17 +893,39 @@ class PlaywrightFetcher(BaseFetcher):
             list[FetchResult]: ``fetched``, with recoverable failures replaced by the
             first usable copy.
         """
+        unavailable = {
+            ErrorCode.ARCHIVE_RATE_LIMITED.value,
+            ErrorCode.CONNECTION_ERROR.value,
+        }
+        budget = self.config.archive_unavailable_wait
+        waited, pause = 0.0, _ARCHIVE_FIRST_PAUSE
         archive_on = True
         for i, result in enumerate(fetched):
             live_code = result.error_code
             if archive_on and live_code in _ARCHIVE_RECOVERABLE:
-                result = await self._archive_fallback(result, screenshot_paths[i])
-                if result.archive_error_code == ErrorCode.ARCHIVE_RATE_LIMITED.value:
-                    archive_on = False
-                    logger.warning(
-                        "archive.org is rate-limiting; skipping the archive fallback "
-                        "for the rest of this batch",
+                while True:
+                    # A copy, because the fallback writes the archive's error onto it.
+                    answer = await self._archive_fallback(
+                        replace(result), screenshot_paths[i]
+                    )
+                    if answer.archive_error_code not in unavailable:
+                        waited, pause = 0.0, _ARCHIVE_FIRST_PAUSE
+                        break
+                    if waited + pause > budget:
+                        archive_on = False
+                        logger.warning(
+                            f"archive.org is still unavailable after {waited:.0f}s; "
+                            f"skipping the archive fallback for the rest of this batch",
+                            extra={"stage": "fetch", "source": "archive"},
+                        )
+                        break
+                    logger.info(
+                        f"archive.org is unavailable; pausing {pause:.0f}s",
                         extra={"stage": "fetch", "source": "archive"},
                     )
+                    await asyncio.sleep(pause)
+                    waited += pause
+                    pause *= 2
+                result = answer
             fetched[i] = await self._commoncrawl_fallback(result, live_code)
         return fetched

@@ -6,6 +6,6 @@ authors:
 - family-names: "Sood"
   given-names: "Gaurav"
 title: "piedomains: Predict the kind of content hosted by a domain based on domain name and content"
-version: "0.18.1"
-date-released: "2026-12-20"
+version: "0.19.0"
+date-released: "2026-12-22"
 url: "https://github.com/themains/piedomains"
