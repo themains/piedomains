@@ -287,7 +287,9 @@ in the process, at least a second apart, with the spacing and slow-down handling
 `cdx-toolkit` builds in. Each lookup runs in its own Python process, and one longer
 than `commoncrawl_timeout` (120 s) is killed, so no request outlives it; Common Crawl
 is then not asked again for an hour. If Common Crawl could not answer (timeout, refusal,
-pause), the domain keeps its retryable live verdict rather than `cannot_classify`. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
+pause), the domain keeps its live verdict (`dns_error`, `timeout`, `robots_blocked`...)
+rather than `cannot_classify`, and that verdict's `retryable` says whether to try again.
+Each lookup is a child process, so on Windows it needs the default Proactor event loop. A 403 (Common Crawl blocking the address) pauses it for 24 hours, as the
 FAQ asks, recorded under `~/.cache/piedomains/` so a new process honors it too.
 `cdx-toolkit` cannot be pointed at a proxy, so with `proxy_server` set Common Crawl
 is not used. `configure(commoncrawl_fallback=False)` turns this off.

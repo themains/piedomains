@@ -15,8 +15,9 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
   at a time, whichever fetcher or event loop asks.
 - **A 503 means slow down.** cdx-toolkit waits and retries with doubling sleeps,
   without a limit. A classification run cannot wait without a limit, so each lookup
-  runs in its own Python process, killed at ``commoncrawl_timeout``: no request
-  outlives the deadline, which a thread could not promise. Common Crawl is then not
+  runs in its own Python process, killed at ``commoncrawl_timeout``; the process also
+  ends itself at that deadline or when its parent dies, so no request outlives the
+  deadline, which a thread could not promise. Common Crawl is then not
   asked again for an hour in this process.
 - **A blocked address waits 24 hours.** Common Crawl's rate limiting answers 403. On
   one, the pause is written to disk, so a new process does not try again for 24 hours.
@@ -68,6 +69,10 @@ class RefusedError(RuntimeError):
     """Common Crawl refused us (403): its rate limiting, not a missing page."""
 
 
+class TooLargeError(RuntimeError):
+    """The capture is over ``max_page_bytes``; the child did not send it."""
+
+
 def paused_until() -> float:
     """When Common Crawl may next be asked, as a Unix time.
 
@@ -93,7 +98,10 @@ def pause(seconds: float, *, persist: bool = False) -> None:
     if persist:
         try:
             PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            PAUSE_FILE.write_text(str(_paused_until))
+            # Written whole and renamed, so a reader never sees half a number.
+            partial = PAUSE_FILE.with_name(f"{PAUSE_FILE.name}.{os.getpid()}")
+            partial.write_text(str(max(_paused_until, paused_until())))
+            partial.replace(PAUSE_FILE)
         except OSError as exc:
             logger.warning(f"Could not record the Common Crawl pause: {exc}")
 
@@ -180,12 +188,14 @@ def fetch_page(url: str, *, crawls: int = 3) -> tuple[str, str, str] | None:
     return html, str(best["timestamp"]), str(best["url"])
 
 
-def _worker_argv(url: str, crawls: int) -> list[str]:
+def _worker_argv(url: str, crawls: int, seconds: float, limit: int) -> list[str]:
     """The command that looks one page up in a separate process.
 
     Args:
         url: The page.
         crawls: How many of the newest crawls to search.
+        seconds: The child's own lifetime limit.
+        limit: The largest page, in UTF-8 bytes, the child may send back.
 
     Returns:
         list[str]: The argv.
@@ -193,16 +203,31 @@ def _worker_argv(url: str, crawls: int) -> list[str]:
     entry = "import sys; from piedomains.fetch.commoncrawl import _main; _main(sys.argv[1:])"
     # -P keeps the working directory off the import path: with -c it would come first,
     # so a json.py wherever the caller runs would be imported in its place.
-    return [sys.executable, "-P", "-c", entry, url, str(crawls)]
+    return [
+        sys.executable,
+        "-P",
+        "-c",
+        entry,
+        url,
+        str(crawls),
+        str(seconds),
+        str(limit),
+        # The parent's id from the parent: a child that asked for it could start
+        # after the parent died and read its new, adoptive parent instead.
+        str(os.getpid()),
+    ]
 
 
-async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str] | None:
+async def _lookup(
+    url: str, crawls: int, seconds: float, limit: int
+) -> tuple[str, str, str] | None:
     """Run :func:`fetch_page` in a child process, killed at ``seconds``.
 
     Args:
         url: The page.
         crawls: How many of the newest crawls to search.
         seconds: The deadline.
+        limit: The largest page, in UTF-8 bytes, to accept.
 
     Returns:
         tuple[str, str, str] | None: What :func:`fetch_page` returned.
@@ -210,10 +235,11 @@ async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str]
 
     Raises:
         RefusedError: Common Crawl answered 403.
+        TooLargeError: The capture is over ``limit``.
         RuntimeError: The lookup failed otherwise, or the child gave no answer.
     """
     proc = await asyncio.create_subprocess_exec(
-        *_worker_argv(url, crawls),
+        *_worker_argv(url, crawls, seconds, limit),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -224,33 +250,63 @@ async def _lookup(url: str, crawls: int, seconds: float) -> tuple[str, str, str]
             proc.kill()
             await proc.wait()
     try:
-        answer = json.loads(out)
+        answer = json.loads(out.decode("utf-8"))
     except ValueError:
         raise RuntimeError(f"lookup process exited with {proc.returncode}") from None
     if answer["kind"] == "refused":
         raise RefusedError(answer["detail"])
+    if answer["kind"] == "too_large":
+        raise TooLargeError(answer["detail"])
     if answer["kind"] == "error":
         raise RuntimeError(answer["detail"])
     found = answer["found"]
     return None if found is None else (found[0], found[1], found[2])
 
 
-def _main(argv: list[str]) -> None:
-    """Child-process entry point: look one page up, print the answer as JSON.
+def _watch(seconds: float, parent: int) -> None:
+    """End this child at its deadline, or as soon as its parent is gone.
+
+    The parent kills the child at the deadline, but a parent that is itself killed
+    cannot, and cdx-toolkit would go on retrying without a limit.
 
     Args:
-        argv: ``[url, crawls]``.
+        seconds: The lifetime limit.
+        parent: The parent's process id.
     """
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and os.getppid() == parent:
+        time.sleep(0.2)
+    os._exit(3)
+
+
+def _main(argv: list[str]) -> None:
+    """Child-process entry point: look one page up, write the answer as UTF-8 JSON.
+
+    Args:
+        argv: ``[url, crawls, seconds, limit, parent pid]``.
+    """
+    url, crawls, seconds, limit = argv[0], int(argv[1]), float(argv[2]), int(argv[3])
+    threading.Thread(target=_watch, args=(seconds, int(argv[4])), daemon=True).start()
     try:
-        answer: dict[str, Any] = {
-            "kind": "ok",
-            "found": fetch_page(argv[0], crawls=int(argv[1])),
-        }
+        found = fetch_page(url, crawls=crawls)
+        if found is not None and len(found[0].encode("utf-8", "replace")) > limit:
+            answer: dict[str, Any] = {
+                "kind": "too_large",
+                "detail": f"Common Crawl capture is over the {limit:,}-byte limit",
+            }
+        else:
+            answer = {"kind": "ok", "found": found}
     except RefusedError as exc:
+        # Recorded here, the moment it is known: the parent may kill this process
+        # before it reads the answer.
+        pause(BLOCK_PAUSE, persist=True)
         answer = {"kind": "refused", "detail": str(exc)}
     except Exception as exc:
         answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
-    sys.stdout.write(json.dumps(answer))
+    # Bytes, not text: the inherited stdout encoding (PYTHONIOENCODING) must not
+    # change what the parent reads.
+    sys.stdout.buffer.write(json.dumps(answer).encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 class CommonCrawlFetcher(BaseFetcher):
@@ -309,10 +365,19 @@ class CommonCrawlFetcher(BaseFetcher):
         await asyncio.sleep(
             max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
         )
+        # Again after the gap: another process may have met a refusal meanwhile.
+        until = paused_until()
+        if time.time() < until:
+            result.error = f"Common Crawl paused until {time.ctime(until)}"
+            result.error_code = ErrorCode.CONNECTION_ERROR.value
+            return result
         config = self.config
         try:
             found = await _lookup(
-                url, config.commoncrawl_crawls, config.commoncrawl_timeout
+                url,
+                config.commoncrawl_crawls,
+                config.commoncrawl_timeout,
+                config.max_page_bytes,
             )
         except TimeoutError:
             pause(TIMEOUT_PAUSE)
@@ -322,6 +387,10 @@ class CommonCrawlFetcher(BaseFetcher):
             )
             result.error = "Common Crawl lookup timed out"
             result.error_code = ErrorCode.TIMEOUT.value
+            return result
+        except TooLargeError as exc:
+            result.error = str(exc)
+            result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
             return result
         except RefusedError as exc:
             pause(BLOCK_PAUSE, persist=True)

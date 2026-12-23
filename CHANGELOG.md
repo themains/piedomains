@@ -20,15 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Crawl could read. Follows Common Crawl's published guidance: one domain at a time;
   each lookup in its own process, killed after `commoncrawl_timeout` (120 s), then
   paused for an hour; a 403 pauses it for 24 hours across processes. A domain Common
-  Crawl could not answer for keeps its retryable live verdict. Settings: `commoncrawl_fallback`,
+  Crawl could not answer for keeps its live verdict instead of `cannot_classify`. Settings: `commoncrawl_fallback`,
   `commoncrawl_crawls`, `commoncrawl_timeout`. Not used when `proxy_server` is set,
   since `cdx-toolkit` cannot be pointed at a proxy.
   A Common Crawl page is served from the cache without a screenshot; other text-only
   pages are still refetched so their screenshot can be retried.
 
 ### Removed
-- `piedomains.fetch.commoncrawl`'s unreleased lookup API, never wired into the
-  pipeline: `CommonCrawlRecord`, `crawls_for`, `fetch_record`, `find_record`, and
+- `piedomains.fetch.commoncrawl`'s lookup API, shipped since 0.17 but never wired into
+  the pipeline: `CommonCrawlRecord`, `crawls_for`, `fetch_record`, `find_record`, and
   `fetch_page`'s `near`, `crawl` and `timeout` arguments. Use `CommonCrawlFetcher`;
   `fetch_page(url, crawls=3)` now returns `None` on a miss instead of a tuple of Nones.
 - With `archive_fallback=False` alone, a bot-walled domain no longer always reports

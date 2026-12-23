@@ -8,12 +8,16 @@ the fallback sits: after archive.org, and for robots.txt refusals too.
 
 import asyncio
 import contextlib
+import io
+import json
 import os
+import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -79,7 +83,7 @@ class _Isolated(unittest.TestCase):
     def _with(self, fetcher):
         """Stand ``fetcher`` in for cdx-toolkit, and look up in this process."""
 
-        async def in_process(url, crawls, seconds):
+        async def in_process(url, crawls, seconds, limit):
             return commoncrawl.fetch_page(url, crawls=crawls)
 
         stack = contextlib.ExitStack()
@@ -202,9 +206,9 @@ class TestFetcher(_Isolated):
         # The child records that it started, then would make requests for 30 s.
         marker = self.pause_file.with_name("alive")
         code = (
-            "import pathlib, sys, time; "
-            f"p = pathlib.Path({str(marker)!r}); p.write_text('start'); "
-            "time.sleep(30); p.write_text('outlived the deadline')"
+            "import os, pathlib, time; "
+            f"p = pathlib.Path({str(marker)!r}); p.write_text(str(os.getpid())); "
+            "time.sleep(30)"
         )
         before = get_config().commoncrawl_timeout
         configure(commoncrawl_timeout=1.0)
@@ -216,9 +220,8 @@ class TestFetcher(_Isolated):
         self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
         self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
         self.assertFalse(self.pause_file.exists())
-        # Killed, not abandoned: nothing runs on after the deadline.
-        time.sleep(1)
-        self.assertEqual(marker.read_text(), "start")
+        # Killed, not abandoned: the child is gone.
+        self.assertFalse(_alive(int(marker.read_text())))
 
     def test_a_refusal_from_the_child_is_kept(self):
         code = (
@@ -232,7 +235,7 @@ class TestFetcher(_Isolated):
 
     def test_the_child_looks_the_page_up(self):
         """The real child process, with no network: an input naming no host."""
-        found = run(commoncrawl._lookup("not a domain", 3, 30))
+        found = run(commoncrawl._lookup("not a domain", 3, 30, 10**6))
         self.assertIsNone(found)
 
     def test_the_child_ignores_modules_in_the_working_directory(self):
@@ -244,16 +247,33 @@ class TestFetcher(_Isolated):
             before = os.getcwd()
             os.chdir(cwd)
             try:
-                found = run(commoncrawl._lookup("not a domain", 3, 30))
+                found = run(commoncrawl._lookup("not a domain", 3, 30, 10**6))
             finally:
                 os.chdir(before)
             self.assertIsNone(found)
             self.assertFalse(marker.exists())
 
+    def test_a_pause_recorded_during_the_gap_is_honored(self):
+        called = []
+
+        async def lookup(*args):
+            called.append(args)
+
+        async def gap(_seconds):
+            self.pause_file.write_text(str(time.time() + 3600))
+
+        with (
+            patch.object(commoncrawl, "_lookup", lookup),
+            patch.object(commoncrawl.asyncio, "sleep", gap),
+        ):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(called, [])
+        self.assertIn("paused", out.error)
+
     def test_lookups_never_overlap(self):
         active, peak = 0, 0
 
-        async def lookup(url, crawls, seconds):
+        async def lookup(url, crawls, seconds, limit):
             nonlocal active, peak
             active += 1
             peak = max(peak, active)
@@ -273,7 +293,7 @@ class TestFetcher(_Isolated):
     def test_a_refusal_stops_the_lookup_waiting_behind_it(self):
         calls = []
 
-        async def lookup(url, crawls, seconds):
+        async def lookup(url, crawls, seconds, limit):
             calls.append(url)
             await asyncio.sleep(0.05)
             raise RefusedError("403")
@@ -287,6 +307,95 @@ class TestFetcher(_Isolated):
         with patch.object(commoncrawl, "_lookup", lookup):
             run(both())
         self.assertEqual(len(calls), 1)
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A zombie still answers; reap it if it is ours.
+    with contextlib.suppress(ChildProcessError):
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    return True
+
+
+class TestChild(_Isolated):
+    """The child process's own side: what it records and what it sends back."""
+
+    def _run_main(self, found=None, error=None, limit=10**6):
+        out = io.BytesIO()
+        with (
+            patch.object(
+                commoncrawl, "fetch_page", return_value=found, side_effect=error
+            ),
+            patch.object(commoncrawl, "_watch"),
+            patch.object(commoncrawl.sys, "stdout", SimpleNamespace(buffer=out)),
+        ):
+            commoncrawl._main(["example.com", "3", "30", str(limit), str(os.getpid())])
+        return out.getvalue()
+
+    def test_the_child_records_a_refusal_before_answering(self):
+        sent = self._run_main(error=RefusedError("403"))
+        self.assertEqual(json.loads(sent)["kind"], "refused")
+        until = float(self.pause_file.read_text())
+        self.assertAlmostEqual(until - time.time(), 24 * 3600, delta=60)
+
+    def test_an_oversized_capture_is_not_sent(self):
+        page = "水" * 1000
+        sent = self._run_main(found=(page, "20261201000000", "https://e/"), limit=500)
+        self.assertLess(len(sent), 200)
+        self.assertEqual(json.loads(sent)["kind"], "too_large")
+
+    def test_the_answer_is_utf8_whatever_the_terminal(self):
+        sent = self._run_main(found=("a+b 水", "20261201000000", "https://e/a+b"))
+        self.assertEqual(json.loads(sent.decode("utf-8"))["found"][0], "a+b 水")
+
+    def test_too_large_becomes_content_too_large(self):
+        async def lookup(*args):
+            raise commoncrawl.TooLargeError("over")
+
+        with patch.object(commoncrawl, "_lookup", lookup):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
+
+    def test_the_parent_names_itself_on_the_command_line(self):
+        argv = commoncrawl._worker_argv("example.com", 3, 30, 10**6)
+        self.assertEqual(argv[1], "-P")
+        self.assertEqual(argv[-1], str(os.getpid()))
+
+    def test_the_child_ends_itself_when_its_parent_dies(self):
+        marker = self.pause_file.with_name("outlived")
+        child = (
+            "import pathlib, threading, time, os; "
+            "from piedomains.fetch.commoncrawl import _watch; "
+            "import sys; "
+            "threading.Thread(target=_watch, args=(30, int(sys.argv[1])), daemon=True)"
+            ".start(); time.sleep(3); "
+            f"pathlib.Path({str(marker)!r}).write_text('x')"
+        )
+        # The parent exits at once, likely before the child has even started.
+        parent = (
+            "import subprocess, sys, os; "
+            f"subprocess.Popen([sys.executable, '-c', {child!r}, str(os.getpid())]); "
+            "os._exit(0)"
+        )
+        subprocess.run([sys.executable, "-c", parent], check=True, timeout=30)  # noqa: S603 -- our own code string
+        time.sleep(4)
+        self.assertFalse(marker.exists())
+
+    def test_the_child_ends_itself_at_its_deadline(self):
+        marker = self.pause_file.with_name("outlived")
+        child = (
+            "import pathlib, threading, time, os; "
+            "from piedomains.fetch.commoncrawl import _watch; "
+            "threading.Thread(target=_watch, args=(0.3, os.getppid()), daemon=True)"
+            ".start(); time.sleep(2); "
+            f"pathlib.Path({str(marker)!r}).write_text('x')"
+        )
+        proc = subprocess.run([sys.executable, "-c", child], timeout=30)  # noqa: S603 -- our own code string
+        self.assertEqual(proc.returncode, 3)
+        self.assertFalse(marker.exists())
 
 
 class TestCrawlSelection(unittest.TestCase):
