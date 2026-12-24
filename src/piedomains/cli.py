@@ -148,6 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     for reason, count in report["by_reason"].items():
         sys.stderr.write(f"  {reason}: {count}\n")
+    if report.get("commoncrawl"):
+        sys.stderr.write("Common Crawl outcomes by input:\n")
+        for outcome, count in report["commoncrawl"].items():
+            sys.stderr.write(f"  {outcome}: {count}\n")
     if report["missing"]:
         preview = ", ".join(without_userinfo(m) for m in report["missing"][:10])
         more = (

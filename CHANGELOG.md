@@ -8,15 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **A slow Common Crawl lookup skips that domain instead of stopping Common Crawl
-  for an hour.** The hour's pause now follows `commoncrawl_max_timeouts` (new
-  setting, default 3) lookups in a row that time out; any answer resets the count.
-  In the 0.19.0 evaluation, single timeouts kept Common Crawl paused for most of the
-  run, and it recovered no page.
-- **Every Common Crawl pause is a setting.** `commoncrawl_timeout_pause` (3600 s)
-  and `commoncrawl_block_pause` (86400 s, the FAQ's "wait 24 hours" for a blocked
-  address; 0 ignores refusals) join `commoncrawl_max_timeouts`. A refusal is now
-  recorded on disk as the time it happened, so a changed setting applies to it.
+- One timeout no longer disables Common Crawl for an hour. Set
+  `commoncrawl_max_failures` to stop archive lookups after consecutive failures
+  (default 5) for the rest of the collection. The per-domain timeout includes
+  queueing and retries.
+- Results and reports distinguish missing pages, HTTP 403 denials and skipped
+  lookups. A denial still pauses Common Crawl for 24 hours across restarts.
 
 ## [0.19.0] - 2026-12-22
 

@@ -292,23 +292,41 @@ answer (timeout, refusal, pause), the domain keeps its live verdict (`dns_error`
 it needs the default Proactor event loop. `cdx-toolkit` cannot be pointed at a proxy,
 so with `proxy_server` set Common Crawl is not used.
 
-Every limit is a setting (`configure(...)` or `PIEDOMAINS_<NAME>`):
+### How long should a run wait for Common Crawl?
 
-| Setting | Default | What it does |
+If the archive is slow, you can give each domain 30 seconds and stop using the
+archive after two consecutive failed lookups. Live sites and archive.org still run.
+
+```python
+from piedomains.config import configure
+
+configure(commoncrawl_timeout=30, commoncrawl_max_failures=2)
+```
+
+| Setting | Default | What it controls |
 |---|---|---|
-| `commoncrawl_fallback` | `True` | Use Common Crawl at all |
-| `commoncrawl_crawls` | 3 | Newest crawls searched; a miss costs about 10 s per crawl, so 1 makes a large batch much faster at some cost in coverage |
-| `commoncrawl_timeout` | 120 | Seconds one lookup may take before that domain is skipped |
-| `commoncrawl_max_timeouts` | 3 | Lookups in a row that may time out before Common Crawl is paused |
-| `commoncrawl_timeout_pause` | 3600 | Seconds of that pause, in this process |
-| `commoncrawl_block_pause` | 86400 | Seconds not to ask after a 403, in any process; 0 ignores refusals |
+| `commoncrawl_fallback` | `True` | Set to `False` to skip Common Crawl entirely |
+| `commoncrawl_crawls` | 3 | Number of recent crawls to search |
+| `commoncrawl_timeout` | 120 | Seconds per domain including queueing, request spacing and retries |
+| `commoncrawl_max_failures` | 5 | Consecutive timeouts or lookup errors before skipping the archive for the rest of this collection |
 
-The 24 hours after a 403 follow the FAQ's "If your IP is temporarily blocked, please
-wait 24 hours before trying again." The FAQ does not say which status a block returns;
-treating 403 as one is our reading. The refusal's time is recorded under
-`~/.cache/piedomains/`, so a new process honors it too, and the pause's length is read
-from the setting when it is checked, so lowering it applies to a refusal already
-recorded.
+The [client](https://github.com/commoncrawl/cdx_toolkit/blob/master/cdx_toolkit/myrequests.py)
+retries temporary HTTP errors such as 429 and 503 with exponential backoff.
+One lookup can include many retries. An answer resets the failure count, even
+when there is no capture. A deadline that expires before the lookup starts
+doesn't count against the limit. A new collection starts with a fresh count.
+
+**HTTP 403 means access was denied.** Common Crawl's [FAQ](https://commoncrawl.org/faq)
+asks clients to wait 24 hours after a temporary IP block. A 403 alone doesn't
+prove an IP block. As a precaution, piedomains skips Common Crawl for 24 hours
+after a 403, including across restarts. The warning gives the local restart time.
+
+Each affected row carries `commoncrawl_status`. A refusal is `denied`, later
+skips are `skipped_after_denial`, and a completed search with no match is
+`no_capture`. Other values are `recovered`, `cached`, `unusable`, `timeout`,
+`queue_timeout`, `error`, `proxy_disabled` and `skipped_after_failures`.
+The classification report and collection summary group these under
+`commoncrawl`. Counts are per input, so duplicates count separately.
 
 ## Crawling politely
 

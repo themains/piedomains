@@ -882,6 +882,7 @@ _FROM_COLLECTION = (
     "date_time_collected",
     "source",
     "snapshot_timestamp",
+    "commoncrawl_status",
 )
 
 

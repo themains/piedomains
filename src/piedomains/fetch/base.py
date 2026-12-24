@@ -6,6 +6,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from playwright.async_api import Browser, Playwright
@@ -16,6 +17,9 @@ from ..config import get_config
 from ..logs import get_logger
 from ..outcomes import ErrorCode
 from ..urls import domain_of, host_key, is_fetchable, page_url
+
+if TYPE_CHECKING:
+    from .commoncrawl import CommonCrawlFetcher
 
 logger = get_logger()
 
@@ -73,6 +77,7 @@ class FetchResult:
     source: str = "live"
     #: When the archive fallback ran and failed, the archive's own error code.
     archive_error_code: str = ""
+    commoncrawl_status: str | None = None
 
 
 def read_capture(result: FetchResult, html: str, label: str) -> bool:
@@ -188,6 +193,7 @@ class BaseFetcher:
     def __init__(self):
         """Initialize fetcher with the current settings."""
         self.config = get_config()
+        self.commoncrawl: CommonCrawlFetcher | None = None
 
     async def _launch(self, playwright: Playwright) -> Browser:
         """Start Chromium.
@@ -419,10 +425,13 @@ class BaseFetcher:
         from .commoncrawl import CommonCrawlFetcher
 
         domain = domain_of(result.url)
-        recovered = await CommonCrawlFetcher().fetch_single(result.url)
+        if self.commoncrawl is None:
+            self.commoncrawl = CommonCrawlFetcher()
+        recovered = await self.commoncrawl.fetch_single(result.url)
+        result.commoncrawl_status = recovered.commoncrawl_status
         if not recovered.success:
-            logger.warning(
-                f"{domain}: Common Crawl has nothing usable ({recovered.error})",
+            logger.debug(
+                f"{domain}: Common Crawl fallback failed ({recovered.error})",
                 extra={"domain": domain, "stage": "fetch", "source": "commoncrawl"},
             )
             result.error = f"{result.error}; {recovered.error}"

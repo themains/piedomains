@@ -20,6 +20,7 @@ from .fetch import FetchResult, get_fetcher
 from .inputs import archive_date as valid_archive_date
 from .inputs import input_list, positive_count
 from .logs import get_logger
+from .outcomes import commoncrawl_counts
 from .urls import domain_of, page_url, without_userinfo
 
 _SAFE_STEM = re.compile(r"[a-z0-9_\[][a-z0-9.\-_:\[\]]*")
@@ -178,6 +179,7 @@ class DataCollector:
             raise ValueError("domains list cannot be empty")
 
         collection_id = collection_id or str(uuid.uuid4())
+        self.fetcher.commoncrawl = None
         collection_start = datetime.now(UTC)
 
         logger.info(f"Starting data collection for {len(domains)} domains")
@@ -206,6 +208,7 @@ class DataCollector:
             "domains": collected_domains,
             "summary": {
                 "total_domains": len(domains),
+                "commoncrawl": commoncrawl_counts(collected_domains),
                 "successful": len([d for d in collected_domains if d["fetch_success"]]),
                 "failed": len([d for d in collected_domains if not d["fetch_success"]]),
             },
@@ -284,6 +287,8 @@ class DataCollector:
         saved = {k: saved[k] for k in _RECORD_FIELDS}
         logger.info(f"Using cached data for {domain_name}")
         # The files whose checksums were compared, whatever paths the record holds.
+        if text_only:
+            saved["commoncrawl_status"] = "cached"
         saved["text_path"] = str(html_file.relative_to(self.cache_dir))
         saved["image_path"] = (
             None if text_only else str(image_file.relative_to(self.cache_dir))
@@ -379,9 +384,11 @@ class DataCollector:
             logger.warning(
                 f"Failed to fetch data for {without_userinfo(url)}: {result.error}"
             )
-            return self._failure_entry(
+            entry = self._failure_entry(
                 url, domain_name, result.error, result.error_code
             )
+            entry["commoncrawl_status"] = result.commoncrawl_status
+            return entry
 
         # One writer at a time, across threads and processes, so the files and the entry
         # returned for them are always one fetch's.
@@ -456,6 +463,7 @@ class DataCollector:
             # went missing.
             "error": result.error or None,
             "error_code": result.error_code or None,
+            "commoncrawl_status": result.commoncrawl_status,
             "title": result.title or None,
             "meta_description": result.meta_description or None,
         }
@@ -573,6 +581,7 @@ class DataCollector:
             raise ValueError("domains list cannot be empty")
 
         collection_id = collection_id or str(uuid.uuid4())
+        self.fetcher.commoncrawl = None
         collection_start = datetime.now(UTC)
 
         logger.info(f"Starting batch data collection for {len(domains)} domains")
@@ -625,6 +634,7 @@ class DataCollector:
             "domains": all_results,
             "summary": {
                 "total_domains": len(domains),
+                "commoncrawl": commoncrawl_counts(all_results),
                 "successful": len([d for d in all_results if d["fetch_success"]]),
                 "failed": len([d for d in all_results if not d["fetch_success"]]),
                 "cached": len([d for d in all_results if d.get("cached", False)]),

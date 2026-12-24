@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import socket
 import ssl
+from collections import Counter
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -323,6 +324,20 @@ def annotate(row: dict[str, Any], *, stage: Stage = Stage.INFER) -> dict[str, An
     return row
 
 
+def commoncrawl_counts(rows: list[dict]) -> dict[str, int]:
+    """Count archive outcomes per input, including duplicate inputs.
+
+    Args:
+        rows: Collection entries or classification results.
+
+    Returns:
+        dict[str, int]: Counts for inputs with a Common Crawl outcome.
+    """
+    return dict(
+        Counter(status for row in rows if (status := row.get("commoncrawl_status")))
+    )
+
+
 def build_report(
     rows: list[dict[str, Any]],
     *,
@@ -376,6 +391,7 @@ def build_report(
         "failed": failed,
         "by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1])),
         "by_stage": dict(sorted(by_stage.items(), key=lambda kv: -kv[1])),
+        "commoncrawl": commoncrawl_counts(rows),
         "by_source": dict(sorted(by_source.items(), key=lambda kv: -kv[1])),
         "missing": missing,
     }

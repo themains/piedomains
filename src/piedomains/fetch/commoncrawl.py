@@ -13,16 +13,11 @@ reads the WARC record by byte range, and does the pacing Common Crawl asks for
 - **Sleep between calls, one at a time.** cdx-toolkit spaces requests to each host
   (1 s to the index, 0.55 s to the data), and a process-wide lock lets one lookup run
   at a time, whichever fetcher or event loop asks.
-- **A 503 means slow down.** cdx-toolkit waits and retries with doubling sleeps,
-  without a limit. A classification run cannot wait without a limit, so each lookup
-  runs in its own Python process, killed at ``commoncrawl_timeout``; the process also
-  ends itself at that deadline or when its parent dies, so no request outlives the
-  deadline, which a thread could not promise. That domain is given up on; after
-  ``commoncrawl_max_timeouts`` lookups in a row time out, Common Crawl is not asked
-  again in this process for ``commoncrawl_timeout_pause`` seconds.
-- **A blocked address waits 24 hours** (``commoncrawl_block_pause``). The FAQ gives
-  the 24 hours but not the status a block returns; we take Common Crawl's 403 as one.
-  The refusal's time is written to disk, so a new process honors it too.
+- **Temporary failures.** cdx-toolkit owns HTTP retries and exponential backoff.
+  One asyncio deadline covers queueing, pacing and the child process. After
+  repeated failures, skip the archive for the rest of this collection.
+- **Access denied.** A 403 does not establish an IP block. As a precaution we
+  observe the FAQ's 24-hour wait for a possible block, including across restarts.
 """
 
 from __future__ import annotations
@@ -34,6 +29,7 @@ import os
 import sys
 import threading
 import time
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -47,21 +43,16 @@ logger = get_logger(__name__)
 
 __all__ = ["CommonCrawlFetcher", "fetch_page"]
 
-#: When Common Crawl last refused us. Survives the process, so a rerun honors a block
-#: too. The time of the refusal is kept, not the end of the pause, so the pause's
-#: length is whatever ``commoncrawl_block_pause`` says when it is checked.
-REFUSED_FILE = (
+#: After a 403: the FAQ's "wait 24 hours before trying again".
+BLOCK_PAUSE = 24 * 3600.0
+#: Survives the process, so a rerun honors a block too.
+PAUSE_FILE = (
     Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     / "piedomains"
-    / "commoncrawl-refused-at"
+    / "commoncrawl-paused-until"
 )
 
-#: Until when this process does not ask, after lookups in a row timed out.
 _paused_until = 0.0
-_refused_at = 0.0
-#: Lookups in a row that timed out. An answer resets it; an unexplained error does not,
-#: since it says nothing about whether the server is keeping up.
-_timeouts_in_a_row = 0
 _fetchers: dict[int, Any] = {}
 #: One lookup at a time across every fetcher and event loop in the process.
 _one_at_a_time = threading.Lock()
@@ -72,7 +63,7 @@ _last_lookup_ended = 0.0
 
 
 class RefusedError(RuntimeError):
-    """Common Crawl refused us (403): its rate limiting, not a missing page."""
+    """Common Crawl refused us (403): the reason is unknown."""
 
 
 class TooLargeError(RuntimeError):
@@ -89,55 +80,37 @@ class TooLargeError(RuntimeError):
         self.timestamp = timestamp
 
 
-def refused_at() -> float:
-    """When Common Crawl last refused us, here or in another process.
-
-    Returns:
-        float: A Unix time, or 0 if it never has.
-    """
-    try:
-        on_disk = float(REFUSED_FILE.read_text())
-    except (OSError, ValueError):
-        on_disk = 0.0
-    return max(_refused_at, on_disk)
-
-
-def paused_until(block_pause: float) -> float:
+def paused_until() -> float:
     """When Common Crawl may next be asked, as a Unix time.
 
-    Args:
-        block_pause: Seconds to wait after a refusal (``commoncrawl_block_pause``).
-
     Returns:
-        float: The later of this process's timeout pause and the end of the wait
-        after the last refusal.
+        float: The later of this process's pause and the one on disk.
     """
-    refused = refused_at()
-    return max(_paused_until, refused + block_pause if refused else 0.0)
+    try:
+        on_disk = float(PAUSE_FILE.read_text())
+    except (OSError, ValueError):
+        on_disk = 0.0
+    return max(_paused_until, on_disk)
 
 
-def pause(seconds: float) -> None:
-    """Stop asking Common Crawl for a while, in this process.
+def pause(seconds: float, *, persist: bool = False) -> None:
+    """Stop asking Common Crawl for a while.
 
     Args:
         seconds: How long.
+        persist: Also record it on disk, for other processes.
     """
     global _paused_until
     _paused_until = max(_paused_until, time.time() + seconds)
-
-
-def record_refusal() -> None:
-    """Record, here and on disk for other processes, that Common Crawl refused us."""
-    global _refused_at
-    _refused_at = max(time.time(), refused_at())
-    try:
-        REFUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
-        # Written whole and renamed, so a reader never sees half a number.
-        partial = REFUSED_FILE.with_name(f"{REFUSED_FILE.name}.{os.getpid()}")
-        partial.write_text(str(_refused_at))
-        partial.replace(REFUSED_FILE)
-    except OSError as exc:
-        logger.warning(f"Could not record the Common Crawl refusal: {exc}")
+    if persist:
+        try:
+            PAUSE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            # Written whole and renamed, so a reader never sees half a number.
+            partial = PAUSE_FILE.with_name(f"{PAUSE_FILE.name}.{os.getpid()}")
+            partial.write_text(str(max(_paused_until, paused_until())))
+            partial.replace(PAUSE_FILE)
+        except OSError as exc:
+            logger.warning(f"Could not record the Common Crawl pause: {exc}")
 
 
 def _fetcher(crawls: int) -> Any:
@@ -216,7 +189,10 @@ def fetch_page(url: str, *, crawls: int = 3) -> tuple[str, str, str] | None:
         best = max(captures, key=lambda c: c["timestamp"])
         html = best.content.decode("utf-8", errors="replace")
     except requests.HTTPError as exc:
-        if exc.response is not None and exc.response.status_code == 403:
+        if (
+            exc.response is not None
+            and exc.response.status_code == HTTPStatus.FORBIDDEN
+        ):
             raise RefusedError(str(exc)) from exc
         raise
     return html, str(best["timestamp"]), str(best["url"])
@@ -274,6 +250,7 @@ async def _lookup(
     """
     # stdin is held open and never written: the child ends when it closes, which the
     # operating system does when this process dies, on every platform.
+    deadline = asyncio.get_running_loop().time() + seconds
     proc = await asyncio.create_subprocess_exec(
         *_worker_argv(url, crawls, seconds, limit),
         stdin=asyncio.subprocess.PIPE,
@@ -285,7 +262,9 @@ async def _lookup(
         raise RuntimeError("lookup process started without its pipes")
     try:
         # Not communicate(): it closes stdin at once, which would end the child.
-        out = await asyncio.wait_for(proc.stdout.read(), seconds)
+        out = await asyncio.wait_for(
+            proc.stdout.read(), deadline - asyncio.get_running_loop().time()
+        )
     finally:
         proc.stdin.close()
         if proc.returncode is None:
@@ -358,7 +337,7 @@ def _main(argv: list[str]) -> None:
     except RefusedError as exc:
         # Recorded here, the moment it is known: the parent may kill this process
         # before it reads the answer.
-        record_refusal()
+        pause(BLOCK_PAUSE, persist=True)
         answer = {"kind": "refused", "detail": str(exc)}
     except Exception as exc:
         answer = {"kind": "error", "detail": f"{type(exc).__name__}: {exc}"}
@@ -370,6 +349,10 @@ def _main(argv: list[str]) -> None:
 
 class CommonCrawlFetcher(BaseFetcher):
     """Fetch a page's newest Common Crawl capture, text only."""
+
+    # A timed breaker would reopen halfway through a collection. This budget
+    # belongs to one fetcher and is checked under the existing lookup lock.
+    _failures: int = 0
 
     async def fetch_single(
         self, url: str, screenshot_path: str | None = None
@@ -395,98 +378,118 @@ class CommonCrawlFetcher(BaseFetcher):
         if self.config.proxy_server.strip():
             result.error = "Common Crawl is not used when proxy_server is set"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
+            result.commoncrawl_status = "proxy_disabled"
             return result
-        while not _one_at_a_time.acquire(blocking=False):
-            await asyncio.sleep(0.05)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.config.commoncrawl_timeout
         try:
-            return await self._fetch_locked(url, result)
-        finally:
-            _one_at_a_time.release()
+            async with asyncio.timeout_at(deadline) as budget:
+                while not _one_at_a_time.acquire(blocking=False):
+                    await asyncio.sleep(0.05)
+                try:
+                    return await self._fetch_locked(url, result, deadline, budget)
+                finally:
+                    _one_at_a_time.release()
+        except TimeoutError:
+            result.commoncrawl_status = "queue_timeout"
+            result.error = "Common Crawl deadline expired before lookup"
+            result.error_code = ErrorCode.TIMEOUT.value
+            return result
 
-    async def _fetch_locked(self, url: str, result: FetchResult) -> FetchResult:
-        """The lookup, with the lock held.
+    async def _fetch_locked(
+        self, url: str, result: FetchResult, deadline: float, budget: asyncio.Timeout
+    ) -> FetchResult:
+        """Look up a page within the time left after queueing.
 
         Args:
             url: The page.
             result: The record to fill.
+            deadline: Absolute deadline on the event loop clock.
+            budget: Queue timeout handed off to the child process.
 
         Returns:
             FetchResult: The outcome.
-        """
-        # Checked with the lock held, so a refusal the previous lookup met counts.
-        until = paused_until(self.config.commoncrawl_block_pause)
-        if time.time() < until:
-            result.error = f"Common Crawl paused until {time.ctime(until)}"
-            result.error_code = ErrorCode.CONNECTION_ERROR.value
-            return result
 
-        global _last_lookup_ended, _timeouts_in_a_row
-        await asyncio.sleep(
-            max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
-        )
-        # Again after the gap: another process may have met a refusal meanwhile.
-        until = paused_until(self.config.commoncrawl_block_pause)
-        if time.time() < until:
-            result.error = f"Common Crawl paused until {time.ctime(until)}"
+        Raises:
+            TimeoutError: Queueing or pacing consumed the entire budget.
+        """
+        global _last_lookup_ended
+        config = self.config
+        if self._failures >= config.commoncrawl_max_failures:
+            result.commoncrawl_status = "skipped_after_failures"
+            result.error = "Common Crawl skipped after repeated failures in this run"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
-        config = self.config
+        if time.time() >= paused_until():
+            await asyncio.sleep(
+                max(0.0, _last_lookup_ended + LOOKUP_GAP - time.monotonic())
+            )
+        until = paused_until()
+        if time.time() < until:
+            result.commoncrawl_status = "skipped_after_denial"
+            result.error = (
+                f"Common Crawl paused after HTTP 403 until {time.ctime(until)}"
+            )
+            result.error_code = ErrorCode.CONNECTION_ERROR.value
+            return result
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise TimeoutError
+        # The child reader owns the remaining timeout, including process startup.
+        # A second cancellation could interrupt its pipe cleanup.
+        budget.reschedule(None)
         try:
             found = await _lookup(
-                url,
-                config.commoncrawl_crawls,
-                config.commoncrawl_timeout,
-                config.max_page_bytes,
+                url, config.commoncrawl_crawls, remaining, config.max_page_bytes
             )
         except TimeoutError:
-            _timeouts_in_a_row += 1
-            if _timeouts_in_a_row >= config.commoncrawl_max_timeouts:
-                _timeouts_in_a_row = 0
-                pause(config.commoncrawl_timeout_pause)
-                logger.warning(
-                    f"{config.commoncrawl_max_timeouts} Common Crawl lookups in a row "
-                    f"took over {config.commoncrawl_timeout:.0f}s; not asking it again "
-                    f"for {config.commoncrawl_timeout_pause:.0f}s"
-                )
-            else:
-                logger.warning(
-                    f"Common Crawl took over {config.commoncrawl_timeout:.0f}s for {url}; "
-                    f"skipping it"
-                )
+            result.commoncrawl_status = "timeout"
             result.error = "Common Crawl lookup timed out"
             result.error_code = ErrorCode.TIMEOUT.value
             return result
         except TooLargeError as exc:
-            _timeouts_in_a_row = 0
+            result.commoncrawl_status = "unusable"
             result.snapshot_timestamp = exc.timestamp
             result.error = str(exc)
             result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
             return result
-        except RefusedError as exc:
-            _timeouts_in_a_row = 0
-            record_refusal()
-            logger.warning(
-                f"Common Crawl refused us ({exc}); not asking it again for "
-                f"{config.commoncrawl_block_pause:.0f}s (commoncrawl_block_pause)"
+        except RefusedError:
+            pause(BLOCK_PAUSE, persist=True)
+            result.commoncrawl_status = "denied"
+            result.error = (
+                "Common Crawl denied access (HTTP 403). "
+                f"Skipping Common Crawl until {time.ctime(paused_until())}."
             )
-            result.error = "Common Crawl refused the request (403)"
+            logger.warning(result.error)
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
         except Exception as exc:
+            result.commoncrawl_status = "error"
             result.error = f"Common Crawl error: {exc}"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
             return result
         finally:
             _last_lookup_ended = time.monotonic()
+            if result.commoncrawl_status in {"timeout", "error"}:
+                self._failures += 1
+                if self._failures == config.commoncrawl_max_failures:
+                    logger.warning(
+                        f"Skipping Common Crawl for the rest of this run after {self._failures} consecutive failures"
+                    )
+            elif result.commoncrawl_status == "unusable":
+                self._failures = 0
 
-        _timeouts_in_a_row = 0
+        self._failures = 0
         if found is None:
+            result.commoncrawl_status = "no_capture"
             result.error = "no Common Crawl capture of the page"
             result.error_code = ErrorCode.NO_ARCHIVE_SNAPSHOT.value
             return result
         html, result.snapshot_timestamp, captured = found
+        result.commoncrawl_status = "unusable"
         if not read_capture(result, html, "Common Crawl capture"):
             return result
+        result.commoncrawl_status = "recovered"
         result.success = True
         logger.info(
             f"Common Crawl {captured} from {result.snapshot_timestamp} "
