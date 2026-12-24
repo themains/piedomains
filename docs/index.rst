@@ -12,6 +12,7 @@ Welcome to piedomains's documentation!
 
    taxonomy
    modules
+   changelog
 
 .. include:: ../README.md
    :parser: myst_parser.sphinx_
