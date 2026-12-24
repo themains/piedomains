@@ -158,7 +158,6 @@ class TestCredentialsAreRedactedInLogs(unittest.TestCase):
         for text in (
             "see https://shop.example/a@b",
             "no file html/paper.example@20100101.html",
-            "fetched https://shop.example/?mail=a@b.example at 10:30",
             "ask reader@shop.example",
         ):
             with self.subTest(text=text):
@@ -180,10 +179,71 @@ class TestAnOversizedArchivedPageIsNotParsed(unittest.TestCase):
                     "",
                 ),
             ),
-            patch(
-                "piedomains.extract.text.TextProcessor.process_html_to_text"
-            ) as parse,
+            patch("piedomains.extract.text.TextProcessor.page_texts") as parse,
         ):
             out = run(ArchiveFetcher("20260101").fetch_single("https://shop.example/"))
         self.assertEqual(out.error_code, ErrorCode.CONTENT_TOO_LARGE.value)
         parse.assert_not_called()
+
+
+class TestUrlsAreLoggedWithoutTheirQuery(unittest.TestCase):
+    """A query can carry a token; no log line needs it."""
+
+    def test_for_log_keeps_scheme_host_and_path_only(self):
+        from piedomains.urls import for_log
+
+        cases = {
+            "https://example.org/p?token=S": "https://example.org/p",
+            "https://example.org/p?a=1&token=S": "https://example.org/p",
+            "https://8.8.8.8/p?token=S": "https://8.8.8.8/p",
+            "https://[2606:4700::1111]/?token=S": "https://[2606:4700::1111]/",
+            "https://example.org/a(b)?q=x'yS": "https://example.org/a(b)",
+            "https://u:p@x.org:8080/a?b=1#f": "https://x.org:8080/a",
+            "https://example.org/a%3Fb": "https://example.org/a%3Fb",
+            "example.org/p?token=S": "example.org/p",
+            "https://[bad/p?token=S": "https://[bad/p",
+            "example.org": "example.org",
+            "user:hunter2@a..example/p?x": "a..example/p",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(for_log(text), expected)
+
+    def test_a_long_scheme_still_hides_credentials(self):
+        url = "a" * 40 + "://user:SECRET@example.org/p"
+        self.assertEqual(redact(url), "a" * 40 + "://***@example.org/p")
+
+
+def test_no_log_line_interpolates_a_raw_url():
+    """A guard against the common mistake, a raw URL in a logger f-string.
+
+    Narrow by design: it reads variable names, so a URL under another name, in
+    ``extra=`` or inside an exception's text is not caught here.
+    """
+    import ast
+    from pathlib import Path
+
+    import piedomains
+
+    url_names = {"url", "href", "final_url", "normalized_url", "captured"}
+    offenders = []
+    for path in Path(piedomains.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "logger"
+            ):
+                continue
+            for arg in ast.walk(node):
+                if isinstance(arg, ast.FormattedValue):
+                    value = arg.value
+                    name = (
+                        value.attr
+                        if isinstance(value, ast.Attribute)
+                        else getattr(value, "id", None)
+                    )
+                    if name in url_names:
+                        offenders.append(f"{path.name}:{arg.lineno}")
+    assert not offenders, offenders

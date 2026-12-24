@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .urls import without_userinfo
+from .urls import for_log
 
 
 def _read_domains(args: argparse.Namespace) -> list[str]:
@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     for reason, count in report["by_reason"].items():
         sys.stderr.write(f"  {reason}: {count}\n")
     if report["missing"]:
-        preview = ", ".join(without_userinfo(m) for m in report["missing"][:10])
+        preview = ", ".join(for_log(m) for m in report["missing"][:10])
         more = (
             "" if len(report["missing"]) <= 10 else f" (+{len(report['missing']) - 10})"
         )

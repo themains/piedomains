@@ -6,6 +6,8 @@ Handles HTML content extraction, text cleaning, and preprocessing.
 
 import re
 import string
+from collections import Counter
+from typing import NamedTuple
 
 from bs4 import BeautifulSoup
 from bs4.element import Comment
@@ -116,6 +118,84 @@ def page_head(html_content: str) -> str:
     return " ".join(
         " ".join(part.split()) for part in (title, description) if part.strip()
     )
+
+
+class PageTexts(NamedTuple):
+    """What the model reads, and what a thin-page floor counts."""
+
+    model: str
+    countable: str
+
+
+_DIGITS = re.compile(r"[0-9]+")
+_PAGE_SUFFIX = re.compile(r"\.(html?|php|aspx?|jsp)$")
+_PATH_SEPARATORS = re.compile(r"[/\-_=?:.+%\s]+")
+#: What the URL standard strips from anywhere in a URL before parsing it.
+_URL_NOISE = re.compile(r"[\t\n\r]")
+
+
+def link_words(html_content: str, k: int = 50) -> str:
+    """The ``k`` most frequent words in the paths of the page's links.
+
+    ``/casino/slots/bonus`` gives ``casino slots bonus``: a site's navigation names
+    its sections even when the title and the visible text do not (a bank's login page
+    titled "Logowanie" links to ``/bankowosc-elektroniczna``). The idea and the recipe
+    (top 50 words from hrefs) follow Homepage2Vec (Lugeon et al., 2022). Only the path
+    is read, so the names of other sites a page links to are not counted. Digits and
+    page suffixes such as ``.html`` are dropped, and one-letter fragments are skipped.
+
+    Measured before shipping, on cached live HTML with the current model (trained
+    without them): on 1,024 held-out UT1 x Tranco domains never used to choose the
+    change, correct labels went from 682 to 697 (+25 fixed, -10 broken, McNemar
+    p=0.017), ``adult`` recall from 149 to 152 of 200, with one new false positive.
+    Corrections came after that measurement, none chosen by score: splitting on
+    whitespace too (so ``2024.html`` leaves no blank "word"); keeping link words out
+    of every thin-page floor (:meth:`TextProcessor.page_texts`), which refuses three
+    pages link words alone had carried over it; and reading only http(s) and relative
+    links outside dismissed notices, in any letter case. As shipped: 696 correct, +25
+    fixed, -11 broken, p=0.029, ``adult`` recall 151 of 200.
+
+    Args:
+        html_content: Raw HTML.
+        k: How many words to keep.
+
+    Returns:
+        str: The words, most frequent first, joined by spaces; ``""`` when the page
+        has no links or cannot be parsed.
+    """
+    from urllib.parse import urlsplit
+
+    from lxml import html as lxml_html
+
+    try:
+        tree = lxml_html.document_fromstring(html_content)
+    except Exception:  # lxml's ParserError, ValueError on empty input
+        return ""
+    # A notice the fetcher dismissed is left out of the text, so its links are too.
+    for element in tree.xpath(f"//body//*[@{_OVERLAY_ATTR}]"):
+        element.drop_tree()
+    counts: Counter[str] = Counter()
+    for anchor in tree.iter("a"):
+        # As a browser reads it: tabs and newlines removed, control characters and
+        # spaces trimmed from both ends, a backslash as a slash.
+        href = _URL_NOISE.sub("", anchor.get("href") or "")
+        href = href.strip("".join(map(chr, range(0x21)))).replace("\\", "/")
+        try:
+            parts = urlsplit(href)
+        except ValueError:  # a malformed href, such as "http://[x"
+            continue
+        # Pages only: relative references and http(s). mailto:, tel:, javascript:
+        # and data: name no section of the site, in any letter case.
+        if parts.scheme.lower() not in ("", "http", "https"):
+            continue
+        # A browser takes "///other.example/x", "https:////other.example/x" and
+        # "http:other.example/x" to other.example; urlsplit leaves the host in the
+        # path. Skipped, so no other site's name is read as a section of this one.
+        if not parts.netloc and (parts.scheme or href.startswith("//")):
+            continue
+        path = _PAGE_SUFFIX.sub(" ", _DIGITS.sub(" ", parts.path.lower()))
+        counts.update(w for w in _PATH_SEPARATORS.split(path) if len(w) > 1)
+    return " ".join(word for word, _ in counts.most_common(k))
 
 
 #: Characters that, alone, make a token carry no meaning. Kept as a frozenset because
@@ -330,9 +410,33 @@ class TextProcessor:
         Returns:
             str: Clean, processed text ready for model input
         """
+        return cls.page_texts(html_content).model
+
+    @classmethod
+    def page_texts(cls, html_content: str) -> PageTexts:
+        """The model text, and the text every thin-page floor counts.
+
+        They differ by the link words: the model reads them (measured, see
+        :func:`link_words`), but a floor that counted them would let a page of links
+        and no prose, such as a parking page's link farm, pass as content.
+
+        Args:
+            html_content: Raw HTML content.
+
+        Returns:
+            PageTexts: ``model`` and ``countable``, both cleaned.
+        """
         raw_text = cls.extract_text(html_content)
         head = page_head(html_content)
-        return cls.clean_and_normalize_text(f"{head}\n{raw_text}" if head else raw_text)
+        links = link_words(html_content)
+        countable = cls.clean_and_normalize_text(
+            f"{head}\n{raw_text}" if head else raw_text
+        )
+        lead = " ".join(part for part in (head, links) if part)
+        model = cls.clean_and_normalize_text(
+            f"{lead}\n{raw_text}" if lead else raw_text
+        )
+        return PageTexts(model=model, countable=countable)
 
     @staticmethod
     def extract_with_trafilatura(html_content: str) -> str:

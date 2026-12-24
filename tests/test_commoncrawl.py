@@ -68,10 +68,14 @@ class _Isolated(unittest.TestCase):
     def setUp(self):
         commoncrawl._fetchers.clear()
         commoncrawl._paused_until = 0.0
+        commoncrawl._refused_at = 0.0
+        self.addCleanup(setattr, commoncrawl, "_refused_at", 0.0)
+        commoncrawl._timeouts_in_a_row = 0
+        self.addCleanup(setattr, commoncrawl, "_timeouts_in_a_row", 0)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.pause_file = Path(tmp.name) / "paused-until"
-        patcher = patch.object(commoncrawl, "PAUSE_FILE", self.pause_file)
+        self.refused_file = Path(tmp.name) / "refused-at"
+        patcher = patch.object(commoncrawl, "REFUSED_FILE", self.refused_file)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(setattr, commoncrawl, "_paused_until", 0.0)
@@ -176,12 +180,12 @@ class TestFetcher(_Isolated):
         self.assertFalse(out.success)
         self.assertEqual(out.error_code, ErrorCode.THIN_CONTENT.value)
 
-    def test_a_refusal_pauses_for_24_hours_on_disk(self):
+    def test_a_refusal_is_recorded_on_disk(self):
         with self._with(_Fetcher(error=_http_error(403))):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
-        until = float(self.pause_file.read_text())
-        self.assertAlmostEqual(until - time.time(), 24 * 3600, delta=60)
+        refused = float(self.refused_file.read_text())
+        self.assertAlmostEqual(refused, time.time(), delta=60)
 
     def test_a_proxied_run_does_not_reach_common_crawl(self):
         before = get_config().proxy_server
@@ -195,7 +199,7 @@ class TestFetcher(_Isolated):
         self.assertFalse(out.success)
 
     def test_while_paused_nothing_is_asked(self):
-        self.pause_file.write_text(str(time.time() + 3600))
+        self.refused_file.write_text(str(time.time()))
         fetcher = _Fetcher([_Capture("20261201000000")])
         with self._with(fetcher):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
@@ -206,7 +210,7 @@ class TestFetcher(_Isolated):
     @unittest.skipIf(sys.platform == "win32", "os.kill(pid, 0) terminates on Windows")
     def test_a_slow_lookup_is_killed_at_the_deadline(self):
         # The child records that it started, then would make requests for 30 s.
-        marker = self.pause_file.with_name("alive")
+        marker = self.refused_file.with_name("alive")
         code = (
             "import os, pathlib, time; "
             f"p = pathlib.Path({str(marker)!r}); p.write_text(str(os.getpid())); "
@@ -220,20 +224,270 @@ class TestFetcher(_Isolated):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertLess(time.time() - started, 5)
         self.assertEqual(out.error_code, ErrorCode.TIMEOUT.value)
-        self.assertGreater(commoncrawl.paused_until(), time.time() + 3000)
-        self.assertFalse(self.pause_file.exists())
+        self.assertFalse(self.refused_file.exists())
         # Killed, not abandoned: the child is gone.
         self.assertFalse(_alive(int(marker.read_text())))
+
+    def _lookups(self, *outcomes):
+        """Stand in for the lookup: each call raises or returns the next outcome."""
+        queue = list(outcomes)
+
+        async def lookup(url, crawls, seconds, limit):
+            outcome = queue.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        return patch.object(commoncrawl, "_lookup", lookup)
+
+    def _timeouts(self, n):
+        before = get_config().commoncrawl_max_timeouts
+        configure(commoncrawl_max_timeouts=n)
+        self.addCleanup(configure, commoncrawl_max_timeouts=before)
+
+    def test_one_timeout_skips_only_that_domain(self):
+        page = (PAGE.decode(), "20261201000000", "https://www.example.com/")
+        with self._lookups(TimeoutError(), page):
+            first = run(CommonCrawlFetcher().fetch_single("example.com"))
+            second = run(CommonCrawlFetcher().fetch_single("example.org"))
+        self.assertEqual(first.error_code, ErrorCode.TIMEOUT.value)
+        self.assertLess(commoncrawl.paused_until(24 * 3600), time.time())
+        self.assertTrue(second.success)
+
+    def test_timeouts_in_a_row_pause_for_an_hour(self):
+        self._timeouts(3)
+        with self._lookups(TimeoutError(), TimeoutError()):
+            for domain in ("a.example", "b.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertLess(commoncrawl.paused_until(24 * 3600), time.time())
+        with self._lookups(TimeoutError()):
+            run(CommonCrawlFetcher().fetch_single("c.example"))
+        self.assertGreater(commoncrawl.paused_until(24 * 3600), time.time() + 3000)
+        # In this process only: a slow server is not a block.
+        self.assertFalse(self.refused_file.exists())
+        with self._lookups():
+            out = run(CommonCrawlFetcher().fetch_single("d.example"))
+        self.assertIn("paused", out.error)
+
+    def test_an_answer_resets_the_count(self):
+        self._timeouts(2)
+        with self._lookups(TimeoutError(), None, TimeoutError()):
+            for domain in ("a.example", "b.example", "c.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertLess(commoncrawl.paused_until(24 * 3600), time.time())
+
+    def test_an_unexplained_error_does_not_reset_the_count(self):
+        self._timeouts(2)
+        with self._lookups(TimeoutError(), RuntimeError("boom"), TimeoutError()):
+            for domain in ("a.example", "b.example", "c.example"):
+                run(CommonCrawlFetcher().fetch_single(domain))
+        self.assertGreater(commoncrawl.paused_until(24 * 3600), time.time() + 3000)
+
+    def _setting(self, **values):
+        before = {name: getattr(get_config(), name) for name in values}
+        configure(**values)
+        self.addCleanup(configure, **before)
+
+    def test_a_recorded_refusal_waits_out_the_block_pause(self):
+        self.refused_file.write_text(str(time.time() - 2 * 3600))
+        with self._lookups():
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertIn("paused", out.error)
+        # A shorter pause, set after the refusal, applies to it.
+        self._setting(commoncrawl_block_pause=3600)
+        with self._lookups(None):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertNotIn("paused", out.error)
+
+    def test_the_default_block_pause_is_the_faqs_24_hours(self):
+        for hours_ago, paused in ((23.9, True), (24.1, False)):
+            with self.subTest(hours_ago=hours_ago):
+                self.refused_file.write_text(str(time.time() - hours_ago * 3600))
+                until = commoncrawl.paused_until(get_config().commoncrawl_block_pause)
+                self.assertEqual(time.time() < until, paused)
+
+    def test_a_block_pause_of_zero_ignores_refusals(self):
+        self._setting(commoncrawl_block_pause=0)
+        page = (PAGE.decode(), "20261201000000", "https://www.example.com/")
+        with self._lookups(RefusedError("403"), page):
+            first = run(CommonCrawlFetcher().fetch_single("example.com"))
+            second = run(CommonCrawlFetcher().fetch_single("example.org"))
+        self.assertIn("refused", first.error)
+        self.assertTrue(second.success)
+
+    def test_the_timeout_pause_is_a_setting(self):
+        self._setting(commoncrawl_max_timeouts=1, commoncrawl_timeout_pause=60)
+        with self._lookups(TimeoutError()):
+            run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertAlmostEqual(commoncrawl.paused_until(0) - time.time(), 60, delta=5)
+
+    def test_a_timeout_warning_names_the_domain_not_the_url(self):
+        with (
+            self._lookups(TimeoutError()),
+            self.assertLogs("piedomains.fetch.commoncrawl", "WARNING") as logs,
+        ):
+            run(CommonCrawlFetcher().fetch_single("https://example.org/p?token=SECRET"))
+        self.assertNotIn("SECRET", "\n".join(logs.output))
+        self.assertIn("example.org", "\n".join(logs.output))
+
+    def test_an_unaskable_port_does_not_reset_the_timeout_count(self):
+        self._timeouts(3)
+
+        async def lookup(url, crawls, seconds, limit):
+            # As the real lookup: no index key for another port, so "no capture".
+            if commoncrawl._index_key(url) is None:
+                return None
+            raise TimeoutError
+
+        urls = ("a.example", "b.example", "https://example.org:8443/", "c.example")
+        with patch.object(commoncrawl, "_lookup", lookup):
+            for url in urls:
+                run(CommonCrawlFetcher().fetch_single(url))
+        self.assertGreater(commoncrawl.paused_until(24 * 3600), time.time() + 3000)
+
+    def test_a_block_pause_of_zero_ignores_a_refusal_ahead_of_the_clock(self):
+        self._setting(commoncrawl_block_pause=0)
+        self.refused_file.write_text(str(time.time() + 600))
+        with self._lookups(None):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertNotIn("paused", out.error)
+
+    def test_the_refusal_time_is_when_it_came_not_when_it_was_handled(self):
+        with self._lookups(RefusedError("403", at=1000.0)):
+            run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
+
+    def test_no_error_or_warning_carries_the_query(self):
+        def refused():
+            response = requests.Response()
+            response.status_code = 403
+            response.url = (
+                "https://index.example/x?url=example.org%2Fp%3Ftoken%3DSECRET"
+            )
+            return requests.HTTPError(
+                f"403 Client Error: Forbidden for url: {response.url}",
+                response=response,
+            )
+
+        for error in (refused(), _http_error(503)):
+            # Reset first: a failed case must not leave the next one paused.
+            commoncrawl._refused_at = 0.0
+            self.refused_file.unlink(missing_ok=True)
+            with self.subTest(error=str(error)[:20]):
+                error.args = (f"{error.args[0]} url=example.org/p?token=SECRET",)
+                with (
+                    self._with(_Fetcher(error=error)),
+                    self.assertLogs("piedomains.fetch.commoncrawl", "INFO") as logs,
+                ):
+                    commoncrawl.logger.info("start")
+                    out = run(
+                        CommonCrawlFetcher().fetch_single("example.org/p?token=SECRET")
+                    )
+                self.assertNotIn("SECRET", "\n".join(logs.output) + (out.error or ""))
+                self.assertNotIn("paused", out.error or "")
+
+    def test_a_thin_capture_is_logged_without_the_query(self):
+        thin = ("<html><body><p>two words</p></body></html>", "20260101000000", "x")
+        with (
+            self._lookups(thin),
+            self.assertLogs("piedomains", "WARNING") as logs,
+        ):
+            out = run(
+                CommonCrawlFetcher().fetch_single("https://example.org/p?token=SECRET")
+            )
+        self.assertEqual(out.error_code, ErrorCode.THIN_CONTENT.value)
+        self.assertNotIn("SECRET", "\n".join(logs.output))
+        self.assertIn("example.org", "\n".join(logs.output))
+
+    def test_a_held_lock_does_not_hold_up_the_refusals_answer(self):
+        """The child answers at once, without waiting, when another process has the lock.
+
+        A wait could outlast the lookup's deadline and turn the 403 into a timeout.
+        """
+        from filelock import FileLock
+
+        with FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")):
+            started = time.monotonic()
+            sent = json.loads(
+                TestChild._run_main(self, error=RefusedError("403", at=1000.0))  # type: ignore[arg-type]
+            )
+        # Under the one-second wait the parent uses, so a child that waited would fail.
+        self.assertLess(time.monotonic() - started, 0.8)
+        self.assertEqual((sent["kind"], sent["at"]), ("refused", 1000.0))
+
+    @unittest.skipIf(sys.platform == "win32", "the child is a POSIX subprocess here")
+    def test_a_refusal_survives_a_held_lock_in_a_real_child(self):
+        """Another process holds the lock: the 403 still comes back as a refusal.
+
+        End to end, with a deadline long enough for a slow CI runner to start Python;
+        the no-waiting guarantee is pinned by the test above.
+        """
+        from filelock import FileLock
+
+        code = (
+            "import os, pathlib, time\n"
+            "from unittest.mock import patch\n"
+            "from piedomains.fetch import commoncrawl as cc\n"
+            f"cc.REFUSED_FILE = pathlib.Path({str(self.refused_file)!r})\n"
+            "def refuse(*a, **k):\n"
+            "    time.sleep(0.3)\n"
+            "    raise cc.RefusedError('403', at=1000.0)\n"
+            "with patch.object(cc, 'fetch_page', refuse):\n"
+            "    cc._main(['example.com', '3', '30', '1000000', str(os.getppid())])\n"
+        )
+        self._setting(commoncrawl_timeout=30.0)
+        with (
+            FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")),
+            self._worker(code),
+            self.assertLogs("piedomains", "WARNING") as logs,
+        ):
+            out = run(CommonCrawlFetcher().fetch_single("example.com"))
+        self.assertEqual(out.error, "Common Crawl refused the request (403)")
+        # Remembered in this process even though the lock kept it off disk, and the
+        # warning says the pause is not shared.
+        self.assertEqual(commoncrawl._refused_at, 1000.0)
+        self.assertFalse(self.refused_file.exists())
+        self.assertIn("in this process only", "\n".join(logs.output))
+
+    def test_the_childs_error_names_no_url(self):
+        sent = json.loads(
+            TestChild._run_main(self, error=_http_error(503))  # type: ignore[arg-type]
+        )
+        self.assertEqual(sent, {"kind": "error", "detail": "HTTPError (HTTP 503)"})
+
+    def test_two_writers_keep_the_later_refusal(self):
+        """A writer that read the file before another wrote must not undo that write."""
+        import threading
+
+        real = commoncrawl.refused_at
+        other = []
+
+        def refused_at_then_race():
+            value = real()
+            if not other:
+                # Another recorder arrives while this one holds what it read.
+                other.append(
+                    threading.Thread(target=commoncrawl.record_refusal, args=(2000.0,))
+                )
+                other[0].start()
+                other[0].join(timeout=0.5)
+            return value
+
+        with patch.object(commoncrawl, "refused_at", refused_at_then_race):
+            commoncrawl.record_refusal(1000.0)
+        other[0].join()
+        self.assertEqual(float(self.refused_file.read_text()), 2000.0)
 
     def test_a_refusal_from_the_child_is_kept(self):
         code = (
             "import json; "
-            "print(json.dumps({'kind': 'refused', 'detail': '403 Forbidden'}))"
+            "print(json.dumps({'kind': 'refused', 'detail': '403', 'at': 1000.0}))"
         )
         with self._worker(code):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(out.error_code, ErrorCode.CONNECTION_ERROR.value)
-        self.assertTrue(self.pause_file.exists())
+        # The child's time crosses the pipe intact.
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
 
     def test_the_child_looks_the_page_up(self):
         """The real child process, with no network: an input naming no host."""
@@ -262,7 +516,7 @@ class TestFetcher(_Isolated):
             called.append(args)
 
         async def gap(_seconds):
-            self.pause_file.write_text(str(time.time() + 3600))
+            self.refused_file.write_text(str(time.time()))
 
         with (
             patch.object(commoncrawl, "_lookup", lookup),
@@ -341,8 +595,13 @@ class TestChild(_Isolated):
     def test_the_child_records_a_refusal_before_answering(self):
         sent = self._run_main(error=RefusedError("403"))
         self.assertEqual(json.loads(sent)["kind"], "refused")
-        until = float(self.pause_file.read_text())
-        self.assertAlmostEqual(until - time.time(), 24 * 3600, delta=60)
+        refused = float(self.refused_file.read_text())
+        self.assertAlmostEqual(refused, time.time(), delta=60)
+
+    def test_the_child_sends_the_refusal_time(self):
+        sent = json.loads(self._run_main(error=RefusedError("403", at=1000.0)))
+        self.assertEqual(sent["at"], 1000.0)
+        self.assertEqual(float(self.refused_file.read_text()), 1000.0)
 
     def test_an_oversized_capture_is_not_sent(self):
         page = "水" * 1000
@@ -370,7 +629,7 @@ class TestChild(_Isolated):
         self.assertEqual(out.snapshot_timestamp, "20261201000000")
 
     def test_the_child_ends_itself_when_its_parent_dies(self):
-        marker = self.pause_file.with_name("outlived")
+        marker = self.refused_file.with_name("outlived")
         child = (
             "import os, pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
@@ -389,7 +648,7 @@ class TestChild(_Isolated):
 
     @unittest.skipIf(sys.platform == "win32", "needs fork")
     def test_the_child_ends_itself_when_a_forked_sibling_keeps_the_pipe(self):
-        marker = self.pause_file.with_name("outlived")
+        marker = self.refused_file.with_name("outlived")
         child = (
             "import os, pathlib, sys, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "
@@ -460,7 +719,7 @@ class TestChild(_Isolated):
     def test_the_child_ends_itself_at_its_deadline(self):
         # Deadline 0.25 s, marker at 0.33 s: a watchdog that only woke every 0.2 s
         # would exit at 0.4 s, after the marker.
-        marker = self.pause_file.with_name("outlived")
+        marker = self.refused_file.with_name("outlived")
         child = (
             "import os, pathlib, threading, time; "
             "from piedomains.fetch.commoncrawl import _watch; "

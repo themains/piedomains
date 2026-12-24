@@ -26,7 +26,7 @@ from wayback.exceptions import (  # pyright: ignore[reportMissingImports]
 
 from ..inputs import archive_date, positive_count
 from ..logs import get_logger
-from ..urls import is_fetchable, page_url
+from ..urls import domain_of, for_log, is_fetchable, page_url
 from .base import BaseFetcher, FetchResult, read_capture
 
 logger = get_logger()
@@ -356,9 +356,12 @@ class ArchiveFetcher(BaseFetcher):
 
         result.success = True
         logger.info(
-            f"Archived {url} from {result.snapshot_timestamp} "
+            f"Archived {for_log(url)} from {result.snapshot_timestamp} "
             f"({len(html)} bytes, {len(result.text)} chars of text)",
-            extra={"domain": url, "snapshot_timestamp": result.snapshot_timestamp},
+            extra={
+                "domain": domain_of(url),
+                "snapshot_timestamp": result.snapshot_timestamp,
+            },
         )
         return result
 

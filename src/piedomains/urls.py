@@ -20,7 +20,7 @@ through ``idna`` (UTS #46), the maintained IDNA library.
 import ipaddress
 import re
 from typing import NamedTuple
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import idna
 
@@ -163,6 +163,33 @@ def without_userinfo(text: str) -> str:
         str: The input, with anything before the host's ``@`` removed.
     """
     return _USERINFO.sub(lambda m: m.group(1) or "", text)
+
+
+def for_log(text: str) -> str:
+    """An input as it may be logged or printed: scheme, host and path only.
+
+    The query and fragment are dropped as well as any user name or password: a query
+    can carry a session or reset token, and the host and path say which page it was.
+    The URL is split by the standard library, not searched for in free text, so this
+    is applied where a URL is known to be one.
+
+    Args:
+        text: A domain or URL, as the caller gave it, valid or not.
+
+    Returns:
+        str: ``scheme://host[:port]/path``, or for an input with no scheme, the input
+        up to its query.
+    """
+    text = without_userinfo(text.strip())
+    if "://" not in text:
+        # urlsplit would read "user:pw@host" as scheme "user"; with the credentials
+        # gone, a query or fragment starts at the first "?" or "#" (RFC 3986 3.4).
+        return text.partition("#")[0].partition("?")[0]
+    try:
+        parts = urlsplit(text)
+    except ValueError:  # an unbalanced "[" in the host
+        return text.partition("#")[0].partition("?")[0]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
 def domain_of(text: str) -> str:

@@ -198,8 +198,19 @@ class Config(BaseSettings):
     # How many of the newest crawls to search for a domain's homepage.
     commoncrawl_crawls: Annotated[int, Field(ge=1)] = 3
     # Longest one lookup may take, seconds. cdx-toolkit backs off on Common Crawl's
-    # "slow down" answers without a limit; past this we stop asking for the hour.
+    # "slow down" answers without a limit; past this the domain is given up on.
     commoncrawl_timeout: Annotated[float, Field(gt=0)] = 120.0
+    # Lookups in a row that may time out before Common Crawl is not asked again for an
+    # hour. One slow answer is one domain's problem; a run of them means the index
+    # server is overloaded, and waiting on it would stall the batch.
+    commoncrawl_max_timeouts: Annotated[int, Field(ge=1)] = 3
+    # Seconds Common Crawl is not asked after those timeouts, in this process.
+    commoncrawl_timeout_pause: Annotated[float, Field(ge=0)] = 3600.0
+    # Seconds Common Crawl is not asked after it refuses us (403), in any process. Its
+    # FAQ: "If your IP is temporarily blocked, please wait 24 hours before trying
+    # again." The FAQ does not name the status a block returns; 403 is what its
+    # rate limiting answers. 0 ignores refusals, including one already recorded.
+    commoncrawl_block_pause: Annotated[float, Field(ge=0)] = 24 * 3600.0
 
     # Resource types the browser does not load.
     block_resources: list[str] = ["media", "video", "font", "websocket", "manifest"]

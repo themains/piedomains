@@ -11,7 +11,7 @@ from playwright.async_api import Page, async_playwright
 from ..inputs import positive_count
 from ..logs import get_logger
 from ..outcomes import ErrorCode
-from ..urls import domain_of, page_url
+from ..urls import domain_of, for_log, page_url
 from .base import (
     _ARCHIVE_RECOVERABLE,
     BaseFetcher,
@@ -59,7 +59,9 @@ def _drop_page(result: FetchResult) -> None:
         try:
             Path(result.screenshot_path).unlink(missing_ok=True)
         except OSError as e:
-            logger.warning(f"{result.url}: could not delete its screenshot ({e})")
+            logger.warning(
+                f"{for_log(result.url)}: could not delete its screenshot ({e})"
+            )
     result.html = result.text = result.title = result.meta_description = ""
     result.screenshot_path = ""
 
@@ -78,7 +80,7 @@ def _log_consent(consent: ConsentHandler | None) -> None:
     try:
         consent.log()
     except Exception as e:
-        logger.warning(f"{consent.url}: could not log consent outcome ({e})")
+        logger.warning(f"{for_log(consent.url)}: could not log consent outcome ({e})")
 
 
 class PlaywrightFetcher(BaseFetcher):
@@ -284,7 +286,7 @@ class PlaywrightFetcher(BaseFetcher):
             )
         except Exception as e:
             logger.warning(
-                f"{url}: in-page text extraction failed ({e}); "
+                f"{for_log(url)}: in-page text extraction failed ({e}); "
                 "extracting from the captured HTML",
                 extra={"domain": domain_of(url), "stage": "fetch"},
             )
@@ -317,7 +319,7 @@ class PlaywrightFetcher(BaseFetcher):
         except Exception as e:
             # Same hostile-realm risk as _rendered_text; an unmarked page is still a page.
             logger.warning(
-                f"{url}: could not mark overlays ({e})",
+                f"{for_log(url)}: could not mark overlays ({e})",
                 extra={"domain": domain_of(url), "stage": "fetch"},
             )
             return 0
@@ -350,16 +352,16 @@ class PlaywrightFetcher(BaseFetcher):
         refused = await self._address_check(landed)
         if refused is not None:
             _drop_page(result)
-            result.error = f"redirected to {landed}, a refused address"
+            result.error = f"redirected to {for_log(landed)}, a refused address"
             result.error_code = refused
-            logger.warning(f"{url}: {result.error}")
+            logger.warning(f"{for_log(url)}: {result.error}")
             return True
         if await self._robots_allow(landed):
             return False
         _drop_page(result)
-        result.error = f"redirected to {landed}, which robots.txt disallows"
+        result.error = f"redirected to {for_log(landed)}, which robots.txt disallows"
         result.error_code = ErrorCode.ROBOTS_BLOCKED.value
-        logger.info(f"{url}: {result.error}")
+        logger.info(f"{for_log(url)}: {result.error}")
         return True
 
     async def _extract_from_page(
@@ -411,7 +413,7 @@ class PlaywrightFetcher(BaseFetcher):
                 code, result.error = refused
                 result.error_code = code.value
                 logger.warning(
-                    f"{url}: {result.error}",
+                    f"{for_log(url)}: {result.error}",
                     extra={
                         "domain": domain_of(url),
                         "stage": "fetch",
@@ -442,7 +444,7 @@ class PlaywrightFetcher(BaseFetcher):
                     f"page is {size:,} characters, over the {limit:,}-byte limit"
                 )
                 result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
-                logger.warning(f"{url}: {result.error}")
+                logger.warning(f"{for_log(url)}: {result.error}")
                 return result
 
             # Extract HTML. A site that redirects after DOMContentLoaded (e.g.
@@ -468,7 +470,7 @@ class PlaywrightFetcher(BaseFetcher):
                 result.error = f"page HTML is over the {limit:,}-byte limit"
                 result.error_code = ErrorCode.CONTENT_TOO_LARGE.value
                 result.html = ""
-                logger.warning(f"{url}: {result.error}")
+                logger.warning(f"{for_log(url)}: {result.error}")
                 return result
 
             status = response.status if response else None
@@ -478,7 +480,7 @@ class PlaywrightFetcher(BaseFetcher):
                 result.error = blocked.reason
                 result.error_code = ErrorCode.BOT_BLOCKED.value
                 logger.warning(
-                    f"{url}: {blocked.reason}",
+                    f"{for_log(url)}: {blocked.reason}",
                     extra={
                         "domain": domain_of(url),
                         "stage": "fetch",
@@ -492,11 +494,11 @@ class PlaywrightFetcher(BaseFetcher):
             # maintenance notice, a 404 -- not the site. Reported, it reaches
             # the archive fallback instead of the model.
             if status is not None and status >= 400:
-                result.error = f"HTTP {status} from {url}"
+                result.error = f"HTTP {status} from {for_log(url)}"
                 result.error_code = ErrorCode.HTTP_ERROR.value
                 result.html = ""
                 logger.warning(
-                    f"{url}: {result.error}",
+                    f"{for_log(url)}: {result.error}",
                     extra={
                         "domain": domain_of(url),
                         "stage": "fetch",
@@ -535,7 +537,7 @@ class PlaywrightFetcher(BaseFetcher):
 
                 result.screenshot_path = ""
                 logger.warning(
-                    f"Screenshot failed for {url}, keeping the text: {e}",
+                    f"Screenshot failed for {for_log(url)}, keeping the text: {e}",
                     extra={
                         "domain": domain_of(url),
                         "stage": "fetch",
@@ -579,7 +581,7 @@ class PlaywrightFetcher(BaseFetcher):
                 result.html = ""
                 result.text = ""
                 logger.warning(
-                    f"{url}: {result.error}"
+                    f"{for_log(url)}: {result.error}"
                     + (
                         "; keeping the screenshot for image classification"
                         if result.success
@@ -595,7 +597,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             result.success = True
             logger.info(
-                f"Successfully extracted content from {url} "
+                f"Successfully extracted content from {for_log(url)} "
                 f"(HTML: {len(result.html)} chars, Text: {len(result.text)} chars)"
             )
 
@@ -608,7 +610,7 @@ class PlaywrightFetcher(BaseFetcher):
             result.error = str(e)
             result.error_code = classify_exception(e).value
             logger.error(
-                f"Failed to extract content from {url}: {e}",
+                f"Failed to extract content from {for_log(url)}: {e}",
                 extra={
                     "domain": domain_of(url),
                     "stage": "fetch",
@@ -737,7 +739,7 @@ class PlaywrightFetcher(BaseFetcher):
 
             why = url_refusal(normalized_url, self.config)
             if why:
-                logger.warning(f"Skipping {normalized_url}: {why}")
+                logger.warning(f"Skipping {for_log(normalized_url)}: {why}")
                 slots[index] = FetchResult(
                     url=normalized_url,
                     success=False,
@@ -836,7 +838,7 @@ class PlaywrightFetcher(BaseFetcher):
                         )
                         _log_consent(consent)
                     except Exception as exc:
-                        logger.error(f"Task failed for {url}: {exc}")
+                        logger.error(f"Task failed for {for_log(url)}: {exc}")
                         fetched[i] = FetchResult(url=url, success=False, error=str(exc))
                     finally:
                         if page is not None:

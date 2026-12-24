@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..logs import get_logger
-from ..urls import domain_of
+from ..urls import domain_of, for_log
 
 if TYPE_CHECKING:
     from playwright.async_api import Frame, Page
@@ -362,7 +362,7 @@ class ConsentHandler:
         """
         if self.events:
             logger.info(
-                f"{self.url}: consent pop-up {self.summary()}",
+                f"{for_log(self.url)}: consent pop-up {self.summary()}",
                 extra={"domain": domain_of(self.url), "stage": "fetch"},
             )
 

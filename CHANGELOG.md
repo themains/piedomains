@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-23
+
+### Added
+- **Words from the page's link paths join the model text**, after the title and
+  description: the 50 most frequent words in its `<a href>` paths
+  (`/casino/slots/bonus` gives `casino slots bonus`), following Homepage2Vec. Only
+  paths are read, not the linked sites' names. Chosen on half the UT1 evaluation
+  set, then confirmed on 1,024 held-out UT1 x Tranco domains never used before:
+  correct labels 682 to 696 (+25 / -11 as shipped, McNemar p=0.029), `adult` recall
+  149 to 151 of 200, one new `adult` false positive; no class lower. The model was
+  not retrained, and a retrain builds its text the same way.
+  - Only http(s) and relative links count, in any letter case; not links inside a
+    consent notice the fetcher dismissed, nor ones a browser reads as another site
+    (`///other.example/x`, `http:other.example/x`).
+  - No thin-page floor counts them (live fetch, archive and Common Crawl captures,
+    the classifier, training), so a page of links with no text is still thin
+    everywhere; training's parked and unavailable checks, which gate on length,
+    don't count them either. `TextProcessor.page_texts` returns the model text and
+    the countable text together.
+  - The LLM classifier's input is unchanged: link words were measured for the text
+    model only.
+  - Meta keywords were measured the same way and left out: no gain on either set.
+
+### Changed
+- **A slow Common Crawl lookup skips that domain instead of stopping Common Crawl
+  for an hour.** The pause now follows `commoncrawl_max_timeouts` (new setting,
+  default 3) lookups in a row that time out; an answer resets the count, an
+  unexplained error does not. In the 0.19.0 evaluation, single timeouts kept
+  Common Crawl paused for most of the run, and it recovered no page. A URL on a
+  port the index cannot be asked about is settled without a lookup and leaves the
+  count alone.
+- **Every Common Crawl pause is a setting.** `commoncrawl_timeout_pause` (3600 s)
+  and `commoncrawl_block_pause` (86400 s, the FAQ's "wait 24 hours" for a blocked
+  address; 0 ignores refusals) join `commoncrawl_max_timeouts`. A refusal is now
+  recorded on disk as the time it happened (the lookup process's own time, not when
+  it was handled), so a changed setting applies to it. It lives in
+  `~/.cache/piedomains/commoncrawl-refused-at`, written under a file lock (waited
+  on for at most a second) so two processes recording at once keep the later one; 0.19.0's
+  `commoncrawl-paused-until` is no longer read.
+
+### Fixed
+- **Log lines that name a page give its scheme, host and path, not its query**,
+  which can hold a session or reset token. The URL is split by the standard library
+  (`urls.for_log`) where it is logged, rather than searched for in the finished
+  line. Common Crawl's errors give the error type and HTTP status rather than
+  requests' message, which held the index URL. Since 0.19.0 a query reached the log
+  through Common Crawl's 403 and thin-capture warnings. Not yet covered: a URL inside
+  the text of an exception from the browser or archive.org libraries.
+
 ## [0.19.0] - 2026-12-22
 
 ### Added

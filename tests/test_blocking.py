@@ -192,7 +192,9 @@ class TestRefusingToLabelThinPages(unittest.TestCase):
         from piedomains.outcomes import ErrorCode
 
         row: dict = {"domain": "facebook.com", "category": None, "error": None}
-        self._classifier()._score_or_refuse(row, "facebook.com", "log in sign up")
+        self._classifier()._score_or_refuse(
+            row, "facebook.com", "log in sign up", "log in sign up"
+        )
 
         self.assertIsNone(row["category"])
         self.assertEqual(row["error_code"], ErrorCode.THIN_CONTENT.value)
@@ -202,7 +204,7 @@ class TestRefusingToLabelThinPages(unittest.TestCase):
         from piedomains.outcomes import ErrorCode
 
         row: dict = {"domain": "x.com", "category": None, "error": None}
-        self._classifier()._score_or_refuse(row, "x.com", "   ")
+        self._classifier()._score_or_refuse(row, "x.com", "   ", "   ")
         self.assertEqual(row["error_code"], ErrorCode.EMPTY_TEXT.value)
 
     def test_substantial_text_is_scored(self):
@@ -216,7 +218,7 @@ class TestRefusingToLabelThinPages(unittest.TestCase):
             "text_prob": 0.87,
             "text_domain_probs": {},
         }
-        classifier._score_or_refuse(row, "cnn.com", text)
+        classifier._score_or_refuse(row, "cnn.com", text, text)
 
         self.assertEqual(row["category"], "news")
         self.assertIsNone(row["error"])
