@@ -48,12 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `commoncrawl-paused-until` is no longer read.
 
 ### Fixed
-- **Log lines no longer carry a URL's query string**, which can hold a session or
-  reset token. Every log line that names a page now gives its scheme, host and
-  path, split by the standard library (`urls.for_log`), not its query, fragment or
-  credentials. Common Crawl's errors give the error type and HTTP status rather than
+- **Log lines that name a page give its scheme, host and path, not its query**,
+  which can hold a session or reset token. The URL is split by the standard library
+  (`urls.for_log`) where it is logged, rather than searched for in the finished
+  line. Common Crawl's errors give the error type and HTTP status rather than
   requests' message, which held the index URL. Since 0.19.0 a query reached the log
-  through Common Crawl's 403 and thin-capture warnings.
+  through Common Crawl's 403 and thin-capture warnings. Not yet covered: a URL inside
+  the text of an exception from the browser or archive.org libraries.
 
 ## [0.19.0] - 2026-12-22
 

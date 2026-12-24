@@ -431,11 +431,15 @@ class TestFetcher(_Isolated):
         with (
             FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")),
             self._worker(code),
+            self.assertLogs("piedomains", "WARNING") as logs,
         ):
             out = run(CommonCrawlFetcher().fetch_single("example.com"))
         self.assertEqual(out.error, "Common Crawl refused the request (403)")
-        # Remembered in this process even though the lock kept it off disk.
+        # Remembered in this process even though the lock kept it off disk, and the
+        # warning says the pause is not shared.
         self.assertEqual(commoncrawl._refused_at, 1000.0)
+        self.assertFalse(self.refused_file.exists())
+        self.assertIn("in this process only", "\n".join(logs.output))
 
     def test_the_childs_error_names_no_url(self):
         sent = json.loads(

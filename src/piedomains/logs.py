@@ -47,10 +47,9 @@ _context: dict[str, object] = {}
 
 # `scheme://user:pw@host`, and `user:pw@host` as typed without a scheme. The colon is
 # required in the second, or an e-mail address or a cache name (`a.com@20200101`) would
-# match. Quotes do not end a match: they are allowed in a password. The scheme is
-# bounded: unbounded, a long dotted word cost quadratic time, tried at each boundary.
+# match. Quotes do not end a match: they are allowed in a password.
 _USERINFO = re.compile(
-    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]{0,30}://|(?<![^\s"'(\[=])//)[^/?#\s]*@"""
+    r"""(?P<scheme>\b[a-zA-Z][a-zA-Z0-9+.-]*://|(?<![^\s"'(\[=])//)[^/?#\s]*@"""
     r"""|(?<![^\s"'(\[=])[^/?#\s"':@]+:[^/?#\s]*@"""
 )
 

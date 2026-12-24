@@ -301,7 +301,7 @@ Every limit is a setting (`configure(...)` or `PIEDOMAINS_<NAME>`):
 | `commoncrawl_timeout` | 120 | Seconds one lookup may take before that domain is skipped |
 | `commoncrawl_max_timeouts` | 3 | Lookups in a row that may time out before Common Crawl is paused |
 | `commoncrawl_timeout_pause` | 3600 | Seconds of that pause, in this process |
-| `commoncrawl_block_pause` | 86400 | Seconds not to ask after a 403, in any process; 0 ignores refusals |
+| `commoncrawl_block_pause` | 86400 | Seconds not to ask after a 403, in any process (this one only, with a warning, if the record cannot be written); 0 ignores refusals |
 
 The 24 hours after a 403 follow the FAQ's "If your IP is temporarily blocked, please
 wait 24 hours before trying again." The FAQ does not say which status a block returns;

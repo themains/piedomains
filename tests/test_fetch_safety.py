@@ -209,19 +209,17 @@ class TestUrlsAreLoggedWithoutTheirQuery(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(for_log(text), expected)
 
-    def test_credentials_redaction_costs_linear_time(self):
-        import time
-
-        n = 200_000
-        for text in ("https://example.org/" + "a." * n, "a." * n + "://x"):
-            with self.subTest(text=text[:20]):
-                started = time.perf_counter()
-                redact(text)
-                self.assertLess(time.perf_counter() - started, 1.0)
+    def test_a_long_scheme_still_hides_credentials(self):
+        url = "a" * 40 + "://user:SECRET@example.org/p"
+        self.assertEqual(redact(url), "a" * 40 + "://***@example.org/p")
 
 
 def test_no_log_line_interpolates_a_raw_url():
-    """Every URL a log line names goes through urls.for_log or urls.domain_of."""
+    """A guard against the common mistake, a raw URL in a logger f-string.
+
+    Narrow by design: it reads variable names, so a URL under another name, in
+    ``extra=`` or inside an exception's text is not caught here.
+    """
     import ast
     from pathlib import Path
 

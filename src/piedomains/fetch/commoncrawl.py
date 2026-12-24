@@ -139,13 +139,16 @@ def pause(seconds: float) -> None:
     _paused_until = max(_paused_until, time.time() + seconds)
 
 
-def record_refusal(at: float, wait: float = 1.0) -> None:
+def record_refusal(at: float, wait: float = 1.0) -> bool:
     """Record, here and on disk for other processes, that Common Crawl refused us.
 
     Args:
         at: Unix time of the refusal. The time it is handled would stretch the pause
             by however long the answer took to arrive.
         wait: Longest wait, in seconds, for another process's write to finish.
+
+    Returns:
+        bool: Whether it reached the disk. If not, only this process pauses.
     """
     from filelock import FileLock
 
@@ -168,6 +171,8 @@ def record_refusal(at: float, wait: float = 1.0) -> None:
         _refused_at = max(_refused_at, latest)
     except OSError as exc:
         logger.warning(f"Could not record the Common Crawl refusal: {exc}")
+        return False
+    return True
 
 
 def _describe(exc: BaseException) -> str:
@@ -519,10 +524,11 @@ class CommonCrawlFetcher(BaseFetcher):
             return result
         except RefusedError as exc:
             _timeouts_in_a_row = 0
-            record_refusal(exc.at)
+            shared = record_refusal(exc.at)
             logger.warning(
                 f"Common Crawl refused us (403); not asking it again for "
                 f"{config.commoncrawl_block_pause:.0f}s (commoncrawl_block_pause)"
+                + ("" if shared else " in this process only")
             )
             result.error = "Common Crawl refused the request (403)"
             result.error_code = ErrorCode.CONNECTION_ERROR.value
