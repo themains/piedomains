@@ -352,14 +352,14 @@ class PlaywrightFetcher(BaseFetcher):
         refused = await self._address_check(landed)
         if refused is not None:
             _drop_page(result)
-            result.error = f"redirected to {landed}, a refused address"
+            result.error = f"redirected to {for_log(landed)}, a refused address"
             result.error_code = refused
             logger.warning(f"{for_log(url)}: {result.error}")
             return True
         if await self._robots_allow(landed):
             return False
         _drop_page(result)
-        result.error = f"redirected to {landed}, which robots.txt disallows"
+        result.error = f"redirected to {for_log(landed)}, which robots.txt disallows"
         result.error_code = ErrorCode.ROBOTS_BLOCKED.value
         logger.info(f"{for_log(url)}: {result.error}")
         return True
