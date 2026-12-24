@@ -134,6 +134,10 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+.coverage
+docs/_build/
+docs/generated/
+_site/
 .DS_Store
 
 # temp files
