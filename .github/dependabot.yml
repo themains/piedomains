@@ -3,11 +3,22 @@ updates:
   - package-ecosystem: "uv"
     directory: "/"
     # Dependabot's default keeps only the dependencies pyproject.toml names
-    # current; everything they pull in sits in uv.lock untouched until an
-    # advisory or an upstream floor forces the issue (reporoulette carried
-    # grpcio 1.76 for eleven months). The grouped weekly PR absorbs the churn.
+    # current. Everything they pull in sits in uv.lock untouched until an
+    # advisory or an upstream floor forces the issue: gojiplus/reporoulette
+    # carried grpcio 1.76 for eleven months, then google-auth 2.57 started
+    # warning at import that 1.83 is the floor, and with warnings as errors
+    # every test module failed at collection. finite-sample/incline's mistune
+    # CVE was the same shape. The grouped weekly PR absorbs the extra churn.
     allow:
       - dependency-type: "all"
+    # Keep declared floors where they are. Dependabot's default raised
+    # finite-sample/simcheck's runtime numpy>=2.4.6 to >=2.5.5 (#42) and
+    # gojiplus/sortition's to >=2.5.5 (#35): a floor that tracks the newest
+    # release says nothing about what works, and simcheck's broke the
+    # lower-bounds job in every repo testing with it at numpy 2.4.6.
+    # increase-if-necessary still updates uv.lock; it touches a requirement
+    # only when the new release falls outside it.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: "weekly"
       day: "monday"

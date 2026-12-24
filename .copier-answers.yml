@@ -1,12 +1,20 @@
 # Managed by copier — records template version for `copier update`. Do not edit.
-_commit: v1.1.0
+_commit: v1.9.1
 _src_path: gh:gojiplus/py-canon
 author_email: rajshekar.ch@gmail.com
 author_name: Rajashekar Chintalapati
 coverage_floor: 0
 default_branch: main
 description: Predict categories based on domain names and their content
+keywords:
+- domain classification
+- website categorization
+- machine learning
+- content analysis
+- web scraping
+- computer vision
 needs_cli: true
 org: themains
 package_name: piedomains
 project_name: piedomains
+topic_classifier: 'Topic :: Internet :: WWW/HTTP'
