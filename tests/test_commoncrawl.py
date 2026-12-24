@@ -400,7 +400,10 @@ class TestFetcher(_Isolated):
         self.assertIn("example.org", "\n".join(logs.output))
 
     def test_a_held_lock_does_not_hold_up_the_refusals_answer(self):
-        """The child answers within its deadline even when another process has the lock."""
+        """The child answers at once, without waiting, when another process has the lock.
+
+        A wait could outlast the lookup's deadline and turn the 403 into a timeout.
+        """
         from filelock import FileLock
 
         with FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")):
@@ -408,12 +411,17 @@ class TestFetcher(_Isolated):
             sent = json.loads(
                 TestChild._run_main(self, error=RefusedError("403", at=1000.0))  # type: ignore[arg-type]
             )
-        self.assertLess(time.monotonic() - started, 3)
+        # Under the one-second wait the parent uses, so a child that waited would fail.
+        self.assertLess(time.monotonic() - started, 0.8)
         self.assertEqual((sent["kind"], sent["at"]), ("refused", 1000.0))
 
     @unittest.skipIf(sys.platform == "win32", "the child is a POSIX subprocess here")
     def test_a_refusal_survives_a_held_lock_in_a_real_child(self):
-        """Another process holds the lock: the 403 still comes back as a refusal."""
+        """Another process holds the lock: the 403 still comes back as a refusal.
+
+        End to end, with a deadline long enough for a slow CI runner to start Python;
+        the no-waiting guarantee is pinned by the test above.
+        """
         from filelock import FileLock
 
         code = (
@@ -425,9 +433,9 @@ class TestFetcher(_Isolated):
             "    time.sleep(0.3)\n"
             "    raise cc.RefusedError('403', at=1000.0)\n"
             "with patch.object(cc, 'fetch_page', refuse):\n"
-            "    cc._main(['example.com', '3', '2', '1000000', str(os.getppid())])\n"
+            "    cc._main(['example.com', '3', '30', '1000000', str(os.getppid())])\n"
         )
-        self._setting(commoncrawl_timeout=2.0)
+        self._setting(commoncrawl_timeout=30.0)
         with (
             FileLock(self.refused_file.with_name(f"{self.refused_file.name}.lock")),
             self._worker(code),
