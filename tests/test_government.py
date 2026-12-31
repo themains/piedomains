@@ -85,11 +85,17 @@ class TestCaptureBoundaries(unittest.TestCase):
     def test_sentence_next_to_address(self):
         from piedomains.classify.government import clean_text
 
-        text = "市役所からのお知らせ。https://example.org。相談窓口"
-        self.assertEqual(
-            clean_text(TOWN + " " + text, model="international"),
-            clean_text(TOWN + " 市役所からのお知らせ 相談窓口", model="international"),
-        )
+        for separator in ("。", "、", ""):
+            with self.subTest(separator=separator):
+                text = separator.join(
+                    ("お問い合わせは", "https://example.org", "をご覧ください")
+                )
+                self.assertEqual(
+                    clean_text(TOWN + " " + text, model="international"),
+                    clean_text(
+                        TOWN + " お問い合わせは をご覧ください", model="international"
+                    ),
+                )
 
     def test_utf8_cut_inside_character(self):
         text = "市役所からのお知らせ。住民票と各種証明書の申請。" + TOWN

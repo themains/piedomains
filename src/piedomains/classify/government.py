@@ -48,9 +48,9 @@ def clean_text(text: str, *, model: Profile = "us") -> str:
     text = " ".join(text.split())[:40000]
     if _ERROR.search(text[:700]):
         return ""
-    if model == "international":
-        # A URL can sit between sentences without surrounding whitespace.
-        text = re.sub("[。\uff01\uff1f「」]", " ", text)
+    # Preserve surrounding Japanese prose even without word boundaries.
+    if model == "international" and re.search("[ぁ-ヿ一-鿿]", text):
+        text = re.sub(r"(?:https?://|www\.)[!-~]+", " ", text, flags=re.I)
     words = [w for w in text.lower().split() if not _LINK.search(w)]
     if model == "international":
         # Languages such as Japanese need no spaces between words.
