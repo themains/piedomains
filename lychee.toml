@@ -19,6 +19,8 @@
 #   an outage      index.commoncrawl.org answers 503 today. That is the service
 #                  being down, not this repo being wrong.
 exclude = [
+  # The mocked fallback URL ends in an ellipsis, parsed as the bare root.
+  '//web[.]archive[.]org/$',
   # Temporary: Pepy returns HTTP 503 during its outage.
   '//pepy[.]tech/badge/piedomains$',
   '//pepy[.]tech/project/piedomains$',

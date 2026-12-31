@@ -415,6 +415,61 @@ Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_unavailable_wait`. Each process paces itself, so running several at once
 multiplies the rate archive.org sees.
 
+## Government websites
+
+The [government content classifier](https://huggingface.co/gojiberries/piedomains-government)
+scores one saved homepage at a time. Both models ship in the Python package.
+The [capture labels](https://huggingface.co/datasets/gojiberries/piedomains-government-labels)
+include partitions, sources and later review decisions.
+Use extracted text or the original HTML response from a live crawl, Common
+Crawl or an archive. Remove archive navigation. Keep the capture date for
+comparison with dated domain records. The model sees only page content.
+Training used directory membership as a proxy. Older captures and interior
+pages have no separate benchmark. A mismatch merits review and cannot
+establish a change of ownership or a compromise.
+It runs offline and leaves the 44 topic predictions unchanged. A public
+hospital, for example, can have a health topic and a government flag.
+
+```python
+from pathlib import Path
+from piedomains import score_government_html
+
+result = score_government_html(Path("homepage.html").read_bytes())
+if result is not None:
+    print(result["flag"], result["margin"], result["threshold"])
+```
+
+The default model is for US sites. An experimental international model
+covers 18 additional countries. It looks for short sequences of letters,
+including letters in scripts such as Cyrillic and Japanese.
+
+```python
+from piedomains import score_government
+
+text = Path("homepage.txt").read_text(encoding="utf-8")
+result = score_government(text, model="international")
+```
+
+Both functions accept the same model choice. Pass plain homepage text
+including navigation to `score_government` and bytes to `score_government_html`. Both
+functions return `None` for insufficient text. A margin at or above the
+threshold flags the capture for review. A margin measures resemblance to
+government sites in that model’s training sample. It cannot verify ownership or estimate a probability.
+
+After freezing the international model, we checked 450 new addresses across
+15 of the 18 countries. The model flagged 152 of 166 readable government
+listings and 6 of 143 readable comparison pages. Another 141 addresses
+yielded no usable text. Results varied sharply by country. In New Zealand
+it flagged only 5 of 14 readable government listings. For countries absent
+from training, use the score for exploration only.
+
+On readable US test pages outside .gov, the US model flagged 217 of 238
+government listings and 15 of 206 comparison pages. Only 238 of the 509
+sampled government addresses yielded usable text. Federal coverage was
+particularly weak (6 of 15 readable sites). The reference lists can be stale
+or mislabeled. See the [training notes](https://github.com/themains/piedomains/blob/main/src/piedomains/training/README.md#us-government-websites)
+for sources, selection and limitations.
+
 ## Other ways to classify
 
 Text is the default and the most accurate option available here.

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     # pyright reports every name in __all__ as unsupported -- seven findings
     # for a module that works.
     from .api import DomainClassifier, classify_domains
+    from .classify.government import score_government, score_government_html
     from .classify.image import ImageClassifier
     from .classify.text import TextClassifier
     from .collection import DataCollector
@@ -45,6 +46,10 @@ def __getattr__(name):
             from .classify.text import TextClassifier
 
             return TextClassifier
+        case "score_government" | "score_government_html":
+            from .classify import government
+
+            return getattr(government, name)
         case "ImageClassifier":
             from .classify.image import ImageClassifier
 
@@ -69,4 +74,6 @@ __all__ = [
     "LLMConfig",
     "TextClassifier",
     "classify_domains",
+    "score_government",
+    "score_government_html",
 ]

@@ -269,3 +269,121 @@ Also worth knowing: the screenshots are 2022 captures and inference runs on toda
 pages. Visual design ages faster than prose, so expect the image model to transfer worse
 than its held-out score suggests. The evaluation set is the check, since its screenshots
 were taken by our own pipeline this week.
+
+## US government websites
+
+This separate binary model uses words and adjacent word pairs in English
+homepage text. Topic prediction still uses the original taxonomy. A score
+indicates similarity to a listed government site. Human review remains
+necessary for ownership decisions.
+
+The training set contains 388 government examples and 262 comparison sites.
+The positives include 158 municipal .gov pages identified through
+[UScityURL](https://github.com/caimeng2/UScityURL) by Meng Cai, Huiqing Huang
+and Travis Decaminada ([2023](https://doi.org/10.1177/23998083231190961),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), 178 further
+[CISA](https://github.com/cisagov/dotgov-data) sites from six government
+types, and 52 [GSA](https://github.com/GSA/govt-urls) listings outside .gov.
+We normalized addresses, sampled root URLs and used the listings as labels.
+The comparison pages come from US business, community, news, political and
+civic categories in Curlie (Figshare 19406693 v5). These labels can be wrong.
+For example, a politics listing led to the San Diego County District Attorney.
+
+Of 2,370 distinct registered domains, 1,262 yielded usable unique text.
+We excluded moves outside the original host and its www variant. Input is
+the first MiB of HTML, including navigation, with scripts, forms and hidden
+elements removed. We cap text at 40,000 characters, remove address tokens,
+and exclude short pages and common parking or bot notices. We selected
+the cutoff to flag at most 5% of validation comparison pages (6 of 124).
+The 44 validation municipal sites did not determine the threshold.
+
+The test uses separate registered domains. Municipal sites were sampled from
+ten held-out states among addresses missed by the existing rules and lists.
+Federal GSA records were split by agency where known. Agencies, templates
+and states can recur across sources. All test positives are outside .gov.
+Results compare three models on the same readable pages at the same validation
+flag budget. The first model uses the earlier municipal training sample.
+The next adds CISA positives and civic comparisons. The last adds GSA positives.
+
+| Listed group | Municipal | Broader .gov | With GSA |
+|---|---:|---:|---:|
+| Municipal | 95/98 | 97/98 | 97/98 |
+| County | 24/24 | 24/24 | 24/24 |
+| State | 10/30 | 14/30 | 23/30 |
+| Tribal | 20/34 | 32/34 | 32/34 |
+| Regional | 32/37 | 35/37 | 35/37 |
+| Federal | 2/15 | 7/15 | 6/15 |
+| Comparison | 13/206 | 13/206 | 15/206 |
+
+These are exploratory flags on source labels. They do not measure population
+precision. The 238 readable government listings came from 509 attempts and
+the 206 readable comparisons from 340. The original page text is not distributed.
+
+To retrain, supply JSON lines with host, text, binary label (1 for government)
+and split (train, validation or test). Keep related hosts in one split.
+The exporter checks every portable score against scikit-learn and stores only
+the vocabulary, weights, intercept and cutoff as compressed JSON.
+
+```bash
+uv run --group train python -m piedomains.training.government inputs.jsonl government.json.gz --predictions scores.csv
+```
+
+## International government websites
+
+Use `--model international` with the training command above and supply a
+`country` field on each input row. Save the compressed output as
+`government-intl.json.xz` beside the US weights. The two models train
+independently and their margins have different scales.
+
+The international sample pairs [Govdirectory](https://www.govdirectory.org/)
+listings from the November 2026 govdomains archive with Curlie categories
+under the same country suffix. Page-specific listings were excluded. Each
+registered domain appears once. The reference labels come from directories,
+so shared platforms, changed operators and public organizations in comparison
+categories can complicate interpretation. Many listings are municipalities.
+
+Training countries were Austria, Bulgaria, Czech Republic, Denmark, Germany,
+Indonesia, Japan, the Netherlands, the Philippines, Portugal, South Africa
+and Sweden. We reserved separate domains within each country for validation
+and testing. Belgium, Finland, New Zealand, Norway, Poland and Switzerland
+were excluded from training and cutoff selection. A further sample of news,
+political and association sites tests potential false alarms.
+
+The classifier uses Unicode letters and spaces with three- and four-character
+TF-IDF features. Within each country, the two training labels receive equal
+total weight to account for differences in the share of pages retrieved.
+The classifier declines pages with fewer than 150 letters or fewer than 70
+distinct three-character sequences. The cutoff limits comparison flags to
+5% in validation. A new language can have little overlap with the training
+vocabulary even if its script is represented.
+
+The first model trained on 12 countries found 114 of 119 government listings
+on new domains from those countries. In the six countries excluded from
+training it flagged 111 of 204 government listings and 2 of 160 comparisons.
+This included only 2 of 46 Finnish and 2 of 17 Polish government listings.
+
+After seeing these results we added training and validation examples from the
+six countries using the original hash order within country and label. The
+packaged model trained on 405 government and 329 comparison pages across all
+18 countries. We reserved 106 and 79 for validation. On the remaining
+government listings from the six countries, the count rose from 31 to 49
+of 53. Comparison flags rose from 1 to 3 of 48. These comparisons are exploratory.
+The separate news, political and association sample drew 13 flags in 112
+readable sites, including the Bulgarian ombudsman in the politics category.
+
+We then froze the weights and drew 225 new government listings and 225 new
+comparison addresses from unused registered domains that did not match
+govdomains hostname rules. We could form new pairs in 15 countries, with
+no remaining eligible pairs in Germany, Japan or Poland. These are new sites
+from the same directories. They share selection criteria and may share
+templates with the training data.
+
+| Final check | Usable / sampled | US model flags | International flags |
+|---|---:|---:|---:|
+| Govdirectory | 166/225 | 136 | 152 |
+| Curlie | 143/225 | 67 | 6 |
+
+The US model abstained on 10 and 8 of these readable pages respectively.
+The counts measure agreement with directory membership. Country suffixes are
+a proxy for location. Some public enterprises present themselves like private
+businesses, and some comparison sites belong to public bodies.
