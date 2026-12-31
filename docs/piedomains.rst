@@ -75,6 +75,12 @@ piedomains.extract.text module
 Classification
 --------------
 
+piedomains.classify.government module
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. automodule:: piedomains.classify.government
+   :members: GovernmentScore, score_government, score_government_html
+
 piedomains.classify.text module
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

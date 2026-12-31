@@ -415,6 +415,33 @@ Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_unavailable_wait`. Each process paces itself, so running several at once
 multiplies the rate archive.org sees.
 
+## US government websites
+
+Use the experimental government classifier when you have a saved homepage.
+It runs offline and leaves the 44 topic predictions unchanged. A public
+hospital, for example, can have a health topic and a government flag.
+
+```python
+from pathlib import Path
+from piedomains import score_government_html
+
+result = score_government_html(Path("homepage.html").read_bytes())
+if result is not None:
+    print(result["flag"], result["margin"], result["threshold"])
+```
+
+For plain text including navigation, call `score_government(text)`. Both
+functions return `None` for insufficient text. A margin at or above the
+threshold flags the site for review. The margin measures resemblance to US
+government sites. It cannot verify ownership or estimate a probability.
+
+On readable test pages outside .gov, the model flagged 217 of 238
+government listings and 15 of 206 comparison pages. Only 238 of the 509
+sampled government addresses yielded usable text. Federal coverage was
+particularly weak (6 of 15 readable sites). The reference lists can be stale
+or mislabeled. See the [training notes](https://github.com/themains/piedomains/blob/main/src/piedomains/training/README.md#us-government-websites)
+for sources, selection and limitations.
+
 ## Other ways to classify
 
 Text is the default and the most accurate option available here.

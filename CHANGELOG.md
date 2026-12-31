@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Score saved homepage text or HTML for resemblance to US government websites independently of the topic models.
+
 ## [0.20.0] - 2026-12-23
 
 ### Added

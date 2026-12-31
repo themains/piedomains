@@ -269,3 +269,61 @@ Also worth knowing: the screenshots are 2022 captures and inference runs on toda
 pages. Visual design ages faster than prose, so expect the image model to transfer worse
 than its held-out score suggests. The evaluation set is the check, since its screenshots
 were taken by our own pipeline this week.
+
+## US government websites
+
+This separate binary model uses words and adjacent word pairs in English
+homepage text. Topic prediction still uses the original taxonomy. A score
+indicates similarity to a listed government site. Human review remains
+necessary for ownership decisions.
+
+The training set contains 388 government examples and 262 comparison sites.
+The positives include 158 municipal .gov pages identified through
+[UScityURL](https://github.com/caimeng2/UScityURL) by Meng Cai, Huiqing Huang
+and Travis Decaminada ([2023](https://doi.org/10.1177/23998083231190961),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), 178 further
+[CISA](https://github.com/cisagov/dotgov-data) sites from six government
+types, and 52 [GSA](https://github.com/GSA/govt-urls) listings outside .gov.
+We normalized addresses, sampled root URLs and used the listings as labels.
+The comparison pages come from US business, community, news, political and
+civic categories in Curlie (Figshare 19406693 v5). These labels can be wrong.
+For example, a politics listing led to the San Diego County District Attorney.
+
+Of 2,370 distinct registered domains, 1,262 yielded usable unique text.
+We excluded moves outside the original host and its www variant. Input is
+the first MiB of HTML, including navigation, with scripts, forms and hidden
+elements removed. We cap text at 40,000 characters, remove address tokens,
+and exclude short pages and common parking or bot notices. We selected
+the cutoff to flag at most 5% of validation comparison pages (6 of 124).
+The 44 validation municipal sites did not determine the threshold.
+
+The test uses separate registered domains. Municipal sites were sampled from
+ten held-out states among addresses missed by the existing rules and lists.
+Federal GSA records were split by agency where known. Agencies, templates
+and states can recur across sources. All test positives are outside .gov.
+Results compare three models on the same readable pages at the same validation
+flag budget. The first model uses the earlier municipal training sample.
+The next adds CISA positives and civic comparisons. The last adds GSA positives.
+
+| Listed group | Municipal | Broader .gov | With GSA |
+|---|---:|---:|---:|
+| Municipal | 95/98 | 97/98 | 97/98 |
+| County | 24/24 | 24/24 | 24/24 |
+| State | 10/30 | 14/30 | 23/30 |
+| Tribal | 20/34 | 32/34 | 32/34 |
+| Regional | 32/37 | 35/37 | 35/37 |
+| Federal | 2/15 | 7/15 | 6/15 |
+| Comparison | 13/206 | 13/206 | 15/206 |
+
+These are exploratory flags on source labels. They do not measure population
+precision. The 238 readable government listings came from 509 attempts and
+the 206 readable comparisons from 340. The original page text is not distributed.
+
+To retrain, supply JSON lines with host, text, binary label (1 for government)
+and split (train, validation or test). Keep related hosts in one split.
+The exporter checks every portable score against scikit-learn and stores only
+the vocabulary, weights, intercept and cutoff as compressed JSON.
+
+```bash
+uv run --group train python -m piedomains.training.government inputs.jsonl government.json.gz --predictions scores.csv
+```
