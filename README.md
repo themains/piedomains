@@ -417,7 +417,13 @@ multiplies the rate archive.org sees.
 
 ## Government websites
 
-Use the experimental government classifier when you have a saved homepage.
+The v1 government content classifier scores one saved homepage at a time.
+Use extracted text or the original HTML response from a live crawl, Common
+Crawl or an archive. Remove archive navigation. Keep the capture date for
+comparison with dated domain records. The model sees only page content.
+Training used directory membership as a proxy. Older captures and interior
+pages have no separate benchmark. A mismatch merits review and cannot
+establish a change of ownership or a compromise.
 It runs offline and leaves the 44 topic predictions unchanged. A public
 hospital, for example, can have a health topic and a government flag.
 
@@ -444,7 +450,7 @@ result = score_government(text, model="international")
 Both functions accept the same model choice. Pass plain homepage text
 including navigation to `score_government` and bytes to `score_government_html`. Both
 functions return `None` for insufficient text. A margin at or above the
-threshold flags the site for review. A margin measures resemblance to
+threshold flags the capture for review. A margin measures resemblance to
 government sites in that model’s training sample. It cannot verify ownership or estimate a probability.
 
 After freezing the international model, we checked 450 new addresses across
