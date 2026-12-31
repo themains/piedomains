@@ -9,21 +9,28 @@ import math
 from pathlib import Path
 
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
 
 from piedomains.classify.government import WORD_PATTERN, _score, clean_text
 
 
+def _read_rows(path: Path) -> list[dict]:
+    # Unicode line separators may occur inside a JSON string.
+    with path.open(encoding="utf-8") as stream:
+        return [json.loads(line) for line in stream]
+
+
 def main() -> None:
     """Train, set a validation cutoff and verify portable scores before export."""
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--predictions", type=Path, required=True)
     parser.add_argument("--model", choices=("us", "international"), default="us")
     args = parser.parse_args()
-    rows = [json.loads(line) for line in args.input.read_text().splitlines()]
+    rows = _read_rows(args.input)
     docs = [clean_text(r["text"], model=args.model) for r in rows]
     if (
         not all(docs)

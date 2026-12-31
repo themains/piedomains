@@ -79,3 +79,37 @@ class TestInternational(unittest.TestCase):
         self.assertIsNone(score_government(page, model="us"))
         self.assertIsNotNone(score_government(page, model="international"))
         self.assertIsNone(score_government("Община " * 250, model="international"))
+
+
+class TestCaptureBoundaries(unittest.TestCase):
+    def test_sentence_next_to_address(self):
+        from piedomains.classify.government import clean_text
+
+        text = "市役所からのお知らせ。https://example.org。相談窓口"
+        self.assertEqual(
+            clean_text(TOWN + " " + text, model="international"),
+            clean_text(TOWN + " 市役所からのお知らせ 相談窓口", model="international"),
+        )
+
+    def test_utf8_cut_inside_character(self):
+        text = "市役所からのお知らせ。住民票と各種証明書の申請。" + TOWN
+        body = f"<html><body><p>{text}</p>".encode().ljust(1048575) + "日".encode()
+        self.assertEqual(
+            score_government_html(body, model="international"),
+            score_government(text, model="international"),
+        )
+
+    def test_unicode_record(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from piedomains.training.government import _read_rows
+
+        row = {"text": "a\u2028b\u0085c"}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "records.jsonl"
+            path.write_text(
+                json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            self.assertEqual(_read_rows(path), [row])

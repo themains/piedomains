@@ -1,5 +1,6 @@
 """Experimental government homepage scoring, independent of topic prediction."""
 
+import codecs
 import gzip
 import json
 import lzma
@@ -47,6 +48,9 @@ def clean_text(text: str, *, model: Profile = "us") -> str:
     text = " ".join(text.split())[:40000]
     if _ERROR.search(text[:700]):
         return ""
+    if model == "international":
+        # A URL can sit between sentences without surrounding whitespace.
+        text = re.sub("[。\uff01\uff1f「」]", " ", text)
     words = [w for w in text.lower().split() if not _LINK.search(w)]
     if model == "international":
         # Languages such as Japanese need no spaces between words.
@@ -151,7 +155,11 @@ def score_government_html(
     encoding = None
     if model == "international":
         try:
-            body.decode("utf-8")
+            # A byte limit can cut off the last code point of valid UTF-8.
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            decoder.decode(body, final=len(body) == len(content))
+            if trailing := decoder.getstate()[0]:
+                body = body[: -len(trailing)]
             encoding = "utf-8"
         except UnicodeDecodeError:
             encoding = None
