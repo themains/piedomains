@@ -4,6 +4,7 @@ import argparse
 import csv
 import gzip
 import json
+import lzma
 import math
 from pathlib import Path
 
@@ -20,9 +21,10 @@ def main() -> None:
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--predictions", type=Path, required=True)
+    parser.add_argument("--model", choices=("us", "international"), default="us")
     args = parser.parse_args()
     rows = [json.loads(line) for line in args.input.read_text().splitlines()]
-    docs = [clean_text(r["text"]) for r in rows]
+    docs = [clean_text(r["text"], model=args.model) for r in rows]
     if (
         not all(docs)
         or len(set(docs)) != len(rows)
@@ -34,15 +36,38 @@ def main() -> None:
     if set(labels) != {0, 1} or set(splits) != {"train", "validation", "test"}:
         raise ValueError("Expected binary labels and train, validation and test splits")
     train = splits == "train"
-    vectorizer = TfidfVectorizer(
-        ngram_range=(1, 2), min_df=3, sublinear_tf=True, token_pattern=WORD_PATTERN
-    )
+    international = args.model == "international"
+    if international:
+        # Character fragments share word stems and work without space-delimited words.
+        vectorizer = TfidfVectorizer(
+            analyzer="char",
+            ngram_range=(3, 4),
+            min_df=3,
+            sublinear_tf=True,
+            max_features=40000,
+        )
+    else:
+        vectorizer = TfidfVectorizer(
+            ngram_range=(1, 2), min_df=3, sublinear_tf=True, token_pattern=WORD_PATTERN
+        )
     vectorizer.fit([doc for doc, use in zip(docs, train, strict=True) if use])
     x = vectorizer.transform(docs)
     model = LogisticRegression(
         C=4, class_weight="balanced", solver="liblinear", random_state=17
     )
-    model.fit(x[train], labels[train])
+    weights = None
+    if international:
+        # Balance the two labels within each country even when retrieval rates differ.
+        countries = np.asarray([row["country"] for row in rows])[train]
+        weights = np.ones(len(countries))
+        for country in set(countries):
+            for label in (0, 1):
+                selected = (countries == country) & (labels[train] == label)
+                if not selected.any():
+                    raise ValueError(f"Missing training class in {country}")
+                weights[selected] = (countries == country).sum() / (2 * selected.sum())
+        model.set_params(class_weight=None)
+    model.fit(x[train], labels[train], sample_weight=weights)
     scores = model.decision_function(x)
     controls = np.sort(scores[(splits == "validation") & (labels == 0)])[::-1]
     if not len(controls):
@@ -62,29 +87,29 @@ def main() -> None:
             )
         },
     }
+    if international:
+        params["analyzer"] = "char"
     predictions = []
-    for row, text, margin in zip(rows, docs, scores, strict=True):
+    for i, (row, text, margin) in enumerate(zip(rows, docs, scores, strict=True)):
         portable = _score(text, params)
-        if portable is None or not math.isclose(
-            portable["margin"], float(margin), abs_tol=1e-10
-        ):
-            raise ValueError(f"Check export for {row['host']}")
+        if portable is None:
+            if x[i].nnz:
+                raise ValueError(f"Missing features for {row['host']}")
+            result = {"margin": None, "threshold": threshold, "flag": None}
+        else:
+            if not math.isclose(portable["margin"], float(margin), abs_tol=1e-10):
+                raise ValueError(f"Check export for {row['host']}")
+            result = dict(portable)
         predictions.append(
-            {
-                "host": row["host"],
-                "split": row["split"],
-                "label": row["label"],
-                **portable,
-            }
+            {key: row[key] for key in ("host", "split", "label")} | result
         )
     with args.predictions.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(predictions[0]))
         writer.writeheader()
         writer.writerows(predictions)
+    payload = json.dumps(params, sort_keys=True, allow_nan=False).encode()
     args.output.write_bytes(
-        gzip.compress(
-            json.dumps(params, sort_keys=True, allow_nan=False).encode(), mtime=0
-        )
+        lzma.compress(payload) if international else gzip.compress(payload, mtime=0)
     )
 
 

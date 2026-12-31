@@ -1,18 +1,21 @@
-"""Experimental US government homepage scoring, independent of topic prediction."""
+"""Experimental government homepage scoring, independent of topic prediction."""
 
 import gzip
 import json
+import lzma
 import math
 import re
+import unicodedata
 from collections import Counter
 from functools import cache
 from importlib.resources import files
 from itertools import pairwise
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import lxml.etree as etree
 from lxml import html
 
+Profile = Literal["us", "international"]
 WORD_PATTERN = r"(?u)\b[a-zA-Z]{2,}\b"
 _LINK = re.compile(r"https?[:/]|www\.|@|\.[a-z]{2,}\b|\.gov\b", re.IGNORECASE)
 _ERROR = re.compile(
@@ -31,11 +34,12 @@ class GovernmentScore(TypedDict):
     flag: bool
 
 
-def clean_text(text: str) -> str:
+def clean_text(text: str, *, model: Profile = "us") -> str:
     """Apply the same input limits and address removal used during training.
 
     Args:
         text: Plain homepage text, including navigation.
+        model: Choose the US or international text filters.
 
     Returns:
         Filtered text, or an empty string for short or blocked pages.
@@ -44,6 +48,16 @@ def clean_text(text: str) -> str:
     if _ERROR.search(text[:700]):
         return ""
     words = [w for w in text.lower().split() if not _LINK.search(w)]
+    if model == "international":
+        # Languages such as Japanese need no spaces between words.
+        normalized = unicodedata.normalize("NFC", " ".join(words))
+        letters = " ".join(re.findall(r"[^\W\d_]+", normalized))
+        if (
+            len(letters.replace(" ", "")) < 150
+            or len({letters[i : i + 3] for i in range(len(letters) - 2)}) < 70
+        ):
+            return ""
+        return letters
     if len(words) < 50 or len(set(words)) < 25:
         return ""
     cleaned = " ".join(words)
@@ -51,18 +65,30 @@ def clean_text(text: str) -> str:
 
 
 @cache
-def _weights() -> dict:
-    path = files("piedomains.classify").joinpath("government.json.gz")
-    return json.loads(gzip.decompress(path.read_bytes()))
+def _weights(model: Profile) -> dict:
+    filename = (
+        "government-intl.json.xz" if model == "international" else "government.json.gz"
+    )
+    path = files("piedomains.classify").joinpath(filename)
+    decompress = lzma.decompress if model == "international" else gzip.decompress
+    return json.loads(decompress(path.read_bytes()))
 
 
 def _score(text: str, model: dict) -> GovernmentScore | None:
     # Only training installs scikit-learn. Its exporter checks this small sparse
     # TF-IDF dot product against decision_function on every usable page.
-    tokens = re.findall(WORD_PATTERN, text)
-    terms = Counter(tokens)
-    terms.update(f"{a} {b}" for a, b in pairwise(tokens))
     features = model["features"]
+    if model.get("analyzer") == "char":
+        terms = Counter(
+            text[i : i + n]
+            for n in (3, 4)
+            for i in range(len(text) - n + 1)
+            if text[i : i + n] in features
+        )
+    else:
+        tokens = re.findall(WORD_PATTERN, text)
+        terms = Counter(tokens)
+        terms.update(f"{a} {b}" for a, b in pairwise(tokens))
     values = []
     products = []
     for term, count in terms.items():
@@ -78,11 +104,12 @@ def _score(text: str, model: dict) -> GovernmentScore | None:
     return {"margin": margin, "threshold": threshold, "flag": margin >= threshold}
 
 
-def score_government(text: str) -> GovernmentScore | None:
-    """Score resemblance to a US government homepage offline.
+def score_government(text: str, *, model: Profile = "us") -> GovernmentScore | None:
+    """Score resemblance to a government homepage offline.
 
     Args:
         text: Plain homepage text with headings and navigation. Exclude the URL.
+        model: Use "us" for US sites or "international" for multilingual scoring.
 
     Returns:
         A review flag, model margin and cutoff, or None for insufficient evidence.
@@ -90,30 +117,47 @@ def score_government(text: str) -> GovernmentScore | None:
 
     Raises:
         TypeError: If the input is not a string.
+        ValueError: If the model name is unknown.
     """
     if not isinstance(text, str):
         raise TypeError("Pass plain homepage text")
-    cleaned = clean_text(text)
-    return _score(cleaned, _weights()) if cleaned else None
+    if model not in ("us", "international"):
+        raise ValueError("Choose 'us' or 'international'")
+    cleaned = clean_text(text, model=model)
+    return _score(cleaned, _weights(model)) if cleaned else None
 
 
-def score_government_html(content: bytes) -> GovernmentScore | None:
+def score_government_html(
+    content: bytes, *, model: Profile = "us"
+) -> GovernmentScore | None:
     """Score saved HTML using the same page elements as the training captures.
 
     Args:
         content: Raw HTML response bytes. No URL is fetched.
+        model: Use "us" for US sites or "international" for multilingual scoring.
 
     Returns:
         The text-based result or None if the document has no usable text.
 
     Raises:
         TypeError: If the input is not bytes.
+        ValueError: If the model name is unknown.
     """
     if not isinstance(content, bytes):
         raise TypeError("Pass HTML bytes")
+    if model not in ("us", "international"):
+        raise ValueError("Choose 'us' or 'international'")
+    body = content[:1048576]
+    encoding = None
+    if model == "international":
+        try:
+            body.decode("utf-8")
+            encoding = "utf-8"
+        except UnicodeDecodeError:
+            encoding = None
     try:
         page = html.fromstring(
-            content[:1048576], parser=html.HTMLParser(no_network=True)
+            body, parser=html.HTMLParser(no_network=True, encoding=encoding)
         )
     except etree.ParserError:
         return None
@@ -123,4 +167,4 @@ def score_government_html(content: bytes) -> GovernmentScore | None:
         if node.getparent() is None:
             return None
         node.drop_tree()
-    return score_government(" ".join(page.xpath("//text()")))
+    return score_government(" ".join(page.xpath("//text()")), model=model)

@@ -415,7 +415,7 @@ Rate limits, retries, and backoff are configurable through `piedomains.config`:
 `archive_unavailable_wait`. Each process paces itself, so running several at once
 multiplies the rate archive.org sees.
 
-## US government websites
+## Government websites
 
 Use the experimental government classifier when you have a saved homepage.
 It runs offline and leaves the 44 topic predictions unchanged. A public
@@ -430,12 +430,31 @@ if result is not None:
     print(result["flag"], result["margin"], result["threshold"])
 ```
 
-For plain text including navigation, call `score_government(text)`. Both
-functions return `None` for insufficient text. A margin at or above the
-threshold flags the site for review. The margin measures resemblance to US
-government sites. It cannot verify ownership or estimate a probability.
+The default model is for US sites. An experimental international model
+covers 18 additional countries. It looks for short sequences of letters,
+including letters in scripts such as Cyrillic and Japanese.
 
-On readable test pages outside .gov, the model flagged 217 of 238
+```python
+from piedomains import score_government
+
+text = Path("homepage.txt").read_text(encoding="utf-8")
+result = score_government(text, model="international")
+```
+
+Both functions accept the same model choice. Pass plain homepage text
+including navigation to `score_government` and bytes to `score_government_html`. Both
+functions return `None` for insufficient text. A margin at or above the
+threshold flags the site for review. A margin measures resemblance to
+government sites in that model’s training sample. It cannot verify ownership or estimate a probability.
+
+After freezing the international model, we checked 450 new addresses across
+15 of the 18 countries. The model flagged 152 of 166 readable government
+listings and 6 of 143 readable comparison pages. Another 141 addresses
+yielded no usable text. Results varied sharply by country. In New Zealand
+it flagged only 5 of 14 readable government listings. For countries absent
+from training, use the score for exploration only.
+
+On readable US test pages outside .gov, the US model flagged 217 of 238
 government listings and 15 of 206 comparison pages. Only 238 of the 509
 sampled government addresses yielded usable text. Federal coverage was
 particularly weak (6 of 15 readable sites). The reference lists can be stale

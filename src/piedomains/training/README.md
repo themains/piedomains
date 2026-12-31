@@ -327,3 +327,63 @@ the vocabulary, weights, intercept and cutoff as compressed JSON.
 ```bash
 uv run --group train python -m piedomains.training.government inputs.jsonl government.json.gz --predictions scores.csv
 ```
+
+## International government websites
+
+Use `--model international` with the training command above and supply a
+`country` field on each input row. Save the compressed output as
+`government-intl.json.xz` beside the US weights. The two models train
+independently and their margins have different scales.
+
+The international sample pairs [Govdirectory](https://www.govdirectory.org/)
+listings from the November 2026 govdomains archive with Curlie categories
+under the same country suffix. Page-specific listings were excluded. Each
+registered domain appears once. The reference labels come from directories,
+so shared platforms, changed operators and public organizations in comparison
+categories can complicate interpretation. Many listings are municipalities.
+
+Training countries were Austria, Bulgaria, Czech Republic, Denmark, Germany,
+Indonesia, Japan, the Netherlands, the Philippines, Portugal, South Africa
+and Sweden. We reserved separate domains within each country for validation
+and testing. Belgium, Finland, New Zealand, Norway, Poland and Switzerland
+were excluded from training and cutoff selection. A further sample of news,
+political and association sites tests potential false alarms.
+
+The classifier uses Unicode letters and spaces with three- and four-character
+TF-IDF features. Within each country, the two training labels receive equal
+total weight to account for differences in the share of pages retrieved.
+The classifier declines pages with fewer than 150 letters or fewer than 70
+distinct three-character sequences. The cutoff limits comparison flags to
+5% in validation. A new language can have little overlap with the training
+vocabulary even if its script is represented.
+
+The first model trained on 12 countries found 114 of 119 government listings
+on new domains from those countries. In the six countries excluded from
+training it flagged 111 of 204 government listings and 2 of 160 comparisons.
+This included only 2 of 46 Finnish and 2 of 17 Polish government listings.
+
+After seeing these results we added training and validation examples from the
+six countries using the original hash order within country and label. The
+packaged model trained on 405 government and 329 comparison pages across all
+18 countries. We reserved 106 and 79 for validation. On the remaining
+government listings from the six countries, the count rose from 31 to 49
+of 53. Comparison flags rose from 1 to 3 of 48. These comparisons are exploratory.
+The separate news, political and association sample drew 13 flags in 112
+readable sites, including the Bulgarian ombudsman in the politics category.
+
+We then froze the weights and drew 225 new government listings and 225 new
+comparison addresses from unused registered domains that did not match
+govdomains hostname rules. We could form new pairs in 15 countries, with
+no remaining eligible pairs in Germany, Japan or Poland. These are new sites
+from the same directories. They share selection criteria and may share
+templates with the training data.
+
+| Final check | Usable / sampled | US model flags | International flags |
+|---|---:|---:|---:|
+| Govdirectory | 166/225 | 136 | 152 |
+| Curlie | 143/225 | 67 | 6 |
+
+The US model abstained on 10 and 8 of these readable pages respectively.
+The counts measure agreement with directory membership. Country suffixes are
+a proxy for location. Some public enterprises present themselves like private
+businesses, and some comparison sites belong to public bodies.
