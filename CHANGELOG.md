@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-31
+
 ### Added
-- Score saved homepage text or HTML for resemblance to government websites with separate US and international models.
+- Add `score_government` for extracted text and `score_government_html` for HTML bytes.
+  The US and international models score saved pages offline. A flag calls for
+  review. The existing 44 topic predictions are unchanged.
 
 ## [0.20.0] - 2026-12-23
 

@@ -417,7 +417,10 @@ multiplies the rate archive.org sees.
 
 ## Government websites
 
-The v1 government content classifier scores one saved homepage at a time.
+The [government content classifier](https://huggingface.co/gojiberries/piedomains-government)
+scores one saved homepage at a time. Both models ship in the Python package.
+The [capture labels](https://huggingface.co/datasets/gojiberries/piedomains-government-labels)
+include partitions, sources and later review decisions.
 Use extracted text or the original HTML response from a live crawl, Common
 Crawl or an archive. Remove archive navigation. Keep the capture date for
 comparison with dated domain records. The model sees only page content.
