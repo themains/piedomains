@@ -65,12 +65,15 @@ import asyncio
 import ipaddress
 import socket
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from ..logs import get_logger
 from ..outcomes import ErrorCode
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = get_logger(__name__)
 

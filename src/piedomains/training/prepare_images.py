@@ -29,12 +29,15 @@ import io
 import json
 import tarfile
 from collections import Counter, defaultdict
-from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..classify.taxonomy import map_category
 from ..extract.screenshot import resize_for_model
 from .splits import SPLITS, split_of
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 #: Screenshots whose shorter side is below this are placeholders or errors, not pages.
 MIN_SIDE = 64

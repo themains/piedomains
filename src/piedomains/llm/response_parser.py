@@ -181,7 +181,7 @@ def _validate_classification_result(
         if not 0.0 <= confidence <= 1.0:
             logger.warning(f"Confidence {confidence} out of range [0,1], clamping")
             confidence = max(0.0, min(1.0, confidence))
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         logger.warning(f"Invalid confidence value: {confidence}, using 0.5")
         confidence = 0.5
 

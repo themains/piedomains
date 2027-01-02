@@ -5,8 +5,11 @@ or a date in the wrong shape would otherwise run and return plausible rows.
 """
 
 import re
-from collections.abc import Iterable
 from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 
 def input_list(inputs: Iterable[str]) -> list[str]:

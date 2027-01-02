@@ -34,7 +34,7 @@ def check_docker():
             subprocess.run([path, "--version"], check=True, capture_output=True)
             docker_binary = path
             break
-        except (subprocess.CalledProcessError, FileNotFoundError):
+        except subprocess.CalledProcessError, FileNotFoundError:
             continue
 
     if not docker_binary:
@@ -103,7 +103,7 @@ def check_sandbox_exec():
         )
         print("✅ macOS sandbox-exec is available")
         return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         print("❌ sandbox-exec not available or not working")
         print("This is unusual on macOS - it should be built-in")
         return False

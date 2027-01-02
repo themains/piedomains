@@ -53,12 +53,14 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .splits import SPLITS, split_of
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 #: Bumped whenever the prompt's wording or response schema changes. It feeds
 #: ``prompt_hash``, so bumping it invalidates every cached verdict -- which is the point.

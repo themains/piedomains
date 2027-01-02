@@ -1,10 +1,13 @@
 """Getting a page: live, from archive.org, or from Common Crawl, safely."""
 
-from datetime import datetime
+from typing import TYPE_CHECKING
 
 from .archive import ArchiveFetcher
 from .base import BaseFetcher, FetchResult
 from .live import PlaywrightFetcher
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 __all__ = [
     "ArchiveFetcher",

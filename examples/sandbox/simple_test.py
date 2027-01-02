@@ -49,7 +49,7 @@ def test_docker():
             print(f"✅ Docker found: {docker_path}")
             print(f"Version: {result.stdout.strip()}")
             return True, docker_path
-        except (subprocess.CalledProcessError, FileNotFoundError):
+        except subprocess.CalledProcessError, FileNotFoundError:
             continue
 
     print("❌ Docker not found or not running")

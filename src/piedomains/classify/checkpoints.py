@@ -85,7 +85,7 @@ def read_sidecar(
 
     try:
         path = hf_hub_download(repo_id=source, filename=filename, revision=revision)
-    except (EntryNotFoundError, OSError, ValueError):
+    except EntryNotFoundError, OSError, ValueError:
         return None
     return json.loads(Path(path).read_text(encoding="utf-8"))
 

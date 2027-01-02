@@ -107,7 +107,7 @@ def refused_at() -> float:
     """
     try:
         on_disk = float(REFUSED_FILE.read_text())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         on_disk = 0.0
     return max(_refused_at, on_disk)
 

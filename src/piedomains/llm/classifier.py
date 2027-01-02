@@ -8,16 +8,18 @@ import os
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import litellm
 from PIL import Image
 
 from ..logs import get_logger
 from ..outcomes import ErrorCode
-from .config import LLMConfig
 from .prompts import get_classification_prompt, get_multimodal_prompt
 from .response_parser import parse_llm_response
+
+if TYPE_CHECKING:
+    from .config import LLMConfig
 
 logger = get_logger(__name__)
 

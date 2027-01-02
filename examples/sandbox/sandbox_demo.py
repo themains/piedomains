@@ -37,7 +37,7 @@ def run_docker_sandbox():
     try:
         subprocess.run(["docker", "--version"], check=True, capture_output=True)
         docker_available = True
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         docker_available = False
 
     if docker_available:

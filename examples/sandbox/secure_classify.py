@@ -28,7 +28,7 @@ def check_docker():
     try:
         subprocess.run(["docker", "--version"], check=True, capture_output=True)
         return True
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         return False
 
 
