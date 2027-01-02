@@ -34,13 +34,14 @@ import json
 import sys
 import tarfile
 from collections import Counter
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..classify.taxonomy import DROPPED_BY_NAME, map_category
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ..extract.text import PageTexts
 from ..fetch.blocking import detect_block, looks_parked, looks_unavailable
 from .splits import SPLITS, split_of

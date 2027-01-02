@@ -48,10 +48,13 @@ import csv
 import hashlib
 import sys
 from collections import defaultdict
-from collections.abc import Set as AbstractSet
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .splits import is_held_out
+
+if TYPE_CHECKING:
+    from collections.abc import Set as AbstractSet
 
 #: UT1 category directory to piedomains class. Left out on purpose: ``filehosting``
 #: (file lockers, not software downloads), ``sect`` (cults, not religion), ``webhosting``

@@ -35,14 +35,16 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..classify.checkpoints import eager_config
 from ._finetune import pick_device, read_jsonl
 from .metrics import expected_calibration_error
 from .train_text import TextDataset
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def collect_logits(model: Any, loader: Any, device: str) -> tuple[Any, Any]:

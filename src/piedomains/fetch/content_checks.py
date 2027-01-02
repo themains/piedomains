@@ -10,11 +10,15 @@ navigation response.
 """
 
 import re
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from ..config import Config
 from ..outcomes import ErrorCode
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from ..config import Config
 
 
 def url_refusal(url: str, config: Config) -> str | None:

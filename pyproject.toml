@@ -27,27 +27,27 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Topic :: Text Processing :: Markup :: HTML",
     "Topic :: Utilities"
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
-    "numpy>=2.1.0",
+    "numpy>=2.3.2",
     "beautifulsoup4>=4.10.0",
-    "playwright>=1.48.0",
-    "Pillow>=10.4.0",
+    "playwright>=1.50.0",
+    "Pillow>=11.3.0",
     "nltk>=3.8",
     # Inference for the fine-tuned text classifier. torch ships cp314 wheels;
     # tensorflow does not, which is why it is gone.
-    "torch>=2.6.0",
+    "torch>=2.9.0",
     "transformers>=5.0.0",
     "huggingface-hub>=1.27.0,<3",
-    "safetensors>=0.4.5",
+    "safetensors>=0.5.0",
     "litellm>=1.106.0",
     "batchlane>=0.2.0",
     "requests>=2.32.2",
@@ -60,7 +60,7 @@ dependencies = [
     # It lived in the `train` group until a clean `pip install piedomains` proved that
     # PEP 735 groups are not installed for ordinary users and classify_by_images() then
     # died with "AutoImageProcessor requires the Torchvision library".
-    "torchvision>=0.21.0",
+    "torchvision>=0.24.0",
     # The default extractor (config `extractor`). It powers FineWeb/RefinedWeb and
     # tops the WCXB benchmark. An earlier note here claimed it was worse than the
     # legacy cleaner on our homepages (16/33 pages under the token floor against
@@ -71,7 +71,7 @@ dependencies = [
     "trafilatura>=2.0",
     # Used directly to read the title and description, and to drop marked notices
     # with the parser trafilatura itself uses; trafilatura already depends on it.
-    "lxml>=5.3",
+    "lxml>=6.0.1",
     # Common Crawl's own client: crawl selection, index lookups, WARC reads.
     "cdx-toolkit>=0.9.39",
     "idna>=3.10",
@@ -93,7 +93,7 @@ classify_domains = "piedomains.cli:main"
 # Ruff configuration
 [tool.ruff]
 line-length = 88
-target-version = "py313"
+target-version = "py314"
 # Colab-authored training notebooks; ported to training/ scripts rather than linted.
 extend-exclude = ["notebooks"]
 

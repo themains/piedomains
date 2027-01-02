@@ -273,7 +273,7 @@ class DataCollector:
             return None
         try:
             saved = json.loads(record.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             # Missing, unreadable or truncated: a miss, not a crash.
             return None
         text_only = isinstance(saved, dict) and saved.get("source") == "commoncrawl"
@@ -318,7 +318,7 @@ class DataCollector:
             text_only = saved["source"] == "commoncrawl"
             image = None if text_only else _sha256(image_file)
             return saved["sha256"] == [_sha256(html_file), image]
-        except (OSError, TypeError, IndexError, KeyError):
+        except OSError, TypeError, IndexError, KeyError:
             return False
 
     @staticmethod
